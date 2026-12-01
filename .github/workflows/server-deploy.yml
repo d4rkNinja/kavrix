@@ -22,6 +22,7 @@ on:
           - "fix/ci-0214-lint-smoke"
           - "fix/ci-after-153-file-default"
           - "fix/p1-followups-0.2.14"
+          - "main-rust"
       mode:
         description: "Build and deploy runs validation, build and activation; build only verifies; validate checks configuration"
         required: true
