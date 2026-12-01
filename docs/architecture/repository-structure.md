@@ -1,6 +1,6 @@
 # Repository structure
 
-The approved target repository organization is documentation/rules/skills/agent operations plus one root Rust package. The current implementation uses `src/` at the repository root, not a nested `src-tauri` package.
+The approved target repository organization is documentation/rules/Devin agent operations plus one root Rust package. The current implementation uses `src/` at the repository root, not a nested `src-tauri` package.
 
 ```text
 kavrix/
@@ -10,20 +10,20 @@ kavrix/
 ├── CONTRIBUTING.md
 ├── docs/                 # product/features/architecture/contracts/security/migration/engineering/adr
 ├── rules/                # binding engineering rules
-├── skills/               # reusable agent skills
-├── agents/               # canonical roles, pipelines, handoffs, checklists
-├── .devin/               # active-harness adapters referencing canonical skills/roles
+├── .devin/skills/        # canonical reusable agent skills
+├── .devin/agents/        # canonical roles, pipelines, handoffs, checklists
+├── desktop/frontend/     # approved React/TypeScript presentation assets
 ├── src/                  # one Rust modular monolith
 ├── scripts/              # verification and maintenance scripts
 ├── packaging/            # future native packaging assets
 └── .github/              # review/CI governance
 ```
 
-Future desktop frontend assets may live under `desktop/` only after ADR 0006 resolves frontend tooling and single-package integration. They must remain frontend assets, not a second business engine. Tauri metadata may live in a directory such as `src-tauri/` without becoming a second Cargo package if the spike validates that layout; otherwise the ADR must record the chosen alternative.
+ADR 0007 approves React/TypeScript frontend assets in `desktop/frontend/`; they must remain presentation assets, not a second business engine. Tauri runtime integration remains governed by ADR 0006. Tauri metadata may live in a directory such as `src-tauri/` without becoming a second Cargo package if the spike validates that layout; otherwise the ADR must record the chosen alternative.
 
 ## Harness registration
 
-`skills/` and `agents/` are the canonical portable engineering artifacts. `.devin/skills/` and `.devin/agents/` are active-harness registration adapters that point at those canonical files rather than copying them. This avoids two divergent operating systems while making the workflows discoverable to the Devin CLI. Other agent harnesses may require their own thin adapters; never let adapter registration become the source of truth.
+`.devin/skills/` and `.devin/agents/` are the canonical engineering artifacts and the active Devin CLI harness location. Do not recreate duplicate root-level `skills/` or `agents/` directories.
 
 ## Responsibility rules
 
@@ -47,4 +47,4 @@ Future desktop frontend assets may live under `desktop/` only after ADR 0006 res
 | Infrastructure adapters | `src/infrastructure/` |
 | Presentation | `src/presentation/` |
 | Desktop IPC when approved | `src/presentation/desktop/` or ADR-selected equivalent |
-| React frontend assets | `desktop/` after ADR 0006 |
+| React frontend assets | `desktop/frontend/` under ADR 0007 |

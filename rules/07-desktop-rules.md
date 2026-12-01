@@ -33,3 +33,8 @@ Treat the webview as a separate trust boundary. Every privileged Tauri command i
 ## Layout constraint
 
 The standard Tauri project layout conflicts in part with the existing root-package layout. ADR 0006 and the Phase 1 integration spike own this decision. Do not create a second Rust package or extra production executable to make the directory tree look conventional.
+
+
+## Approved frontend tooling scope
+
+React, TypeScript, Vite, Tailwind CSS, and shadcn/ui are approved only inside `desktop/frontend/` as presentation assets. Node/npm is permitted there for dependency management, linting, tests, and asset builds. TypeScript must not implement cryptography, storage, authorization, policy/grant evaluation, migration, audit semantics, business validation, secret persistence, CLI behavior, or backend/server logic. Tauri runtime integration remains governed by ADR 0006 and the single-package spike. Desktop UI implementation must reuse the installed shadcn/ui component primitives in `src/components/ui/` rather than creating ad hoc duplicates; project-specific composition components belong outside that registry directory.

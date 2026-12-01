@@ -167,7 +167,6 @@ def require_files() -> None:
         "documentation",
         "release-validation",
     ]
-    expected += [f"skills/{name}/SKILL.md" for name in skill_names]
     expected += [f".devin/skills/{name}/SKILL.md" for name in skill_names]
     role_names = [
         "orchestrator",
@@ -183,14 +182,14 @@ def require_files() -> None:
         "documentation-agent",
         "review-agent",
     ]
-    expected += [f"agents/roles/{name}.md" for name in role_names]
+    expected += [f".devin/agents/{name}.md" for name in role_names]
     expected += [f".devin/agents/{name}.md" for name in role_names]
     expected += [
-        "agents/pipelines/feature-development.md",
-        "agents/pipelines/incident-or-blocker.md",
-        "agents/handoffs/task-handoff.md",
-        "agents/checklists/orchestrator-completion.md",
-        "agents/checklists/independent-review.md",
+        ".devin/agents/pipelines/feature-development.md",
+        ".devin/agents/pipelines/incident-or-blocker.md",
+        ".devin/agents/handoffs/task-handoff.md",
+        ".devin/agents/checklists/orchestrator-completion.md",
+        ".devin/agents/checklists/independent-review.md",
         "docs/adr/0006-tauri-single-package-integration.md",
         "docs/adr/README.md",
     ]
@@ -317,32 +316,23 @@ def check_skills_and_agents() -> None:
         "## Failure handling",
         "## Completion criteria",
     ]
-    for path in sorted((ROOT / "skills").glob("*/SKILL.md")):
+    for path in sorted((ROOT / ".devin/skills").glob("*/SKILL.md")):
         text = path.read_text(encoding="utf-8")
         for section in required_sections:
             if section not in text:
                 error(f"{path.relative_to(ROOT)} missing section {section}")
         if not re.search(r"^1\. ", text, re.MULTILINE):
             error(f"{path.relative_to(ROOT)} does not contain a numbered step workflow")
-        adapter = ROOT / ".devin/skills" / path.parent.name / "SKILL.md"
-        if not adapter.exists():
-            error(f"missing Devin skill adapter for {path.parent.name}")
-        elif f"skills/{path.parent.name}/SKILL.md" not in adapter.read_text(encoding="utf-8"):
-            error(f"Devin skill adapter for {path.parent.name} does not reference canonical skill")
-    for path in sorted((ROOT / "agents/roles").glob("*.md")):
-        adapter = ROOT / ".devin/agents" / path.name
-        if not adapter.exists():
-            error(f"missing Devin agent adapter for {path.name}")
-        elif f"agents/roles/{path.name}" not in adapter.read_text(encoding="utf-8"):
-            error(f"Devin agent adapter for {path.name} does not reference canonical role")
+    for path in sorted((ROOT / ".devin/agents").glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        if not text.startswith("---") or "name:" not in text.split("---", 2)[1]:
+            error(f"Devin agent role {path.name} is missing harness frontmatter")
 
 
 def check_links() -> None:
     documents = [
         *list((ROOT / "docs").rglob("*.md")),
         *list((ROOT / "rules").glob("*.md")),
-        *list((ROOT / "agents").rglob("*.md")),
-        *list((ROOT / "skills").rglob("*.md")),
         *list((ROOT / ".devin").rglob("*.md")),
         ROOT / "AGENTS.md",
         ROOT / "README.md",
@@ -382,7 +372,7 @@ def check_stale_contradictions() -> None:
                 error(f"stale implementation-status contradiction in {path.relative_to(ROOT)}: {phrase}")
     adr = read("docs/adr/README.md")
     for needle in [
-        "React/TypeScript tooling exception",
+        "React desktop frontend tooling scope",
         "Async runtime policy",
         "Interface-parity matrix granularity",
     ]:

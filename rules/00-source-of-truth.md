@@ -81,10 +81,9 @@ The following are deliberately unresolved and must not be silently decided by im
 
 1. Exact Tauri project layout versus the current root-package layout (ADR 0006).
 2. Whether one Windows executable can fully satisfy CLI console behavior and desktop GUI expectations without compromise (ADR 0006 spike).
-3. Scope of the future React/TypeScript frontend tooling exception under the current branch rule prohibiting TypeScript application code (ADR 0006).
-4. Stable-ID execution reference syntax for the simplified credential model while preserving legacy `field:` references.
-5. Whether `--session` becomes uniformly available or exactly matches legacy coverage.
-6. Native update/distribution channel replacing npm self-update.
-7. Treatment of the legacy write-only `config.toml` onboarding artifact.
+3. Stable-ID execution reference syntax for the simplified credential model while preserving legacy `field:` references.
+4. Whether `--session` becomes uniformly available or exactly matches legacy coverage.
+5. Native update/distribution channel replacing npm self-update.
+6. Treatment of the legacy write-only `config.toml` onboarding artifact.
 
 Implementation must not treat these as accidental omissions.

@@ -9,14 +9,14 @@ CLI, Ratatui TUI, and Tauri/React desktop must expose the same applicable capabi
 
 ## Existing implementation status
 
-Legacy ships a CLI and Ink TUI with shared core ports but no desktop and no Ratatui. Rust has CLI route scaffolding only. Desktop is planned. Current branch rule forbids TypeScript application code until the React/Tauri tooling decision is explicitly approved by ADR; the product vision nevertheless selects React/TypeScript as the target desktop frontend.
+Legacy ships a CLI and Ink TUI with shared core ports but no desktop and no Ratatui. Rust has CLI route scaffolding only. ADR 0007 now approves a React/TypeScript presentation workspace in `desktop/frontend/`; that workspace is scaffolded with Vite, Tailwind CSS, shadcn/ui, lint/typecheck/test/build gates, and a non-privileged foundation shell. Tauri IPC integration and any operational desktop workflow remain blocked pending ADR 0006 spike evidence.
 
 ## Proposed improvements
 
 - Define parity at workflow/service-contract level, not identical screens.
 - CLI uniquely owns process exit/stdin automation.
 - TUI/desktop expose guided interactions.
-- Resolve TypeScript tooling constraint through ADR before implementation.
+- Keep TypeScript constrained to `desktop/frontend/` presentation assets under ADR 0007; resolve Tauri integration layout through ADR 0006 before IPC implementation.
 
 ## User journeys
 

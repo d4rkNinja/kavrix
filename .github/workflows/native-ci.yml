@@ -61,6 +61,24 @@ jobs:
       - name: Check module dependency boundaries
         run: ${{ matrix.python }} -B scripts/check-module-boundaries.py
 
+      - name: Check documentation consistency
+        run: ${{ matrix.python }} -B scripts/check-docs.py
+
+      - name: Install desktop frontend dependencies
+        run: npm --prefix desktop/frontend ci
+
+      - name: Typecheck desktop frontend
+        run: npm --prefix desktop/frontend run typecheck
+
+      - name: Lint desktop frontend
+        run: npm --prefix desktop/frontend run lint
+
+      - name: Test desktop frontend
+        run: npm --prefix desktop/frontend run test
+
+      - name: Build desktop frontend assets
+        run: npm --prefix desktop/frontend run build
+
       - name: Check all targets
         run: cargo check --locked --all-targets
 

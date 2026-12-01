@@ -17,7 +17,7 @@ This matrix maps legacy capabilities to the revised product. Detailed feature re
 | Collaboration schemas/crypto | Deferred sharing | Do not expose or claim |
 | Attachment internals | Future enhancement | Do not claim lifecycle support |
 | TOTP seed field | Template storage only | Do not claim code generation |
-| Desktop | New product interface | Planned after ADR 0006 |
+| Desktop | New product interface | Frontend scaffold in progress under ADR 0007; Tauri integration pending ADR 0006 evidence |
 
 ## Parity rule
 

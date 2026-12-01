@@ -26,6 +26,11 @@ run() {
 run cargo fmt --all -- --check
 run python3 -B scripts/check-module-boundaries.py
 run python3 -B scripts/check-docs.py
+run npm --prefix desktop/frontend ci
+run npm --prefix desktop/frontend run typecheck
+run npm --prefix desktop/frontend run lint
+run npm --prefix desktop/frontend run test
+run npm --prefix desktop/frontend run build
 run cargo check --locked --all-targets
 run cargo clippy --locked --all-targets -- -D warnings
 run cargo test --locked

@@ -1,12 +1,11 @@
-# Devin CLI harness adapters
+# Devin CLI project configuration
 
-This directory contains project-specific registration adapters for the active Devin CLI harness.
+This directory is the single canonical in-repository location for Kavrix agent skills, roles, pipelines, handoffs, and checklists used by the active Devin CLI harness.
 
-Canonical engineering content remains in the user-visible repository structure:
+- skills: `.devin/skills/<skill-name>/SKILL.md`
+- agent roles: `.devin/agents/<role>.md`
+- pipelines: `.devin/agents/pipelines/`
+- handoffs: `.devin/agents/handoffs/`
+- checklists: `.devin/agents/checklists/`
 
-- portable skills: `skills/<skill-name>/SKILL.md`
-- agent roles: `agents/roles/<role>.md`
-- pipelines: `agents/pipelines/`
-- handoffs/checklists: `agents/handoffs/`, `agents/checklists/`
-
-The files under `.devin/skills/` and `.devin/agents/` intentionally reference the canonical files instead of copying them. Update the canonical files first; adapters exist so the active harness can discover and invoke them without creating a second divergent operating system.
+Do not recreate root-level `skills/` or `agents/` directories unless the maintainer explicitly changes this layout. Update these canonical files directly.

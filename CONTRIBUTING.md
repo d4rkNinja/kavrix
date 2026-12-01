@@ -10,14 +10,14 @@ Kavrix is a security product with documentation-driven, evidence-bound developme
 4. Relevant feature specification in `docs/features/`
 5. Relevant contracts in `docs/contracts/`
 6. Relevant migration/security/ADR documents
-7. Applicable skill in `skills/<skill-name>/SKILL.md`
-8. Assigned role/pipeline in `agents/` when working in an agent workflow
+7. Applicable skill in `.devin/skills/<skill-name>/SKILL.md`
+8. Assigned role/pipeline in `.devin/agents/` when working in an agent workflow
 
-Devin CLI registration adapters live in `.devin/skills/` and `.devin/agents/`; they reference the canonical portable files rather than replacing them.
+Canonical Devin CLI skills and agent roles live in `.devin/skills/` and `.devin/agents/`; do not duplicate them at the repository root.
 
 ## Development pipeline
 
-Feature work follows `agents/pipelines/feature-development.md`:
+Feature work follows `.devin/agents/pipelines/feature-development.md`:
 
 1. discovery and reuse search;
 2. contract planning;
@@ -48,6 +48,11 @@ cargo test --locked
 cargo build --locked --release
 python3 -B scripts/check-module-boundaries.py
 python3 -B scripts/check-docs.py
+npm --prefix desktop/frontend ci
+npm --prefix desktop/frontend run typecheck
+npm --prefix desktop/frontend run lint
+npm --prefix desktop/frontend run test
+npm --prefix desktop/frontend run build
 cargo audit --file Cargo.lock
 cargo deny --locked check all
 ```

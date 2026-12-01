@@ -4,7 +4,7 @@
 
 ## Context
 
-Kavrix requires one Cargo package and one user-facing `kavrix` executable. Standard Tauri v2 projects normally use a separate `src-tauri` Cargo package. The product vision nevertheless permits React frontend dependency management while requiring one Rust engine. Current repository rules forbid TypeScript application code until this decision is resolved.
+Kavrix requires one Cargo package and one user-facing `kavrix` executable. Standard Tauri v2 projects normally use a separate `src-tauri` Cargo package. The product vision nevertheless permits React frontend dependency management while requiring one Rust engine. ADR 0007 now permits TypeScript only in the approved `desktop/frontend/` presentation workspace; the remaining decision is the Tauri single-package runtime/build integration.
 
 ## Decision required
 

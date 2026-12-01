@@ -2,7 +2,7 @@
 
 ## Approved direction
 
-The desktop interface is Tauri plus React/TypeScript, but implementation is blocked until ADR 0006 resolves the current branch restriction against TypeScript application code and validates single-package Tauri integration. No speculative desktop engine may be added before that decision.
+The desktop interface is Tauri plus React/TypeScript. ADR 0007 approves the `desktop/frontend/` presentation asset workspace, which now exists as a non-privileged React/Vite/shadcn scaffold. Tauri IPC implementation remains blocked until ADR 0006 validates single-package Tauri integration. No speculative desktop engine or privileged IPC endpoint may be added before that decision.
 
 ## IPC model
 

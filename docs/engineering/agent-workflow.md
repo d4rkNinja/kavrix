@@ -1,11 +1,11 @@
 # Agent workflow
 
-Agents select skills based on task type, read feature contracts before editing, reuse existing services, and follow the eight-stage pipeline in `agents/pipelines/feature-development.md`. Maximum five concurrent subagents unless explicitly configured. No two agents modify foundational shared contracts concurrently without orchestrator coordination.
+Agents select skills based on task type, read feature contracts before editing, reuse existing services, and follow the eight-stage pipeline in `.devin/agents/pipelines/feature-development.md`. Maximum five concurrent subagents unless explicitly configured. No two agents modify foundational shared contracts concurrently without orchestrator coordination.
 
-The orchestrator owns dependency ordering, integration, conflict resolution, and final verification. Specialist agents own bounded scopes and produce handoff evidence using `agents/handoffs/`.
+The orchestrator owns dependency ordering, integration, conflict resolution, and final verification. Specialist agents own bounded scopes and produce handoff evidence using `.devin/agents/handoffs/`.
 ## Harness registration
 
-Canonical skills live in `skills/<skill-name>/SKILL.md`; canonical roles live in `agents/roles/`. The active Devin CLI harness discovers thin adapters in `.devin/skills/` and `.devin/agents/`. Adapters are not a second source of truth. When a canonical skill or role changes, inspect the adapter and keep the reference intact rather than copying content into it.
+Canonical skills live in `.devin/skills/<skill-name>/SKILL.md`; canonical roles, pipelines, handoffs, and checklists live in `.devin/agents/`. These are the single source of truth and the active Devin CLI harness location. Do not recreate duplicate root-level `skills/` or `agents/` directories.
 
 Other harnesses may use different registration directories. Registration is operational plumbing only; the portable repository artifacts remain authoritative.
 

@@ -130,7 +130,7 @@ Registry statuses use the exact lifecycle vocabulary in `rules/00-source-of-trut
 | `KAV-SYS-007` | System management | Secure application shutdown | Legacy partial | Not implemented | Planned | Planned |
 | `KAV-UI-001` | Interfaces | Clap CLI compatibility surface | Legacy shipped | 106 routes scaffolded | Existing | Existing + simplified adapters |
 | `KAV-UI-002` | Interfaces | Ratatui TUI | Legacy Ink TUI; no Ratatui | Not implemented | Planned | Planned rewrite |
-| `KAV-UI-003` | Interfaces | Tauri/React desktop | Absent | Not implemented | Planned | Planned enhancement |
+| `KAV-UI-003` | Interfaces | Tauri/React desktop | Absent | React frontend scaffold in `desktop/frontend/`; no Tauri IPC | In progress | Frontend scaffold accepted; desktop integration still blocked by ADR 0006 evidence |
 | `KAV-UI-004` | Interfaces | Shared application-service interface parity | Legacy CLI/TUI shared ports partly | Service boundaries scaffolded | Planned | Planned invariant |
 | `KAV-UI-005` | Interfaces | Desktop typed IPC/least privilege | Absent | Not implemented | Planned | Planned |
 | `KAV-UI-006` | Interfaces | TUI command palette/themes/accessibility | Legacy shipped in Ink | Not implemented | Existing | Existing behavior to preserve/adapt |

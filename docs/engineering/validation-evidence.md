@@ -38,6 +38,21 @@ Read-only or fail-closed smoke checks against the locally built release executab
 | `kavrix definitely-not-a-command` | clap `unrecognized subcommand` error, exit 2 | intentional current deviation from legacy `unknown command` wording unless compatibility work changes it |
 | `kavrix vault list` | typed Phase 1 `feature service is not implemented` error, exit 1 | expected fail-closed deferred behavior, not product implementation |
 
+## Desktop frontend scaffold evidence
+
+The `desktop/frontend/` workspace currently has the following local evidence:
+
+| Check | Result | Evidence/limit |
+| --- | --- | --- |
+| `npm ci` | Passed locally; 0 vulnerabilities reported by npm audit | dependency install/audit evidence only; install scripts still require review |
+| `npm run typecheck` | Passed locally | TypeScript compilation for the presentation workspace only |
+| `npm run lint` | Passed locally | oxlint completed; generated shadcn files may still carry non-failing fast-refresh/effect warnings |
+| `npm run test` | Passed locally: 1 test | Vitest smoke coverage of the shared `cn` utility only; no interaction/accessibility/IPC evidence |
+| `npm run build` | Passed locally | production Vite asset build on this host only |
+| shadcn component installation | 63 component modules present under `src/components/ui/` | component availability only, not feature implementation evidence |
+
+The local npm install emitted a non-failing allow-scripts notice for optional `fsevents`; no install script was manually approved. This does not prove Tauri integration, IPC security, desktop packaging, webview secret behavior, accessibility end-to-end behavior, or any vault/credential/policy/grant/agent workflow.
+
 ## Explicit non-evidence
 
 The passing foundation gates do **not** prove:

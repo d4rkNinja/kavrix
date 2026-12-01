@@ -10,7 +10,8 @@ the executable are both named `kavrix`.
 The repository is Rust-native on this branch. The former Node.js/TypeScript
 implementation remains migration evidence on the preserved legacy `main`
 branch and in read-only snapshots; do not reintroduce Node.js, npm, pnpm, or
-TypeScript application code.
+TypeScript application code outside the approved `desktop/frontend/` presentation
+workspace governed by ADR 0007.
 
 The Rust implementation is a Phase 1 architectural foundation and development
 preview. Do not describe it as production-ready or as a compatible replacement
@@ -124,6 +125,11 @@ cargo test --locked
 cargo build --locked --release
 python3 -B scripts/check-module-boundaries.py
 python3 -B scripts/check-docs.py
+npm --prefix desktop/frontend ci
+npm --prefix desktop/frontend run typecheck
+npm --prefix desktop/frontend run lint
+npm --prefix desktop/frontend run test
+npm --prefix desktop/frontend run build
 cargo audit --file Cargo.lock
 cargo deny --locked check all
 ```
@@ -152,15 +158,15 @@ This root guide is the entry point, not the complete operating system. Before mo
 2. The applicable feature specification in `docs/features/`.
 3. The relevant contracts in `docs/contracts/`.
 4. The relevant migration/security/ADR documents.
-5. The applicable canonical skill in `skills/<skill-name>/SKILL.md` (or its `.devin/skills/` harness adapter).
-6. The assigned canonical role and pipeline in `agents/` (or its `.devin/agents/` harness adapter).
+5. The applicable canonical skill in `.devin/skills/<skill-name>/SKILL.md`.
+6. The assigned canonical role and pipeline in `.devin/agents/`.
 
-Feature implementation follows `agents/pipelines/feature-development.md`. Use the feature identifiers in `docs/product/feature-catalog.md` in tasks, tests, implementation notes, and documentation updates. Do not invent alternate architecture patterns, duplicate application services, bypass authorization to make tests pass, expose incomplete security functionality as working, or mark a feature verified without evidence.
+Feature implementation follows `.devin/agents/pipelines/feature-development.md`. Use the feature identifiers in `docs/product/feature-catalog.md` in tasks, tests, implementation notes, and documentation updates. Do not invent alternate architecture patterns, duplicate application services, bypass authorization to make tests pass, expose incomplete security functionality as working, or mark a feature verified without evidence.
 
 ### Interface expansion decision boundary
 
-The product direction includes a future Ratatui TUI and a Tauri/React desktop interface over the same Rust engine. The current branch prohibition on Node.js/npm/pnpm/TypeScript application code remains in force until ADR 0006 explicitly approves the desktop frontend tooling scope and the single-package Tauri integration spike provides evidence. React assets, when approved, are frontend interface assets only and never a second business engine.
+The product direction includes a future Ratatui TUI and a Tauri/React desktop interface over the same Rust engine. ADR 0007 approves Node/npm and TypeScript only inside `desktop/frontend/` as presentation assets. React remains frontend interface assets only and never a second business engine. Tauri runtime integration remains blocked until ADR 0006 and the single-package integration spike provide evidence.
 
 ### Completion criteria additions
 
-A task is not complete until the relevant feature specification, operation/interface contract, compatibility matrix, feature status, validation evidence, and unresolved-decision register are updated where applicable. Use `agents/handoffs/task-handoff.md` for substantive handoffs.
+A task is not complete until the relevant feature specification, operation/interface contract, compatibility matrix, feature status, validation evidence, and unresolved-decision register are updated where applicable. Use `.devin/agents/handoffs/task-handoff.md` for substantive handoffs.
