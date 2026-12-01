@@ -1,0 +1,73 @@
+---
+name: react-development
+description: Implement accessible React frontend features without duplicating backend rules.
+---
+
+# React Development skill
+
+## Purpose
+
+Implement accessible React frontend features without duplicating backend rules.
+
+## Activation conditions
+
+Use only after the React/TypeScript tooling exception and Tauri architecture are approved; then use for desktop frontend feature implementation.
+
+## Required inputs
+
+Desktop operation contracts, typed DTOs, feature UX requirements, design/accessibility constraints, and IPC evidence.
+
+## Required documentation
+
+Read these before acting:
+
+1. `AGENTS.md`
+2. `rules/00-source-of-truth.md`
+3. Numbered rules in `rules/` relevant to the task
+4. Relevant feature specifications in `docs/features/`
+5. Relevant contracts in `docs/contracts/`
+6. Relevant migration, security, architecture, and ADR documents
+
+Do not treat this skill as permission to skip the feature-specific source documents.
+
+## Step-by-step workflow
+
+1. Read React frontend rules, desktop command contract, feature specification, interface parity, and desktop security requirements.
+2. Organize implementation by feature using reusable components, typed contracts, hooks, forms, screens, and a thin service adapter for `invoke` calls.
+3. Implement consistent design tokens, compact professional security UX, keyboard navigation, shortcuts, command palette where appropriate, search, loading/error/empty states, and explicit destructive confirmation.
+4. Use masked credential fields, clear permission explanations, guided advanced configuration, and minimal navigation; do not duplicate screens for equivalent operations.
+5. Perform convenience validation for UX only. Treat Rust validation/authorization as authoritative and never reimplement business rules in TypeScript.
+6. Never persist plaintext secrets in browser storage, persistent state, caches, logs, analytics, crash reports, or development output. Minimize secret-entry lifetime and document webview memory limits.
+7. Add typed contract tests and accessible interaction tests. Verify error/loading/authorization-denied states.
+8. Update interface parity and desktop evidence; report any operation that cannot be represented safely in the UI.
+
+## Architectural rules
+
+Respect the single-package modular monolith, command-per-folder CLI architecture, one-service-per-operation rule, security invariants, evidence-bound status model, and documentation-driven workflow. Do not create empty modules, placeholders, duplicate business services, fake security behavior, or mock-success implementations.
+
+## Validation commands
+
+Use the narrowest relevant checks while iterating. Before completion, run every repository gate applicable to the changed surface:
+
+```sh
+cargo fmt --all -- --check
+cargo check --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+python3 -B scripts/check-module-boundaries.py
+python3 -B scripts/check-docs.py
+```
+
+
+
+## Required outputs
+
+React feature implementation, typed contract usage, accessibility/interaction evidence, parity updates, and explicit secret-handling limitations.
+
+## Failure handling
+
+If required evidence, authority, platform access, or a dependency is missing, mark the task blocked and report exactly what is missing. Do not weaken tests, validation, cryptographic parameters, permissions, schemas, resource bounds, authorization, or assertions merely to pass a gate.
+
+## Completion criteria
+
+The work is complete only when required outputs exist, validation evidence is recorded with its limits, documentation/status/matrix updates are complete, and a handoff using `agents/handoffs/task-handoff.md` can be produced.

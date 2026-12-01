@@ -1,5 +1,6 @@
 * @d4rkNinja
 
-/crates/kavrix-crypto/ @d4rkNinja
-/crates/kavrix-protected-files/ @d4rkNinja
+/src/infrastructure/crypto/ @d4rkNinja
+/src/security/ @d4rkNinja
+/docs/security/ @d4rkNinja
 /SECURITY.md @d4rkNinja

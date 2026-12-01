@@ -1,0 +1,166 @@
+# Kavrix engineering guide
+
+## Mission
+
+Kavrix is a production-oriented, local-first secrets firewall for developers,
+applications, and AI agents. Encrypted vault storage is infrastructure behind
+scoped secret execution, policies, grants, and agent brokers. The product and
+the executable are both named `kavrix`.
+
+The repository is Rust-native on this branch. The former Node.js/TypeScript
+implementation remains migration evidence on the preserved legacy `main`
+branch and in read-only snapshots; do not reintroduce Node.js, npm, pnpm, or
+TypeScript application code.
+
+The Rust implementation is a Phase 1 architectural foundation and development
+preview. Do not describe it as production-ready or as a compatible replacement
+until the legacy compatibility fixtures, product workflows, platform matrix,
+and release gates are implemented and verified.
+
+## Non-negotiable architecture
+
+- Exactly one Cargo package.
+- Exactly one executable target: `kavrix` at `src/main.rs`.
+- Exactly one root `Cargo.toml` and one committed `Cargo.lock`.
+- No internal Cargo workspace and no internal Kavrix crates.
+- No separate CLI, engine, agent, TUI, server, or daemon executables.
+- Internal functionality is organized as a modular monolith under `src/`.
+- Every executable CLI command and executable subcommand has its own dedicated
+  folder under `src/commands/` matching its command route.
+- CLI parsing and dispatch are centralized; command handlers are thin adapters.
+- CLI, TUI, agent, backup, recovery, and future interfaces reuse the same
+  business services. Never duplicate business rules in interface code.
+- Do not create empty modules, placeholder files, fake security operations,
+  or features that falsely report success.
+
+## Internal module boundaries
+
+The architectural dependency direction is acyclic:
+
+1. `core` owns application lifecycle, contracts, cross-cutting errors, and
+   fundamental types. It must not depend on interface, infrastructure, or
+   feature modules.
+2. `shared` owns genuinely reusable business-independent validation,
+   serialization, formatting, time, identifiers, and path utilities. It must
+   not become a miscellaneous dumping ground.
+3. `security` owns cross-cutting secret protection, redaction, authorization
+   vocabulary, and identity primitives. It must not perform vault I/O.
+4. `modules` owns feature business rules and services for vaults,
+   credentials, profiles, policies, grants, sessions, agents, execution,
+   audit, backup, and recovery. It must not depend on CLI, presentation, or
+   concrete infrastructure implementations.
+5. `config` owns non-secret configuration/profile schema, validation, and
+   precedence. It never stores passphrases, MongoDB URIs, tokens, portable
+   keys, recovery keys, or decrypted values.
+6. `infrastructure` owns cryptography, storage, protected filesystem
+   operations, locking, process execution, keychains, IPC, and platform
+   implementations. Feature adapters may implement contracts exposed inward,
+   but business modules must not depend outward on concrete adapters.
+7. `presentation` owns terminal rendering, output envelopes, prompts, and
+   future TUI interaction types. It must not own authorization or persistence.
+8. `commands` owns command-specific argument mapping, use-case invocation,
+   and output mapping only.
+9. `cli` owns centralized parser registration, dispatch, and exit-code
+   mapping.
+10. `bootstrap` is the composition root and is the only module allowed to
+    wire concrete infrastructure implementations into business services.
+
+Do not use global mutable singletons, unrestricted service locators, hidden
+process-global state, or environment mutation inside business logic. Construct
+dependencies explicitly in `bootstrap` and inject only what each service needs.
+
+## Security rules
+
+- Never persist, transmit, log, render by default, or place in process
+  arguments any plaintext portable key, passphrase, recovery key, device
+  token, root/group/item key, broker token, session material, or decrypted
+  credential value.
+- Use reviewed cryptographic libraries and versioned authenticated envelopes.
+  Do not invent primitives or add fake/placeholder cryptography.
+- Secrets use explicit zeroizing types where possible. Document residual copies
+  created by operating systems, keychains, process environments, terminals,
+  allocators, crash artifacts, swap, or child processes.
+- Terminal output is hostile. Sanitize ANSI/OSC/C0/DEL/C1 control content and
+  mask sensitive values by default.
+- Secret input is limited to masked prompts, protected key files, native
+  keychains, or documented stdin-frame contracts.
+- MongoDB is zero-knowledge storage. Storage adapters must be structurally
+  unable to decrypt vault records.
+- Authorization, storage, parsing, migration, file permissions, and recovery
+  fail closed on malformed input, ambiguity, corruption, or unsafe state.
+- Do not claim protection against privileged or same-user host compromise,
+  keyloggers, memory inspection, screen/clipboard capture, or malicious
+  authorized child processes.
+- Process execution is process hygiene, not sandboxing. Use argv arrays and
+  never invoke a shell for secret-bearing execution.
+
+## Rust standards
+
+- Rust edition 2024; documented MSRV is the package `rust-version` and the
+  development toolchain is pinned in `rust-toolchain.toml`.
+- Safe Rust is mandatory. Do not introduce `unsafe`.
+- Use typed `thiserror` errors at module boundaries. Do not panic in normal
+  production paths and do not use careless `unwrap`/`expect`.
+- Use structs and `impl` blocks for stateful cohesive services, private fields
+  by default, explicit constructors, and narrow visibility (`pub(crate)` or
+  private where possible).
+- Use traits only for genuine substitution boundaries. Avoid Java/C#/TypeScript
+  inheritance emulation and speculative abstraction.
+- Prefer synchronous Rust. Do not add Tokio or another async runtime unless a
+  concrete integration (for example the official MongoDB driver) requires it
+  and an ADR approves the trade-off.
+- Minimize dependencies, enabled features, allocation, cloning, startup work,
+  and dynamic dispatch. Exact dependency versions and the lockfile are required.
+
+## Verification gates
+
+Before claiming a change complete, run the single-package gates:
+
+```sh
+cargo fmt --all -- --check
+cargo check --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --release
+python3 -B scripts/check-module-boundaries.py
+python3 -B scripts/check-docs.py
+cargo audit --file Cargo.lock
+cargo deny --locked check all
+```
+
+A missing lockfile, source target, boundary script, documentation-consistency script, or tool is a failed gate;
+do not silently remove the gate. Cross-platform claims require evidence from
+the claimed platform. MongoDB claims require a real transaction-capable
+integration test. Windows ACL/process claims require native Windows evidence.
+
+Do not weaken validation, tests, cryptographic parameters, permissions,
+schemas, resource bounds, or assertions merely to make a gate pass.
+
+## Documentation and release discipline
+
+Documentation must distinguish implemented, verified, deferred, and planned
+behavior. Never document an unimplemented command as operational. Preserve the
+legacy command inventory and explicitly record intentional compatibility
+changes. Do not push, tag, publish, or create releases without explicit user
+authorization.
+
+## Permanent engineering operating system
+
+This root guide is the entry point, not the complete operating system. Before modifying the project, agents must also read:
+
+1. `rules/00-source-of-truth.md` and the numbered rule relevant to the task.
+2. The applicable feature specification in `docs/features/`.
+3. The relevant contracts in `docs/contracts/`.
+4. The relevant migration/security/ADR documents.
+5. The applicable canonical skill in `skills/<skill-name>/SKILL.md` (or its `.devin/skills/` harness adapter).
+6. The assigned canonical role and pipeline in `agents/` (or its `.devin/agents/` harness adapter).
+
+Feature implementation follows `agents/pipelines/feature-development.md`. Use the feature identifiers in `docs/product/feature-catalog.md` in tasks, tests, implementation notes, and documentation updates. Do not invent alternate architecture patterns, duplicate application services, bypass authorization to make tests pass, expose incomplete security functionality as working, or mark a feature verified without evidence.
+
+### Interface expansion decision boundary
+
+The product direction includes a future Ratatui TUI and a Tauri/React desktop interface over the same Rust engine. The current branch prohibition on Node.js/npm/pnpm/TypeScript application code remains in force until ADR 0006 explicitly approves the desktop frontend tooling scope and the single-package Tauri integration spike provides evidence. React assets, when approved, are frontend interface assets only and never a second business engine.
+
+### Completion criteria additions
+
+A task is not complete until the relevant feature specification, operation/interface contract, compatibility matrix, feature status, validation evidence, and unresolved-decision register are updated where applicable. Use `agents/handoffs/task-handoff.md` for substantive handoffs.

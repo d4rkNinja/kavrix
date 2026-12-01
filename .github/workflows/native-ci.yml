@@ -1,10 +1,10 @@
-name: Native gates
+name: Rust single-package CI
 
 on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, main-rust]
 
 permissions:
   contents: read
@@ -13,62 +13,112 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  posix:
-    name: Native candidate (${{ matrix.os }})
+  foundation:
+    name: Single-package gates (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        include:
+          - os: ubuntu-24.04
+            python: python3
+          - os: macos-15
+            python: python3
+          - os: windows-2025
+            python: python
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: python3 -B scripts/check-native-boundaries.py
-      - run: cargo test --locked --workspace --all-features
-      - name: Package and smoke installed native candidate
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          scratch=$(mktemp -d)
-          trap 'rm -r -- "$scratch"' EXIT
-          mkdir "$scratch/home" "$scratch/extracted" "$scratch/candidates" "$RUNNER_TEMP/kavrix-native-package"
-          cargo install --locked --path apps/native-cli --root "$scratch/install"
-          package=$(python3 -B scripts/native-candidate.py pack --binary "$scratch/install/bin/kavrix" --output "$RUNNER_TEMP/kavrix-native-package")
-          extracted=$(python3 -B scripts/native-candidate.py unpack --archive "$package" --output "$scratch/extracted")
-          prefix="$(cd "$scratch/candidates" && pwd -P)"
-          staged=$(python3 -B scripts/native-candidate.py stage --archive "$package" --prefix "$prefix")
-          version=$("$staged" --version)
-          native=$(python3 -B scripts/native-candidate.py activate --prefix "$prefix" --version "$version" --expect-current none)
-          cmp "$scratch/install/bin/kavrix" "$extracted"
-          cmp "$extracted" "$native"
-          HOME="$scratch/home" "$native" --version
-          HOME="$scratch/home" "$native" --help >/dev/null
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: native-candidate-${{ matrix.os }}
-          path: ${{ runner.temp }}/kavrix-native-package/*.tar.gz
-          if-no-files-found: error
-          retention-days: 14
 
-  windows:
-    name: Native Windows build smoke
-    runs-on: windows-2025
+      - name: Install and show Rust toolchain
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustup component add rustfmt clippy
+          rustup show active-toolchain
+          rustc --version --verbose
+          cargo --version
+
+      - name: Require locked dependencies
+        run: |
+          if [[ ! -f Cargo.lock ]]; then
+            echo 'error: Cargo.lock is required for locked CI verification' >&2
+            exit 1
+          fi
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check module dependency boundaries
+        run: ${{ matrix.python }} -B scripts/check-module-boundaries.py
+
+      - name: Check all targets
+        run: cargo check --locked --all-targets
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release executable
+        run: cargo build --locked --release
+
+  dependency-audit:
+    name: Dependency advisory audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Require locked dependencies
+        run: |
+          if [[ ! -f Cargo.lock ]]; then
+            echo 'error: Cargo.lock is required for dependency auditing' >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --no-self-update
+
+      - name: Install cargo-audit 0.23.0
+        run: cargo install cargo-audit --locked --version 0.23.0
+
+      - name: Audit locked dependencies
+        run: cargo audit --file Cargo.lock
+
+  dependency-policy:
+    name: Dependency policy deny checks
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - run: rustup show active-toolchain
-      - run: cargo check --locked -p kavrix-native-cli --all-targets --all-features
-      - run: cargo check --locked -p kavrix-local --all-targets --all-features
-      - run: cargo build --locked -p kavrix-native-cli --bin kavrix
-      - run: cargo test --locked -p kavrix-core
-      - run: .\target\debug\kavrix.exe --version
-      - run: .\target\debug\kavrix.exe --help
+
+      - name: Require locked dependencies
+        run: |
+          if [[ ! -f Cargo.lock ]]; then
+            echo 'error: Cargo.lock is required for dependency policy checks' >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --no-self-update
+
+      - name: Install cargo-deny 0.22.2
+        run: cargo install cargo-deny --locked --version 0.22.2
+
+      - name: Check dependency policies
+        run: cargo deny --locked check all

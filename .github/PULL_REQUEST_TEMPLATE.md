@@ -4,16 +4,23 @@ Describe the user-visible behavior and why this approach is appropriate.
 
 ## Security impact
 
-Describe affected trust boundaries, secret-handling paths, and failure behavior.
-Write `None` only when the change cannot affect them.
+Describe affected trust boundaries, secret-handling paths, dependency direction,
+and failure behavior. Write `None` only when the change cannot affect them.
 
 ## Verification
 
+`scripts/verify-foundation.sh` runs the full local single-package gate. If it is
+not used, run the equivalent commands individually.
+
 - [ ] `cargo fmt --all -- --check`
-- [ ] `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
-- [ ] `python3 -B scripts/check-native-boundaries.py`
-- [ ] `cargo test --locked --workspace --all-features`
-- [ ] New behavior has positive and negative tests
+- [ ] `python3 -B scripts/check-module-boundaries.py`
+- [ ] `cargo check --locked --all-targets`
+- [ ] `cargo clippy --locked --all-targets -- -D warnings`
+- [ ] `cargo test --locked`
+- [ ] `cargo build --locked --release`
+- [ ] `cargo audit --file Cargo.lock`
+- [ ] `cargo deny --locked check all`
+- [ ] New behavior has positive and negative/adversarial tests
 - [ ] Real MongoDB/keychain/platform integration gates ran when the change affects them
 - [ ] No real secrets or secret-bearing logs are included
-- [ ] Documentation and implementation status are accurate
+- [ ] Documentation, packaging, platform-support, and implementation-status claims are limited to verified behavior

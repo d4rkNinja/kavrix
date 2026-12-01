@@ -1,0 +1,310 @@
+//! Service contracts crossing from CLI dispatch into feature modules.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use crate::core::context::AppContext;
+use crate::core::errors::AppError;
+use crate::core::types::{ArgumentPresence, CommandPath};
+
+/// Feature service families used by the composition root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FeatureArea {
+    /// Encrypted vault catalog and vault lifecycle operations.
+    Vault,
+    /// Flat and structured credential operations.
+    Credential,
+    /// Non-secret datastore profile routing.
+    Profile,
+    /// Stored authorization policies.
+    Policy,
+    /// Temporary consumable grants.
+    Grant,
+    /// OS-backed session unlock lifecycle.
+    Session,
+    /// Agent broker and agent execution operations.
+    Agent,
+    /// Scoped secret-bearing process execution.
+    Execution,
+    /// Security audit queries.
+    Audit,
+    /// Database backup operations.
+    Backup,
+    /// Recovery kits and protected key lifecycle operations.
+    Recovery,
+    /// Database container administration and migration.
+    Database,
+    /// Import, export, and archive transfer operations.
+    Transfer,
+    /// Diagnostics, terminal interfaces, self-update, and reference output.
+    Utility,
+}
+
+impl FeatureArea {
+    /// Every feature family represented in the Phase 1 service registry.
+    pub const ALL: [Self; 14] = [
+        Self::Vault,
+        Self::Credential,
+        Self::Profile,
+        Self::Policy,
+        Self::Grant,
+        Self::Session,
+        Self::Agent,
+        Self::Execution,
+        Self::Audit,
+        Self::Backup,
+        Self::Recovery,
+        Self::Database,
+        Self::Transfer,
+        Self::Utility,
+    ];
+}
+
+/// Secret-free invocation passed across the service boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandInvocation {
+    path: CommandPath,
+    argument_presence: ArgumentPresence,
+    json_requested: bool,
+}
+
+impl CommandInvocation {
+    /// Creates an invocation summary.
+    #[must_use]
+    pub fn new(
+        path: CommandPath,
+        argument_presence: ArgumentPresence,
+        json_requested: bool,
+    ) -> Self {
+        Self {
+            path,
+            argument_presence,
+            json_requested,
+        }
+    }
+
+    /// Canonical command path.
+    #[must_use]
+    pub fn path(&self) -> &CommandPath {
+        &self.path
+    }
+
+    /// Secret-free argument presence metadata.
+    #[must_use]
+    pub fn argument_presence(&self) -> &ArgumentPresence {
+        &self.argument_presence
+    }
+
+    /// Whether the raw invocation requested JSON before the `--` boundary.
+    #[must_use]
+    pub fn json_requested(&self) -> bool {
+        self.json_requested
+    }
+}
+
+/// Successful command result. Phase 1 services are not expected to produce
+/// this value; it exists so future implementations have an explicit contract
+/// instead of printing directly from business logic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutcome {
+    exit_code: u8,
+    stdout: Option<String>,
+}
+
+impl CommandOutcome {
+    /// Successful silent outcome.
+    #[must_use]
+    pub fn silent() -> Self {
+        Self {
+            exit_code: 0,
+            stdout: None,
+        }
+    }
+
+    /// Successful outcome with sanitized human or machine output supplied by
+    /// the presentation layer.
+    #[must_use]
+    pub fn with_stdout(stdout: impl Into<String>) -> Self {
+        Self {
+            exit_code: 0,
+            stdout: Some(stdout.into()),
+        }
+    }
+
+    /// Process exit code. Future supervised executions may mirror child codes.
+    #[must_use]
+    pub fn exit_code(&self) -> u8 {
+        self.exit_code
+    }
+
+    /// Optional stdout payload.
+    #[must_use]
+    pub fn stdout(&self) -> Option<&str> {
+        self.stdout.as_deref()
+    }
+}
+
+/// Feature service boundary. Implementations receive the invocation-scoped
+/// composition root explicitly; there is no global mutable service locator.
+pub trait FeatureService: Send + Sync {
+    /// Executes one already parsed command invocation.
+    ///
+    /// Implementations must return typed errors rather than print directly,
+    /// fabricate success, or panic for expected validation failures.
+    ///
+    /// # Errors
+    /// Returns a typed application error for validation, authorization,
+    /// infrastructure, lifecycle, or explicit unimplemented-command failure.
+    fn execute(
+        &self,
+        invocation: &CommandInvocation,
+        context: &AppContext,
+    ) -> Result<CommandOutcome, AppError>;
+}
+
+/// Phase 1 truth-preserving service implementation.
+///
+/// This is intentionally not an empty success path: every execution returns a
+/// typed `UNIMPLEMENTED` failure with exit code 1. It exists only because the
+/// command surface must be registered before business workflows are migrated.
+pub struct DeferredFeatureService {
+    area: FeatureArea,
+}
+
+impl DeferredFeatureService {
+    /// Creates a deferred service for one feature area.
+    #[must_use]
+    pub fn new(area: FeatureArea) -> Self {
+        Self { area }
+    }
+
+    /// Feature area represented by this boundary.
+    #[must_use]
+    pub fn area(&self) -> FeatureArea {
+        self.area
+    }
+}
+
+impl fmt::Debug for DeferredFeatureService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DeferredFeatureService")
+            .field("area", &self.area)
+            .finish()
+    }
+}
+
+impl FeatureService for DeferredFeatureService {
+    fn execute(
+        &self,
+        invocation: &CommandInvocation,
+        context: &AppContext,
+    ) -> Result<CommandOutcome, AppError> {
+        if !context.lifecycle().phase().permits_feature_start() {
+            return Err(AppError::unclassified(
+                "Application lifecycle does not permit starting a feature operation.",
+            ));
+        }
+        Err(AppError::unimplemented_command(invocation.path()))
+    }
+}
+
+/// Injectable immutable registry of feature services.
+#[derive(Clone)]
+pub struct ServiceRegistry {
+    services: BTreeMap<FeatureArea, Arc<dyn FeatureService>>,
+}
+
+impl ServiceRegistry {
+    /// Creates a registry whose every area returns the explicit Phase 1 typed
+    /// unimplemented failure.
+    #[must_use]
+    pub fn phase_one_deferred() -> Self {
+        let mut services = BTreeMap::new();
+        for area in FeatureArea::ALL {
+            services.insert(
+                area,
+                Arc::new(DeferredFeatureService::new(area)) as Arc<dyn FeatureService>,
+            );
+        }
+        Self { services }
+    }
+
+    /// Returns a registry with one service replaced. This is the injection
+    /// point used by tests and future real feature modules.
+    #[must_use]
+    pub fn with_service(mut self, area: FeatureArea, service: Arc<dyn FeatureService>) -> Self {
+        self.services.insert(area, service);
+        self
+    }
+
+    /// Looks up a service. Missing registrations fail closed rather than
+    /// silently succeeding.
+    ///
+    /// # Errors
+    /// Returns an internal application error when the requested feature area
+    /// was not registered by the composition root.
+    pub fn service(&self, area: FeatureArea) -> Result<Arc<dyn FeatureService>, AppError> {
+        self.services.get(&area).cloned().ok_or_else(|| {
+            AppError::internal(format!("No feature service is registered for {area:?}."))
+        })
+    }
+}
+
+impl fmt::Debug for ServiceRegistry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServiceRegistry")
+            .field("areas", &self.services.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{
+        CommandInvocation, DeferredFeatureService, FeatureArea, FeatureService, ServiceRegistry,
+    };
+    use crate::core::context::AppContext;
+    use crate::core::errors::ErrorCode;
+    use crate::core::types::{ArgumentPresence, CommandPath};
+
+    #[test]
+    fn deferred_services_fail_closed_and_typed() {
+        let registry = ServiceRegistry::phase_one_deferred();
+        let service = registry.service(FeatureArea::Vault).unwrap();
+        let context = AppContext::builder().build();
+        let invocation = CommandInvocation::new(
+            CommandPath::from_segments(["get"]),
+            ArgumentPresence::default(),
+            false,
+        );
+        let error = service.execute(&invocation, &context).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::Unimplemented);
+    }
+
+    #[test]
+    fn services_are_injectable() {
+        struct Probe;
+        impl FeatureService for Probe {
+            fn execute(
+                &self,
+                _invocation: &CommandInvocation,
+                _context: &AppContext,
+            ) -> Result<super::CommandOutcome, crate::core::errors::AppError> {
+                Ok(super::CommandOutcome::silent())
+            }
+        }
+
+        let registry = ServiceRegistry::phase_one_deferred()
+            .with_service(FeatureArea::Utility, Arc::new(Probe));
+        assert!(registry.service(FeatureArea::Utility).is_ok());
+        assert_eq!(
+            DeferredFeatureService::new(FeatureArea::Vault).area(),
+            FeatureArea::Vault
+        );
+    }
+}
