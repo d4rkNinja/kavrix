@@ -1,3 +1,0 @@
-# Direct server deployment
-
-Dispatch the main-branch workflow, choose the source branch, and select Build and deploy. The workflow verifies the selected Git SHA, fetches it into the original project checkout, discards local code edits and untracked source files, builds there, and restarts only configured PM2 apps. Environment files and mutable runtime data are preserved. No isolated release is built. Existing build outputs and PM2 configuration are backed up locally for failure recovery. Validation changes nothing. Build-only is refused when it would overwrite an active direct runtime or static site; use Build and deploy. Global locking serializes server builds. Protected build logs are in `.deploy/build.log`. No database migrations are run.

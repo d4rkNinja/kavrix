@@ -9,9 +9,10 @@ Write `None` only when the change cannot affect them.
 
 ## Verification
 
-- [ ] `pnpm verify`
-- [ ] `pnpm test:coverage`
-- [ ] `pnpm audit --audit-level high`
+- [ ] `cargo fmt --all -- --check`
+- [ ] `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
+- [ ] `python3 -B scripts/check-native-boundaries.py`
+- [ ] `cargo test --locked --workspace --all-features`
 - [ ] New behavior has positive and negative tests
 - [ ] Real MongoDB/keychain/platform integration gates ran when the change affects them
 - [ ] No real secrets or secret-bearing logs are included
