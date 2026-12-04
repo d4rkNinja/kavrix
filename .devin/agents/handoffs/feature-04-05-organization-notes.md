@@ -260,3 +260,52 @@ residual security work before Feature 04/05 can be called verified-complete.
 Commits: `cbe669d` (desktop core), `c45b3e2` (Ratatui workflows),
 `2daebf9` (migration, context menus, editor, probes, parity, docs, fixes).
 All work is local on `main-rust`; nothing pushed.
+
+---
+
+## Independent security review outcome (commit `79df501`)
+
+The commissioned independent adversarial review
+(`.devin/agents/handoffs/security-review-04-05.md`) found **0 critical, 4
+high, 4 medium, 2 low** findings. All four highs remediated and regression-tested:
+
+1. Desktop sensitive-note edit lacked the TUI-style risk confirmation — now
+   gated in both the standalone screen and attached notes; revealed viewer
+   content is never reused for edit without fresh confirmation.
+2. Desktop sensitivity downgrade self-confirmed — now requires distinct
+   explicit approval with consequence text before the engine receives the
+   downgrade bit.
+3. Desktop plaintext drafts persisted in React state after close — editor
+   and parent copies now dropped on every close path (documented as
+   reference dropping, not memory erasure).
+4. Plaintext-bearing `Debug` on IPC reveal response types — redacted.
+   TUI paste sanitization buffers zeroized.
+
+Verified-correct controls confirmed by the review include: service-gated
+reveal/copy before projection, metadata-only list responses, attached-note
+inheritance enforcement, stdin-frame CLI content input, explicit Tauri
+command registration without dangerous plugin permissions, inert markdown
+rendering, encrypted-at-rest organization data with no plaintext indexes,
+and the migration backup/atomic-publication path.
+
+**Open items now carried as release-blocking decisions** (documented in
+`docs/security/organization-security.md` and `docs/engineering/validation-evidence.md`):
+renderer-attested confirmation needs a native/Rust-mediated design decision
+before release; plaintext-lifetime residuals in IPC/JS/terminal layers are
+inherent but must stay documented; `folder_update`/move capability
+confusion; registered unsupported template commands; the missing unified
+audit surface; migration recovery posture (no restore workflow).
+
+Regression evidence: 7 new security tests in
+`desktop/frontend/src/features/notes/security-regression.test.tsx`;
+final gates — 302 lib + 14 black-box + 2 parity Rust tests, 176/176
+frontend tests, fmt/clippy/typecheck/lint/build/module-boundaries/docs clean.
+
+## Feature 04/05 honest status
+
+All six mandated requirement areas are implemented with executable evidence.
+The feature family is **not release-complete**: the release-blocking security
+decisions above, the environmental evidence gaps (live-webview ACL,
+interactive PTY, real OS clipboard, MongoDB, non-macOS platforms), and the
+missing unified audit surface must be resolved first. Do not start Feature
+06/07 work that depends on claiming these as done.
