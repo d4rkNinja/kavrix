@@ -182,6 +182,31 @@ The following table records the gate results from the earlier credential snapsho
 
 Not proven: interactive TUI/CLI sessions on a real terminal; real OS clipboard copy/clear; desktop webview rendering, packaging, or non-macOS platforms; MongoDB datastore coverage of the credential paths; concurrent cross-interface edits; exhaustive canary scans across every error/event/frontend-state path; independent review sign-off at the time this entry was written.
 
+## KAV-CRED-008/009/010 organization and secure-notes snapshot (piecewise — no full gate sweep on the current tree)
+
+Scope: folders, managed tags, secure notes, credential moves, organization-aware filtering, and the legacy organization migration (`migrate preview`/`apply`). Evidence is assembled from the feature implementation handoffs; this snapshot records what exists and what does not, conservatively.
+
+### Evidence that exists (macOS host)
+
+- Engine integration tests in `src/infrastructure/credential_integration_test.rs`: folder hierarchy/movement/filtering/removal atomicity; managed-tag normalization/assign/filter/merge; secure-note unified lifecycle, inheritance rejection, reveal gating, archival. All passing in their recorded runs on macOS.
+- Migration tests (`cargo test --locked migration`): 8/8 passed — pure planner tests plus file-store integration tests for atomic/verified/idempotent apply, backup-destination conflict blocking, root fallback, pre-existing-folder suffixing, whitespace adjustment.
+- Manual CLI smoke on a disposable file vault under `target/kavrix-test-tmp/`: init → `migrate preview --json` → `migrate apply --json --confirm --backup-file` → post-apply preview; payload version 1→3, backup mode `-rw-------` with verified readback, vault revision 0→1, completion marker present, post-apply `alreadyMigrated`.
+- TUI state/palette unit tests covering organization actions, filtering, marks, and note-editor state transitions; a prior full `cargo test` run during the feature checkpoint reported 251 lib + 14 black-box passes, but that run predates the migration tooling and the in-progress TUI editor upgrade.
+- Desktop frontend: typecheck/lint/build pass; 169/169 jsdom tests pass including organization sidebar, notes screen, context menus, and the `assertNoSecretResponseKeys` contract guard.
+
+### Evidence that does not exist (must not be claimed)
+
+- No CLI black-box/PTY coverage of the individual `folder`/`tag`/`note`/`migrate` route argument shapes; `tests/org_parity.rs` covers an end-to-end CLI organization round-trip plus confirmation-gated reveal and revision advancement, and `src/commands/migrate` has one manual CLI smoke, but per-route stdin-frame and error-shape matrix coverage does not exist.
+- No live-webview ACL/capability enforcement probes; the raw IPC probes in `src/infrastructure/ipc/probe_tests.rs` exercise real generated-handler routing, serde transport deserialization (malformed/wrong-type/oversized/unknown-field bodies), locked-vault, cross-vault, unconfirmed-reveal, stale-revision, recursive-delete-confirmation, and canary-scan enforcement under the Tauri mock runtime, but mock-runtime IPC cannot prove production webview permission gating. Onboarding commands are not probeable under `MockRuntime` because `onboarding_initialize` uses the concrete Wry `AppHandle` (documented in `.devin/agents/handoffs/ipc-probe-results.md`).
+- No interactive TUI session evidence; the zeroizing multiline note editor (cursor movement/selection/undo/preview) is unit-test-proven as a state machine, and lock/idle closing drops the zeroizing buffer by construction, but no PTY-driven interactive evidence exists.
+- No real OS-clipboard evidence for note copy; recording-fake coverage only.
+- No MongoDB-backed evidence for any organization or migration path; no live transaction-capable migration test.
+- No cross-platform evidence (macOS only); no Windows/Linux claims.
+- No performance/benchmark evidence for large trees or high tag/note counts.
+- No CLI-vs-direct-engine parity harness: engine services are `pub(crate)`, so `tests/org_parity.rs` proves CLI executable consistency and six-process concurrent-mutation integrity (typed conflicts, no corruption, no lost successful mutations) rather than direct CLI-vs-engine comparison; structural parity for TUI/desktop holds because all interfaces dispatch through the same services, but that reasoning is architectural, not executable evidence.
+- No independent security review of plaintext lifetime in IPC reveal responses and desktop JS editor state (open item in `docs/security/organization-security.md`).
+- Migration backup format is migration-scoped with no restore workflow; skipped malformed legacy notes cannot be re-migrated because the completion marker prevents re-application.
+
 ## Explicit non-evidence and remaining blockers
 
 KAV-ONB-001 remains **not security-verified and not release-complete**. The final coordinated macOS gate sweep now passes against the remediated source, and black-box CLI coverage includes concurrency, SIGINT cancellation, SIGKILL stale-lock recovery, malformed frames, machine JSON errors, and secret-canary scans. Prior raw-desktop-IPC evidence proves the architecture can initialize through a real macOS webview, but the full IPC initialization/progress/cancellation probe was not repeated against the exact final binary after the last remediation edits. The final custom-protocol release binary passed process smoke only. The following remain unproven:

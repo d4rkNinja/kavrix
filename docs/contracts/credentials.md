@@ -26,7 +26,7 @@ The persistence model is a projection onto the authenticated legacy structured i
 - `item.templateId` and `item.templateVersion` must continue to match the owning internal group's embedded legacy template exactly, as required by the legacy structured payload invariant;
 - legacy flat v2 vaults remain compatibility input/migration evidence. New simplified credential behavior targets structured item payloads rather than a parallel flat engine.
 
-Folders are contract-only and deferred. A credential aggregate may preserve migrated folder-like metadata, but general folder creation, editing, moving, authorization inheritance, or folder-oriented storage behavior is not approved by this contract. Requests that require folder behavior must fail with a typed unsupported/deferred error rather than silently treating legacy context/service groups as folders.
+Folders were originally contract-only; the organization subset is now implemented and owned by [organization.md](organization.md): `FolderService` provides create/list/tree/show/update/move/remove plus atomic credential moves. This contract's load-bearing restrictions stand: folders remain optional organizational labels, never security containers, and legacy context/service groups are never presented as folders or authorization containers. Folder authorization inheritance is not approved behavior.
 
 ## Deliberate credential-name uniqueness rule
 
@@ -67,7 +67,7 @@ CredentialSummary {
   vaultId: VaultId
   name: CredentialName
   template: CredentialTemplateReference
-  folderPath: FolderPath?                # preserved metadata only while folders are deferred
+  folderId: string?                      # implemented organization association; see organization.md
   tags: Tag[]
   favorite: boolean
   archivedAt: Timestamp?
@@ -168,7 +168,7 @@ CredentialCreateStructuredRequest {
 }
 ```
 
-The service validates the selected built-in template through [templates.md](templates.md), validates field values through [credential-fields.md](credential-fields.md), creates or reuses the encapsulated internal legacy group projection as needed, and writes exactly one item in the same vault mutation. A request carrying a folder path or requiring folder creation is unsupported while folders are deferred. Unknown template keys, user-supplied reusable template definitions, and mismatched template versions fail validation/unsupported-type checks.
+The service validates the selected built-in template through [templates.md](templates.md), validates field values through [credential-fields.md](credential-fields.md), creates or reuses the encapsulated internal legacy group projection as needed, and writes exactly one item in the same vault mutation. Create/edit accept an optional folder reference resolved inside the same vault mutation (see [organization.md](organization.md)); a folder reference that does not resolve fails closed. Unknown template keys, user-supplied reusable template definitions, and mismatched template versions fail validation/unsupported-type checks.
 
 Response is `CredentialMutationResult` with redacted summaries. Secret input is never echoed.
 
@@ -266,7 +266,7 @@ CredentialMoveRequest {
 }
 ```
 
-Until the optional-folder feature is approved and specified, this operation returns typed unsupported/deferred failure rather than fabricating a move. Legacy context/service migration or internal projection maintenance is not a user-facing folder move and must not expose folders as security containers.
+This operation is implemented by `FolderService::move_credentials` — atomic bulk moves of 1–100 credentials inside the single vault mutation; see [organization.md](organization.md). Legacy context/service migration or internal projection maintenance is not a user-facing folder move and must not expose folders as security containers.
 
 ### `credential_remove` (`OP-CRED-010`) and `credential_permanently_remove` (`OP-CRED-011`)
 
@@ -398,7 +398,7 @@ The following are target typed detail categories. They are not new process exit 
 | `CREDENTIAL_NOT_FOUND` | vault, credential, field, snapshot, or required object missing | `CREDENTIAL_MISSING` / 11 |
 | `CREDENTIAL_AMBIGUOUS_REFERENCE` | user-supplied selector resolves to multiple active objects | `USAGE_ERROR` / 2 |
 | `CREDENTIAL_DUPLICATE_ACTIVE_NAME` | create/rename/migration would violate vault-wide uniqueness | `USAGE_ERROR` / 2 |
-| `CREDENTIAL_UNSUPPORTED` | deliberately unsupported/deferred capability such as folders or user-defined template persistence | `UNCLASSIFIED_FAILURE` / 1 until the external error contract gains a precise unsupported class |
+| `CREDENTIAL_UNSUPPORTED` | deliberately unsupported/deferred capability such as user-defined template persistence | `UNCLASSIFIED_FAILURE` / 1 until the external error contract gains a precise unsupported class |
 | `CREDENTIAL_AUTHENTICATION` | unlock/authentication failure | `AUTHENTICATION_FAILED` / 10 |
 | `CREDENTIAL_AUTHORIZATION_DENIED` | policy/grant/field authority denies release/use | `AUTHORIZATION_DENIED` / 12 |
 | `CREDENTIAL_GRANT_INVALID` | grant missing/expired/exhausted/revoked/malformed | `GRANT_INVALID` / 13 |
@@ -410,7 +410,7 @@ The following are target typed detail categories. They are not new process exit 
 | `CREDENTIAL_INTEGRITY` | authentication, rollback, corrupt payload, binding, or schema-integrity failure | `SECURITY_INTEGRITY_FAILURE` / 16 |
 | `CREDENTIAL_INTERNAL` | unexpected invariant failure after safe validation | `UNCLASSIFIED_FAILURE` / 1 |
 
-`UNIMPLEMENTED` remains a temporary Phase 1 development-preview failure for routes with no implementation. It must not be reused as the permanent product error for deliberately unsupported folders, template lifecycle operations, or clipboard behavior.
+`UNIMPLEMENTED` remains a temporary Phase 1 development-preview failure for routes with no implementation. It must not be reused as the permanent product error for deliberately unsupported template lifecycle operations or clipboard behavior.
 
 ## Current Rust implementation status
 
@@ -429,17 +429,17 @@ Implemented bound deltas versus the target text below (recorded here rather than
 
 Interface wiring actually present:
 
-- **CLI:** `kavrix add|get|ls|list|edit|remove|rm|mv|has|view`; `kavrix credential create|list|show|edit|rename|duplicate|remove` and `credential field add|list|get|edit|remove`; `kavrix template list|show|validate` plus typed-unsupported `template create|edit|duplicate|remove`; hidden `kavrix vault list|status`; and structured `item create|list|show|rename|remove` and `field set|list|get|remove` adapters. Secret input is limited to `--passphrase-stdin`, `--database-url-stdin`/`--mongo-uri-stdin`, and the command frames `--value-stdin`, `--value-stdin-base64`, `--values-stdin`, `--definition-stdin`, consumed in that order; plaintext secret arguments are rejected and unsupported routing overrides fail closed. `context *`, `service *`, `note *`, `item history *`, and `stats` still delegate to the fail-closed `UNIMPLEMENTED` path.
+- **CLI:** `kavrix add|get|ls|list|edit|remove|rm|mv|has|view`; `kavrix credential create|list|show|edit|rename|duplicate|remove` and `credential field add|list|get|edit|remove`; `kavrix template list|show|validate` plus typed-unsupported `template create|edit|duplicate|remove`; hidden `kavrix vault list|status`; and structured `item create|list|show|rename|remove` and `field set|list|get|remove` adapters. Secret input is limited to `--passphrase-stdin`, `--database-url-stdin`/`--mongo-uri-stdin`, and the command frames `--value-stdin`, `--value-stdin-base64`, `--values-stdin`, `--definition-stdin`, consumed in that order; plaintext secret arguments are rejected and unsupported routing overrides fail closed. `context *`, `service *`, `item history *`, and `stats` still delegate to the fail-closed `UNIMPLEMENTED` path; modern `note *` organization routes are implemented (the legacy-shaped `note add` adapter remains fail-closed — see `docs/migration/command-compatibility.md`).
 - **TUI:** `kavrix tui` is a credential-manager Ratatui surface over the same service (list/search, details, template-picker create, field add/update, reveal overlay, clipboard copy, duplicate, tombstone remove, idle lock). It does not yet expose rename, field removal/reorder, or metadata editing.
 - **Desktop:** typed `credential_*` and `template_*` Tauri IPC commands in `src/infrastructure/ipc/credential.rs` behind per-command capabilities, consumed by `desktop/frontend/src/features/credentials/`; `template_create`/`template_update`/`template_remove` return the typed unsupported outcome.
 
-Not implemented in this slice: `credential_permanently_remove` (`OP-CRED-011`), history/snapshot operations (`OP-CRED-013` through `OP-CRED-015`), `credential_generate_into` (`OP-CRED-018`), folder operations (`OP-CRED-009` target), notes, the full `OP-CRED-012` conflict report, policy/grant-evaluator integration for reveal/copy, reauthentication enforcement, and MongoDB-backed credential evidence. Evidence so far is macOS-only unit/integration/jsdom subsets; the full gate sweep must be rerun after the recent core fixes before any verification claim.
+Not implemented in this slice: `credential_permanently_remove` (`OP-CRED-011`), history/snapshot operations (`OP-CRED-013` through `OP-CRED-015`), `credential_generate_into` (`OP-CRED-018`), the full `OP-CRED-012` conflict report, policy/grant-evaluator integration for reveal/copy, reauthentication enforcement, and MongoDB-backed credential evidence. Folder operations (`OP-CRED-009`/`OP-FOLDER-*`), tags (`OP-TAG-*`), and secure notes (`OP-NOTE-*`) are implemented in the organization/secure-note services and documented in [organization.md](organization.md) and [secure-notes.md](secure-notes.md). Evidence so far is macOS-only unit/integration/jsdom subsets; the full gate sweep must be rerun after the recent core fixes before any verification claim.
 
 ## Interface availability
 
 | Interface | Target availability | Current factual state |
 | --- | --- | --- |
-| CLI | Credential lifecycle, duplicate/history/template inspection, generation-into, reveal where explicitly requested; copy only when a documented platform clipboard adapter exists | Implemented subset: `add`/`get`/`ls`/`list`/`edit`/`remove`/`rm`/`mv`/`has`/`view`, the `credential`/`template` namespaces, hidden `vault list|status`, and `item`/`field` structured adapters all dispatch to `CredentialService`; `credential field get --copy` uses the platform clipboard adapter when composed. History, generate-into, permanent remove, folders, notes, and `context`/`service` management remain deferred or fail closed. |
+| CLI | Credential lifecycle, duplicate/history/template inspection, generation-into, reveal where explicitly requested; copy only when a documented platform clipboard adapter exists | Implemented subset: `add`/`get`/`ls`/`list`/`edit`/`remove`/`rm`/`mv`/`has`/`view`, the `credential`/`template` namespaces, hidden `vault list|status`, and `item`/`field` structured adapters all dispatch to `CredentialService`; `credential field get --copy` uses the platform clipboard adapter when composed. `folder`/`tag`/`note`/`credential move`/`migrate` organization routes are implemented over the organization services. History, generate-into, permanent remove, and `context`/`service` management remain deferred or fail closed. |
 | TUI | Guided list/search/show/edit/history/reveal/copy workflows over the same service | Implemented subset: `kavrix tui` credential manager covers list/search/show/create/field add+update/reveal/copy/duplicate/remove over `CredentialService` with masked rendering and idle lock; macOS unit evidence only, no interactive-session or full-parity verification. |
 | Desktop | Typed IPC forms/list/detail/history/reveal/copy workflows over the same service | Implemented subset: `credential_*`/`template_*` typed IPC plus the React credentials workspace; jsdom and raw-IPC probe evidence only, no visual/packaging/non-macOS verification. History IPC does not exist. |
 
@@ -449,7 +449,7 @@ Equivalent requests must produce equivalent validation, authorization, revision,
 
 - No second credential/template engine, database, daemon, synchronization service, or interface-specific repository.
 - No user-defined reusable template persistence or lifecycle; see [templates.md](templates.md).
-- No folder implementation, nested-folder semantics, folder authorization inheritance, or folder-as-security-container behavior.
+- No folder authorization inheritance or folder-as-security-container behavior; folder CRUD/movement is implemented as organization-only data per [organization.md](organization.md).
 - No stable-ID execution-reference syntax decision; the unresolved decision in `rules/00-source-of-truth.md` remains open and legacy `field:` references remain compatibility data.
 - No TOTP code generation, SSH/cloud authentication workflow, certificate validation workflow, or attachment lifecycle merely because corresponding field types or metadata exist.
 - No collaboration, sharing, hosted cloud synchronization, enterprise RBAC, or multi-user conflict merging.

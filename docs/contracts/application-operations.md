@@ -29,7 +29,7 @@ Every implementation task must expand the row for its operation into a complete 
 | `OP-CRED-006` | Credential | `credential_copy_field` | `KAV-CRED-007` | TUI/Desktop; CLI where platform appropriate | Rust implemented subset | plaintext is placed on the clipboard inside Rust via `ClipboardPort`; no composed adapter fails typed unsupported; explicit-empty copy is typed unsupported |
 | `OP-CRED-007` | Credential | `credential_edit` | `KAV-CRED-001/006` | CLI/TUI/Desktop | Rust implemented subset | masked keep/replace/clear updates plus custom-field add/update/remove/reorder under expected-revision compare-and-write; custom fields use itemFields/itemValues |
 | `OP-CRED-008` | Credential | `credential_rename` | `KAV-CRED-002` | CLI/TUI/Desktop | Rust implemented subset | `credential rename`/`mv` adapters; must not alter security bindings |
-| `OP-CRED-009` | Credential | `credential_move` | `KAV-CRED-002/008` | CLI/TUI/Desktop | Deferred | folders are contract-only/deferred; `mv` is a rename compatibility adapter, not folder movement |
+| `OP-CRED-009` | Credential | `credential_move` | `KAV-CRED-002/008` | CLI/TUI/Desktop | Rust implemented subset | atomic bulk moves (1–100 references) implemented in `FolderService::move_credentials` inside the single vault mutation; `mv` remains a rename-only compatibility adapter, not folder movement; see [organization.md](organization.md) |
 | `OP-CRED-010` | Credential | `credential_remove` | `KAV-CRED-001` | CLI/TUI/Desktop | Rust implemented subset | non-permanent `deletedAt` tombstone requiring exact-name confirmation; permanent removal (`OP-CRED-011`) is not implemented |
 | `OP-CRED-011` | Credential | `credential_permanently_remove` | `KAV-CRED-001` | CLI/Desktop advanced/TUI advanced | Not implemented | no permanent-removal route exists; tombstone remove only |
 | `OP-CRED-012` | Credential | `credential_duplicate_check` | `KAV-CRED-013` | CLI/TUI/Desktop | Rust implemented subset | `has`/`duplicate_name_report`/desktop `credential_duplicate_check` report exact active-name matches only; the full conflict report is not implemented; never merge automatically |
@@ -40,6 +40,29 @@ Every implementation task must expand the row for its operation into a complete 
 | `OP-CRED-017` | Credential | `credential_template_show` | `KAV-CRED-005` | CLI/TUI/Desktop | Rust implemented | schema/presentation metadata only; built-in registry authoritative |
 | `OP-CRED-018` | Credential | `credential_generate_into` | `KAV-CRED-014/KAV-DEV-002` | CLI/TUI/Desktop | Deferred | `generate` delegates to fail-closed `UNIMPLEMENTED`; generated-secret storage is not wired |
 | `OP-CRED-019` | Credential | `credential_template_validate` | `KAV-CRED-005/006` | CLI/TUI/Desktop | Rust implemented | side-effect-free draft validation via `validate_template_draft`; no template persistence |
+| `OP-FOLDER-001` | Folder | `folder_create` | `KAV-CRED-008` | CLI/TUI/Desktop | Rust implemented subset | depth-5/sibling-uniqueness validation inside the vault mutation; macOS engine evidence only; see [organization.md](organization.md) |
+| `OP-FOLDER-002` | Folder | `folder_list` | `KAV-CRED-008` | CLI/TUI/Desktop | Rust implemented subset | tri-state parent filtering (all/roots/children); secret-free metadata |
+| `OP-FOLDER-003` | Folder | `folder_tree` | `KAV-CRED-008` | CLI/TUI/Desktop | Rust implemented subset | nested tree projection with live counts |
+| `OP-FOLDER-004` | Folder | `folder_show` | `KAV-CRED-008` | CLI/TUI/Desktop | Rust implemented subset | id/exact/normalized/path reference resolution, fail-closed on ambiguity |
+| `OP-FOLDER-005` | Folder | `folder_update` | `KAV-CRED-008` | CLI/TUI/Desktop | Rust implemented subset | masked patches with expected revision; name cannot be cleared |
+| `OP-FOLDER-006` | Folder | `folder_move` | `KAV-CRED-008` | CLI/TUI/Desktop | Rust implemented subset | self-parent/cycle/depth/sibling-collision rejection |
+| `OP-FOLDER-007` | Folder | `folder_remove` | `KAV-CRED-008` | CLI/TUI/Desktop | Rust implemented subset | four explicit strategies; recursive tombstones credentials and archives notes, confirmation-gated |
+| `OP-TAG-001` | Tag | `tag_create` | `KAV-CRED-009` | CLI/TUI/Desktop | Rust implemented subset | NFKC+trim+lowercase normalized duplicate prevention; macOS engine evidence only; see [organization.md](organization.md) |
+| `OP-TAG-002` | Tag | `tag_list` | `KAV-CRED-009` | CLI/TUI/Desktop | Rust implemented subset | optional query filter; usage counts are live metadata |
+| `OP-TAG-003` | Tag | `tag_show` | `KAV-CRED-009` | CLI/TUI/Desktop | Rust implemented subset | id/exact/normalized reference resolution |
+| `OP-TAG-004` | Tag | `tag_update` | `KAV-CRED-009` | CLI/TUI/Desktop | Rust implemented subset | masked name/color patches; name cannot be cleared |
+| `OP-TAG-005` | Tag | `tag_assign` | `KAV-CRED-009` | CLI/TUI/Desktop | Rust implemented subset | resolve-or-create through `ensure_tag_ids`; 1–100 references; 100-tag per-credential bound fails closed |
+| `OP-TAG-006` | Tag | `tag_unassign` | `KAV-CRED-009` | CLI/TUI/Desktop | Rust implemented subset | resolve-only; never creates definitions |
+| `OP-TAG-007` | Tag | `tag_merge` | `KAV-CRED-009` | CLI/TUI/Desktop | Rust implemented subset | atomic association rewiring across credentials and notes; self-merge rejected |
+| `OP-TAG-008` | Tag | `tag_remove` | `KAV-CRED-009` | CLI/TUI/Desktop | Rust implemented subset | in-use removal confirmation-gated; never deletes credentials/notes |
+| `OP-NOTE-001` | Note | `note_create` | `KAV-CRED-010` | CLI/TUI/Desktop | Rust implemented subset | standalone or credential-attached; attached inheritance enforced; 1 MiB content bound; macOS engine evidence only; see [secure-notes.md](secure-notes.md) |
+| `OP-NOTE-002` | Note | `note_list` | `KAV-CRED-010` | CLI/TUI/Desktop | Rust implemented subset | metadata-only; credential/folder/tag/pinned/query filters; pinned-first ordering |
+| `OP-NOTE-003` | Note | `note_show` | `KAV-CRED-010` | CLI/TUI/Desktop | Rust implemented subset | metadata only; id-or-title resolution with ambiguity failure |
+| `OP-NOTE-004` | Note | `note_reveal_content` | `KAV-CRED-010` | CLI/TUI/Desktop | Rust implemented subset | sensitive notes require explicit confirmation before content projection |
+| `OP-NOTE-005` | Note | `note_copy_content` | `KAV-CRED-010` | TUI/Desktop | Rust implemented subset | clipboard port inside Rust after disclosure authorization; no CLI route yet; typed-unsupported without a clipboard adapter |
+| `OP-NOTE-006` | Note | `note_update` | `KAV-CRED-010` | CLI/TUI/Desktop | Rust implemented subset | masked revisioned patches; sensitivity-downgrade confirmation; attached notes reject folder/tag patches |
+| `OP-NOTE-007` | Note | `note_set_pinned` | `KAV-CRED-010` | CLI/TUI/Desktop | Rust implemented subset | presentation metadata only |
+| `OP-NOTE-008` | Note | `note_remove` | `KAV-CRED-010` | CLI/TUI/Desktop | Rust implemented subset | archival (`archived_at`) with confirmation; no hard delete |
 | `OP-VAULT-001` | Vault | `vault_create` | `KAV-VAULT-001/002` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | independently encrypted vault |
 | `OP-VAULT-002` | Vault | `vault_list` | `KAV-VAULT-002/005` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | safe metadata summaries |
 | `OP-VAULT-003` | Vault | `vault_show` | `KAV-VAULT-005` | CLI/TUI/Desktop | Legacy subsets shipped | no key material |
@@ -131,9 +154,9 @@ Every implementation task must expand the row for its operation into a complete 
 | `OP-DATA-009` | Data | `backup_restore` | `KAV-DATA-005` | CLI/TUI/Desktop | Legacy shipped | explicit confirmation and rollback checks |
 | `OP-DATA-010` | Data | `firewall_backup_create` | `KAV-DATA-006` | CLI/TUI/Desktop advanced | Legacy 0.3.4 shipped | includes sealed authorization sidecar |
 | `OP-DATA-011` | Data | `firewall_backup_restore` | `KAV-DATA-006` | CLI/TUI/Desktop advanced | Legacy 0.3.4 shipped | discards archived grants |
-| `OP-DATA-012` | Data | `migration_inspect` | `KAV-DATA-008` | CLI/TUI/Desktop advanced | Legacy db migrate plus simplification migration planned | read-only inspection |
-| `OP-DATA-013` | Data | `migration_dry_run` | `KAV-DATA-008` | CLI/TUI/Desktop advanced | Planned for credential simplification | conflict report |
-| `OP-DATA-014` | Data | `migration_apply` | `KAV-DATA-008` | CLI/TUI/Desktop advanced | Legacy db migrate shipped; simplification planned | backup + explicit confirmation |
+| `OP-DATA-012` | Data | `migration_inspect` | `KAV-DATA-008` | CLI only | Rust implemented subset (combined) | `migrate preview` implements inspection and dry-run as one read-only command; no separate inspect command exists; see [organization-migration.md](../migration/organization-migration.md) |
+| `OP-DATA-013` | Data | `migration_dry_run` | `KAV-DATA-008` | CLI only | Rust implemented subset (combined) | deterministic plan with conflict severities inside `migrate preview` |
+| `OP-DATA-014` | Data | `migration_apply` | `KAV-DATA-008` | CLI only | Rust implemented subset | verified migration-scoped backup + explicit confirmation + atomic single-mutation apply + post-migration verification; file-store evidence only, no restore workflow |
 | `OP-DEV-001` | Developer tools | `generate_password` | `KAV-DEV-001` | CLI/TUI/Desktop | Legacy shipped | explicit output/storage choice |
 | `OP-DEV-002` | Developer tools | `generate_token` | `KAV-DEV-001` | CLI/TUI/Desktop | Legacy shipped | hex/base64url formats |
 | `OP-DEV-003` | Developer tools | `generate_store_secret` | `KAV-DEV-002/KAV-CRED-014` | CLI/TUI/Desktop | Legacy shipped | direct encrypted storage |

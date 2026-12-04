@@ -53,6 +53,10 @@ pub const EXIT_SECURITY_INTEGRITY_FAILURE: u8 = 16;
 pub const EXIT_CONFIRMATION_REQUIRED: u8 = 17;
 /// A supervised executable failed or could not start.
 pub const EXIT_EXECUTION_FAILED: u8 = 18;
+/// Additive modern-surface exit code for retryable revision conflicts.
+/// Legacy-compatible routes never emit this class; it extends the frozen
+/// legacy vocabulary only for the additive organization/notes surface.
+pub const EXIT_REVISION_CONFLICT: u8 = 19;
 
 /// Stable machine-readable error code.
 ///
@@ -86,6 +90,11 @@ pub enum ErrorCode {
     ExecutionFailed,
     /// Registered command exists but its feature service is not implemented.
     Unimplemented,
+    /// Retryable optimistic-concurrency revision conflict. Additive modern
+    /// class outside the frozen legacy vocabulary; emitted only where the
+    /// shared engine rejects a mutation because the object changed
+    /// concurrently. Automation may retry after re-reading.
+    RevisionConflict,
 }
 
 impl ErrorCode {
@@ -104,6 +113,7 @@ impl ErrorCode {
             Self::SecurityIntegrityFailure => EXIT_SECURITY_INTEGRITY_FAILURE,
             Self::ConfirmationRequired => EXIT_CONFIRMATION_REQUIRED,
             Self::ExecutionFailed => EXIT_EXECUTION_FAILED,
+            Self::RevisionConflict => EXIT_REVISION_CONFLICT,
         }
     }
 }

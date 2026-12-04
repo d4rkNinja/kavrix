@@ -93,7 +93,7 @@ pub(crate) fn credential_error(error: CredentialError) -> AppError {
             "The field key is duplicated within the credential.".to_owned(),
         ),
         CredentialError::Conflict => (
-            ErrorCode::UnclassifiedFailure,
+            ErrorCode::RevisionConflict,
             "The credential changed concurrently; retry the operation.".to_owned(),
         ),
         CredentialError::StorageAmbiguous => (

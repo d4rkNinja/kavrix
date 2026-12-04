@@ -25,6 +25,7 @@ pub(crate) mod item;
 pub(crate) mod key;
 pub(crate) mod list;
 pub(crate) mod ls;
+pub(crate) mod migrate;
 pub(crate) mod mv;
 pub(crate) mod note;
 pub(crate) mod policy;
@@ -100,6 +101,7 @@ pub(crate) fn root_command() -> clap::Command {
         .subcommand(update::command())
         .subcommand(frames::command())
         .subcommand(db::command())
+        .subcommand(migrate::command())
 }
 
 /// Typed executable command route. Non-executing groups are intentionally absent.
@@ -291,6 +293,8 @@ pub(crate) enum CommandRoute {
     NoteRename,
     /// `kavrix note pin`.
     NotePin,
+    /// `kavrix note copy`.
+    NoteCopy,
     /// `kavrix note unpin`.
     NoteUnpin,
     /// `kavrix note list`.
@@ -363,6 +367,10 @@ pub(crate) enum CommandRoute {
     Update,
     /// `kavrix frames`.
     Frames,
+    /// `kavrix migrate preview`.
+    MigratePreview,
+    /// `kavrix migrate apply`.
+    MigrateApply,
     /// `kavrix db init`.
     DbInit,
     /// `kavrix db status`.
@@ -534,6 +542,7 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::NoteEdit, &["note", "edit"]),
     (CommandRoute::NoteRename, &["note", "rename"]),
     (CommandRoute::NotePin, &["note", "pin"]),
+    (CommandRoute::NoteCopy, &["note", "copy"]),
     (CommandRoute::NoteUnpin, &["note", "unpin"]),
     (CommandRoute::NoteList, &["note", "list"]),
     (CommandRoute::NoteAdd, &["note", "add"]),
@@ -570,6 +579,8 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::DoctorHealth, &["doctor", "health"]),
     (CommandRoute::Update, &["update"]),
     (CommandRoute::Frames, &["frames"]),
+    (CommandRoute::MigratePreview, &["migrate", "preview"]),
+    (CommandRoute::MigrateApply, &["migrate", "apply"]),
     (CommandRoute::DbInit, &["db", "init"]),
     (CommandRoute::DbStatus, &["db", "status"]),
     (CommandRoute::DbKeyStatus, &["db", "key", "status"]),
@@ -872,6 +883,9 @@ pub(crate) fn execute_route(
             crate::commands::note::rename::execute(matches, invocation, context)
         }
         CommandRoute::NotePin => crate::commands::note::pin::execute(matches, invocation, context),
+        CommandRoute::NoteCopy => {
+            crate::commands::note::copy::execute(matches, invocation, context)
+        }
         CommandRoute::NoteUnpin => {
             crate::commands::note::unpin::execute(matches, invocation, context)
         }
@@ -962,6 +976,12 @@ pub(crate) fn execute_route(
         }
         CommandRoute::Update => crate::commands::update::execute(matches, invocation, context),
         CommandRoute::Frames => crate::commands::frames::execute(matches, invocation, context),
+        CommandRoute::MigratePreview => {
+            crate::commands::migrate::preview::execute(matches, invocation, context)
+        }
+        CommandRoute::MigrateApply => {
+            crate::commands::migrate::apply::execute(matches, invocation, context)
+        }
         CommandRoute::DbInit => crate::commands::db::init::execute(matches, invocation, context),
         CommandRoute::DbStatus => {
             crate::commands::db::status::execute(matches, invocation, context)
@@ -1036,10 +1056,10 @@ mod tests {
 
     #[test]
     fn catalog_contains_exactly_the_approved_executable_surface() {
-        // 107 legacy-compatible routes + 45 additive credential, template, vault,
-        // folder, tag, and secure-note routes recorded in the compatibility
-        // and organization contracts.
-        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 152);
+        // 107 legacy-compatible routes + 48 additive credential, template, vault,
+        // folder, tag, secure-note, and migration routes recorded in the
+        // compatibility and organization contracts.
+        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 155);
     }
 
     #[test]

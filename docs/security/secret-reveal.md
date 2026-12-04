@@ -24,6 +24,10 @@ Same authority model as reveal, but the plaintext is written to the OS clipboard
 - Clipboard managers, synchronous owners, screenshots, OS history, and user pastes can retain copies; no guaranteed erasure is claimed.
 - Headless/unsupported platforms — including any invocation without a composed `ClipboardPort` — return the typed unsupported outcome; there is no fallback to printing or revealing the secret.
 
+## Secure notes (`OP-NOTE-004`/`OP-NOTE-005`)
+
+The same decision order applies to secure-note content: sensitive notes (the default) require explicit confirmation on every `note_reveal_content`/`note_copy_content` call; standard notes do not. Note copy routes through `CredentialService::copy_secret_text_best_effort` exactly like field copy — plaintext never returns to the caller and never crosses the JavaScript boundary. Sensitivity downgrade is itself a gated operation (`confirm_sensitivity_downgrade`). Note titles, formats, sensitivity labels, and counts are metadata, not secrets. CLI `note show --reveal` emits plaintext to stdout/JSON only after the gate, with the same terminal-exposure residuals as field reveal. There is no bulk note export surface.
+
 ## Interface duties
 
 - **CLI**: reveal requires the explicit `--reveal` flag (`credential show --reveal`, `credential field get --reveal`); copy uses `credential field get --copy` through the platform adapter and prints nothing secret.

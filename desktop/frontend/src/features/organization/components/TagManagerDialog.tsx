@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { GitMerge, Pencil, Trash2 } from "lucide-react"
 
 import {
@@ -24,25 +24,33 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import type { OrganizationService, TagDetails } from "../contracts"
-
-const TAG_COLORS = [
-  "", "#ef4444", "#f97316", "#eab308", "#22c55e",
-  "#06b6d4", "#3b82f6", "#8b5cf6", "#ec4899", "#64748b",
-]
+import { TAG_COLORS, updateTagColor } from "../operations"
 
 type EditState = { tag: TagDetails; name: string } | null
 type MergeState = { source: TagDetails; target: string } | null
 type RemoveState = TagDetails | null
 
+/**
+ * Request to open the manager with a specific tag action already engaged.
+ * Sidebar tag context menus use this so merge and removal flow through the
+ * exact same confirmation dialogs as the manager's own row buttons.
+ */
+export type TagManagerFocusAction = {
+  tag: TagDetails
+  action: "merge" | "remove"
+} | null
+
 /** Dedicated manager for tag rename, color, merge, and removal operations. */
 export function TagManagerDialog({
   open,
   service,
+  focusAction,
   onClose,
   onChanged,
 }: {
   open: boolean
   service: OrganizationService
+  focusAction?: TagManagerFocusAction
   onClose(): void
   onChanged(): void
 }) {
@@ -52,6 +60,7 @@ export function TagManagerDialog({
   const [edit, setEdit] = useState<EditState>(null)
   const [merge, setMerge] = useState<MergeState>(null)
   const [remove, setRemove] = useState<RemoveState>(null)
+  const consumedFocus = useRef<string | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -65,6 +74,24 @@ export function TagManagerDialog({
   useEffect(() => {
     if (open) void refresh()
   }, [open, refresh])
+
+  // A focus action is consumed once per dialog opening against the freshly
+  // loaded tag (never a stale revision), so the confirmation dialogs behave
+  // exactly as if the user had clicked the manager row button.
+  useEffect(() => {
+    if (!open) {
+      consumedFocus.current = null
+      return
+    }
+    if (!focusAction || tags.length === 0) return
+    const key = `${focusAction.tag.id}:${focusAction.action}`
+    if (consumedFocus.current === key) return
+    const fresh = tags.find((tag) => tag.id === focusAction.tag.id)
+    if (!fresh) return
+    consumedFocus.current = key
+    if (focusAction.action === "merge") setMerge({ source: fresh, target: "" })
+    else setRemove(fresh)
+  }, [open, focusAction, tags])
 
   async function run(action: () => Promise<unknown>) {
     if (busy) return
@@ -82,13 +109,7 @@ export function TagManagerDialog({
   }
 
   async function setColor(tag: TagDetails, color: string) {
-    await run(() =>
-      service.tagUpdate({
-        reference: tag.id,
-        expectedRevision: tag.revision,
-        ...(color === "" ? { clearColor: true } : { color }),
-      }),
-    )
+    await run(() => updateTagColor(service, tag, color))
   }
 
   return (

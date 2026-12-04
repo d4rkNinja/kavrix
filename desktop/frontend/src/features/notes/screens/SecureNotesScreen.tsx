@@ -14,6 +14,13 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -25,6 +32,8 @@ import { TagPicker } from "@/features/organization/components/TagPicker"
 import type { NoteMetadata, NoteService } from "../contracts"
 import { MarkdownPreview } from "../components/MarkdownPreview"
 import { NoteEditorDialog } from "../components/NoteEditorDialog"
+import { NoteOrganizationDialog } from "../components/NoteOrganizationDialog"
+import { NoteRenameDialog } from "../components/NoteRenameDialog"
 
 type ConfirmAction =
   | { kind: "reveal"; note: NoteMetadata }
@@ -48,6 +57,8 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
   const [editingContent, setEditingContent] = useState("")
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null)
   const [revealed, setRevealed] = useState<{ noteId: string; content: string } | null>(null)
+  const [renaming, setRenaming] = useState<NoteMetadata | null>(null)
+  const [organizing, setOrganizing] = useState<NoteMetadata | null>(null)
   const request = useRef(0)
 
   useEffect(() => {
@@ -143,6 +154,11 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
     }
   }
 
+  function selectNote(note: NoteMetadata) {
+    setSelected(note)
+    if (revealed?.noteId !== note.id) setRevealed(null)
+  }
+
   const shownContent = selected && revealed?.noteId === selected.id ? revealed.content : null
 
   return (
@@ -174,15 +190,54 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
               <Empty className="m-3"><EmptyHeader><EmptyTitle>No secure notes</EmptyTitle><EmptyDescription>Create a note for recovery instructions, operational documentation, or other sensitive text.</EmptyDescription></EmptyHeader></Empty>
             ) : null}
             <div className="grid gap-1 p-2">
-              {(notes ?? []).map((note) => (
-                <button key={note.id} type="button" onClick={() => { setSelected(note); if (revealed?.noteId !== note.id) setRevealed(null) }} className={cn("flex items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-accent", selected?.id === note.id && "bg-accent")}>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1 text-sm font-medium">{note.pinned ? <Pin className="size-3" /> : null}<span className="truncate">{note.title}</span></span>
-                    <span className="block truncate text-xs text-muted-foreground">{note.updatedAt}</span>
-                  </span>
-                  {note.credentialId ? <Badge variant="secondary">credential</Badge> : null}
-                </button>
-              ))}
+              {(notes ?? []).map((note) => {
+                const row = (
+                  <button type="button" onClick={() => selectNote(note)} className={cn("flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-accent", selected?.id === note.id && "bg-accent")}>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1 text-sm font-medium">{note.pinned ? <Pin className="size-3" /> : null}<span className="truncate">{note.title}</span></span>
+                      <span className="block truncate text-xs text-muted-foreground">{note.updatedAt}</span>
+                    </span>
+                    {note.credentialId ? <Badge variant="secondary">credential</Badge> : null}
+                  </button>
+                )
+                return (
+                  /*
+                   * Note context menu. Items invoke the exact handlers the
+                   * detail-pane buttons use. Folder/tag assignment is absent
+                   * for credential-attached notes because they inherit their
+                   * credential's organization and the engine rejects direct
+                   * mutation.
+                   */
+                  <ContextMenu key={note.id} onOpenChange={(open) => { if (open) selectNote(note) }}>
+                    <ContextMenuTrigger render={row} />
+                    <ContextMenuContent>
+                      <ContextMenuItem onClick={() => selectNote(note)}>Open</ContextMenuItem>
+                      <ContextMenuItem onClick={() => void edit(note)}>Edit…</ContextMenuItem>
+                      <ContextMenuItem onClick={() => setRenaming(note)}>Rename…</ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem disabled={revealed?.noteId === note.id} onClick={() => setConfirmAction({ kind: "reveal", note })}>
+                        Reveal content…
+                      </ContextMenuItem>
+                      <ContextMenuItem onClick={() => setConfirmAction({ kind: "copy", note })}>
+                        <Copy /> Copy content…
+                      </ContextMenuItem>
+                      <ContextMenuItem onClick={() => void togglePin(note)}>
+                        {note.pinned ? <PinOff /> : <Pin />} {note.pinned ? "Unpin" : "Pin"}
+                      </ContextMenuItem>
+                      {note.credentialId ? null : (
+                        <>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem onClick={() => setOrganizing(note)}>Folder &amp; tags…</ContextMenuItem>
+                        </>
+                      )}
+                      <ContextMenuSeparator />
+                      <ContextMenuItem variant="destructive" onClick={() => setConfirmAction({ kind: "remove", note })}>
+                        <Trash2 /> Remove…
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
+                )
+              })}
             </div>
           </ScrollArea>
         </div>
@@ -223,6 +278,24 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
         </ScrollArea>
       </div>
       <NoteEditorDialog open={editorOpen} service={service} existing={editing} initialContent={editingContent} onClose={() => setEditorOpen(false)} onSaved={() => void refresh()} />
+      {/*
+       * Renaming never carries a credential reference here, matching every
+       * other operation in this screen: note identifiers are unique, so the
+       * engine resolves attached notes identically with or without the scope.
+       */}
+      <NoteRenameDialog
+        note={renaming}
+        service={service}
+        onClose={() => setRenaming(null)}
+        onSaved={() => void refresh()}
+      />
+      <NoteOrganizationDialog
+        note={organizing}
+        service={service}
+        organizationService={organizationService}
+        onClose={() => setOrganizing(null)}
+        onSaved={() => void refresh()}
+      />
       <AlertDialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) setConfirmAction(null) }}>
         <AlertDialogContent>
           <AlertDialogHeader>

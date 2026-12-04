@@ -350,3 +350,74 @@ credential_unlock, credential_lock, credential_status, credential_list, credenti
 - Revealed values live only in ephemeral React state; webview memory erasure is limited (rule 07).
 - Environment-map editing uses a `KEY=value` textarea (`!` suffix marks secret); no per-row editor yet.
 - Full release gates (clippy -D warnings, cargo test, module-boundary/docs scripts, release build) not rerun end-to-end because the concurrent `src/commands/support` breakage blocks crate-wide compilation; no visual/platform evidence.
+
+## 2026-12-04 Feature 04/05 TUI secure-note editor handoff (heavy-task-agent, scope `src/presentation/tui/`)
+
+### What was delivered
+
+The primitive end-of-buffer-only TUI note editor was replaced with a full grapheme-safe multiline editor plus format toggle and safe terminal Markdown preview. Scope strictly `src/presentation/tui/`; no commits made.
+
+**Files changed:**
+
+- `src/presentation/tui/note_editor.rs` — NEW (~1000 lines): `NoteTextEditor` pure state machine — grapheme-safe cursor/selection/editing, soft-wrap math, viewport scroll, bounded coalesced undo/redo, paste sanitization. 20 unit tests in-module.
+- `src/presentation/tui/state.rs` — `NoteEditor` refactored: embeds `NoteTextEditor`, adds `format`/`original_format` (NoteFormat), preview state, discard-armed state, manual redacted `Debug` (test-proven no content leak), constructors `for_create`/`for_edit`. `Dialog::NoteEditor` variant now boxed (clippy large-variant).
+- `src/presentation/tui/app.rs` — bracketed paste enabled in `TerminalGuard` (Enable/DisableBracketedPaste), `Event::Paste` handled in run loop, full `note_editor_key` mapping, `handle_editor_paste` (sanitize + single undo unit), `finish_note_edit` persists format (`MaskedUpdate::Replace` only when changed; `CreateNoteRequest.format` on create) and **restores the editing session on save failure** (previously the buffer was destroyed on any service error). Editor construction uses the new constructors; unknown stored note format fails closed before reveal.
+- `src/presentation/tui/screens/mod.rs` — `render_note_editor` rewritten: soft-wrapped rendering with per-grapheme spans, REVERSED selection highlight (incl. trailing-newline marker), real terminal cursor via `frame.set_cursor_position`, chrome shows format/dirty/mode, contextual hint line (edit/preview/discard-warning variants), `Ln X, Col Y` status. Conservative hand-rolled Markdown preview (ATX headings bold, `**bold**`, `*italic*`, inline/fenced code in accent color, list indentation, blockquotes) — no external crate, no HTML/execution/resource loading; input pre-sanitized through `sanitize_control_text` into a zeroizing copy.
+- `src/presentation/tui/mod.rs` — module registration.
+
+### tui-textarea evaluation outcome (required)
+
+**Decision: rejected, custom editor built directly on `unicode-segmentation` 1.12.0.** Evidence from crate source (v0.7.0): `TextArea` stores `lines: Vec<String>` owned plaintext, `History` keeps `Edit` copies of edited text, and `YankText` (`Piece(String)`/`Chunk(Vec<String>)`) retains copies of every deleted/yanked fragment. All three are uncontrolled plaintext proliferation channels outside any zeroizing container; the type derives `Debug`/`Clone`. Wrapping or patching cannot retroactively zeroize those internal copies — the deciding factor is zeroization control over sensitive note content, as the mission predicted. Our `NoteTextEditor` instead keeps the document and every undo fragment in `zeroize::Zeroizing<String>`, implements no `Debug` on the editor core and a redacted manual `Debug` on `NoteEditor`, and moves/destructs through owned drop chains only.
+
+### Key binding scheme (final)
+
+- **Ctrl+S / Ctrl+Enter** — save (unchanged). Crossterm cannot distinguish Ctrl+Enter from plain Enter on most terminals (same CR byte); where distinguishable, both save. Ctrl+S is the reliable binding.
+- **Ctrl+Z / Ctrl+Y** — undo/redo. No conflict with save/cancel; raw mode disables ISIG so Ctrl+Z is not SIGTSTP.
+- **Ctrl+T** — toggle Plain/Markdown format (dirty-tracking includes format-only changes).
+- **Ctrl+P** — toggle Markdown preview; in preview: ↑/↓/PgUp/PgDn scroll, no editing keys.
+- **Arrows** — grapheme-wise movement; **Ctrl/Alt+←/→** — Unicode word boundaries (`unicode_word_indices`); **Home/End** — logical line; **Ctrl+Home/End** — document; **↑/↓** — visual (soft-wrapped) rows with goal column once viewport width known (render-reported), logical-line fallback before first render.
+- **Shift+arrows/Home/End** — extend selection where crossterm reports SHIFT (mainstream terminals yes; some emulators/multiplexers swallow shift-modified keys — selection simply unavailable there, everything else unaffected). Typing/Backspace/Delete replaces or deletes the selection.
+- **Esc** — dirty buffer: first press arms visible warning line, second press discards; any other key disarms. Clean buffer: closes immediately.
+
+### Viewport design
+
+Soft wrapping as primary (mission-specified): hard wrap at grapheme boundaries, width in terminal cells via ratatui `Span::width` (unicode-width semantics); wide graphemes (CJK/emoji, 2 cells) never split — row break before them when they don't fit. Very long lines remain editable through wrapping; no horizontal scroll. Vertical scroll follows cursor (`ensure_cursor_visible`, interior-mutability `Cell` so rendering stays read-only over `AppState`). Tabs render expanded (4 cells) but store as real tabs; control/zero-width graphemes render as replacement glyphs. Cursor at exact full-width row end is the documented edge case: it clamps to the row's last cell rather than a phantom continuation row.
+
+### Paste support
+
+`EnableBracketedPaste` in terminal guard; `Event::Paste` → sanitize (CRLF/CR→LF, strip all control chars except LF/tab) → single undo unit. Oversized paste rejected atomically with status message. Fallback documented: terminals without bracketed paste deliver paste as rapid keystrokes — consecutive char inserts coalesce into one undo unit per typing run, but embedded newlines fragment the unit (acceptable degradation).
+
+### Undo/redo
+
+Bounded 100 entries + 4 MiB plaintext-fragment cap (defends against 100×1 MiB worst case); consecutive char inserts coalesce into one unit (broken by movement, newline, deletion, paste); entries restore cursor and selection on undo. All fragments in `Zeroizing<String>`.
+
+### Verification evidence
+
+- `cargo test --locked --lib presentation::tui`: **76/76 passed** (baseline 38/38 preserved; +18 editor-core unit tests, +2 visual-movement tests, +18 app-level integration tests).
+- `cargo clippy --locked --lib -- -D warnings`: **clean** (verified with real recompilation, not cache).
+- `cargo clippy --locked --all-targets`: our scope clean; only foreign warning is `src/infrastructure/migration_integration_test.rs` (migration agent's scope).
+- `rustfmt --edition 2024` per-file on all five touched files: clean. Did **not** run `cargo fmt --all` per instructions.
+- Full `cargo test --locked --lib`: 296 passed / 1 failed — the failure is `commands::tests::catalog_contains_exactly_the_approved_executable_surface` in `src/commands/mod.rs` (**foreign scope**, parallel agent's transient catalog count 154 vs 152; file untouched by this task).
+
+Key test names: `grapheme_left_right_never_splits_emoji_or_combining_clusters`, `insertion_and_deletion_work_mid_buffer`, `vertical_movement_preserves_goal_column`, `vertical_movement_follows_visual_rows_when_width_known`, `wrap_breaks_before_wide_grapheme_that_does_not_fit`, `scrolling_follows_cursor_after_soft_wrap`, `undo_redo_round_trips_edits`, `undo_stack_is_bounded`, `paste_is_one_undo_unit_and_control_sanitized`, `bound_rejects_oversized_edit_atomically`, `selection_survives_undo_of_replacement`, `unicode_backspace_deletes_whole_cluster`, `note_editor_dirty_escape_requires_second_explicit_press`, `note_editor_format_toggle_persists_through_state_and_marks_dirty`, `note_editor_debug_output_never_contains_content`, `paste_handler_sanitizes_and_inserts_as_one_undo_unit`, `editor_render_positions_terminal_cursor_and_renders_content`, `markdown_preview_suppresses_markers_and_renders_content`, `markdown_preview_never_emits_raw_control_sequences`, `editor_selection_renders_with_highlight`.
+
+### Security notes
+
+- Document + all undo fragments in `Zeroizing<String>`; drop chain: dialog close/lock/quit → `Box<NoteEditor>` drop → zeroize. No persistent clones anywhere.
+- One bounded transient copy at save time (≤1 MiB) into the service-bound `SecretString` — deliberate trade-off so failed saves (revision conflict, transient error) restore the session instead of destroying user work.
+- Preview sanitizes through `sanitize_control_text` into a zeroizing copy; editor surface substitutes control/zero-width graphemes with replacement glyphs — no terminal-active bytes from note content.
+- Status messages contain no content. Redacted Debug test-proven.
+- Residual copies (documented, unavoidable): ratatui frame buffer cells per frame, crossterm's incoming paste `String` before zeroizing-wrapping (immediate), terminal scrollback — same class as the existing reveal overlay.
+
+### Remaining limitations / open decisions
+
+1. **Performance**: wrap rows and word/grapheme movement are O(document) per operation; a 1 MiB note means tens of ms per up/down keypress. Fine for typical notes; a row-cache or piece-table is the future optimization if profiling demands it.
+2. **Ctrl+Enter** indistinguishable from Enter on most terminals (crossterm/terminal limitation) — Ctrl+S is the primary save binding.
+3. **Shift+arrow selection** depends on terminal emulator reporting; absent in some multiplexers — documented degradation, rest of editor unaffected.
+4. **Preview scroll clamp** uses ratatui width semantics vs. editor hard-wrap approximation — minor row-count drift possible on zero-width clusters; clamp direction is safe.
+5. **Cursor at exact full-width row end** clamps onto the last cell of the row instead of a phantom continuation row (cosmetic edge).
+6. **Word-left scanning** (`unicode_word_indices().rfind`) is O(distance-to-end); acceptable at note sizes.
+7. Word-level deletion (Ctrl+Backspace), copy-selection, and horizontal-scroll mode were out of scope/not required.
+8. The generic bottom keymap line still shows the modal-generic hint behind the overlay; the editor carries its own contextual hint line (mission requirement satisfied there).
+
+Foreign-scope observations (not ours to fix): `src/commands/mod.rs` catalog test count mismatch; `src/infrastructure/migration_integration_test.rs` clippy `assert_is_empty`; uncommitted parallel-agent changes in `desktop/`, `src/modules/`, `src/commands/`.

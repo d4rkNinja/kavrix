@@ -278,7 +278,7 @@ fn render_overlays(frame: &mut Frame, state: &AppState, theme: Theme) {
                 render_picker(frame, theme, &picker.title, &rows, picker.index);
             }
             Some(Dialog::NoteEditor(editor)) => {
-                render_note_editor(frame, theme, &editor.title, editor.buffer.as_str());
+                render_note_editor(frame, theme, editor);
             }
             Some(Dialog::TypePicker(picker)) => {
                 let rows: Vec<String> =
@@ -634,8 +634,12 @@ fn render_note_details(frame: &mut Frame, state: &AppState, theme: Theme, area: 
 }
 
 /// Renders the multiline note editor overlay. Content shown here was either
-/// typed locally or explicitly authorized for editing.
-fn render_note_editor(frame: &mut Frame, theme: Theme, title: &str, buffer: &str) {
+/// typed locally or explicitly authorized for editing. The editor soft-wraps
+/// at grapheme boundaries, positions the real terminal cursor, and highlights
+/// the active selection. A Markdown preview mode renders the same buffer as
+/// conservative styled terminal text — presentation only, no execution, no
+/// resource loading, no external parser.
+fn render_note_editor(frame: &mut Frame, theme: Theme, editor: &super::state::NoteEditor) {
     let full = frame.area();
     let area = centered(
         full,
@@ -643,27 +647,385 @@ fn render_note_editor(frame: &mut Frame, theme: Theme, title: &str, buffer: &str
         full.height.saturating_sub(4).max(8),
     );
     frame.render_widget(Clear, area);
+    let dirty = if editor.has_unsaved_changes() {
+        " ●"
+    } else {
+        ""
+    };
+    let mode = if editor.is_preview() {
+        "preview"
+    } else {
+        "edit"
+    };
+    let title = format!(
+        " {}{} · {} · {} ",
+        editor.title,
+        dirty,
+        editor.format().wire(),
+        mode
+    );
     let block = Block::default()
-        .title(cell(&format!(" {title} · Ctrl+S save · Esc cancel ")))
+        .title(cell(&title))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(theme.accent));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let visible: String = buffer
-        .lines()
-        .rev()
-        .take(inner.height as usize)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join(
-            "
-",
-        );
-    frame.render_widget(
-        Paragraph::new(cell(&visible)).wrap(Wrap { trim: false }),
-        inner,
-    );
+    if inner.height < 2 {
+        return;
+    }
+    let regions = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+    let content_area = regions[0];
+    let hint_area = regions[1];
+
+    if editor.is_preview() {
+        render_markdown_preview(frame, theme, editor, content_area);
+    } else {
+        render_editor_surface(frame, theme, editor, content_area);
+    }
+
+    let hint = if editor.discard_armed() {
+        Line::from(Span::styled(
+            "Unsaved changes — press Esc again to discard; any other key keeps editing.",
+            Style::default()
+                .fg(theme.danger)
+                .add_modifier(Modifier::BOLD),
+        ))
+    } else if editor.is_preview() {
+        Line::from(Span::styled(
+            "Ctrl+P back to edit · ↑/↓/PgUp/PgDn scroll · Ctrl+S save · Esc cancel",
+            Style::default().fg(theme.dim),
+        ))
+    } else {
+        let (line, column) = editor.editor.logical_cursor_position();
+        Line::from(vec![
+            Span::styled(
+                "Ctrl+S save · Esc cancel · Ctrl+Z/Y undo/redo · Ctrl+T format · Ctrl+P preview",
+                Style::default().fg(theme.dim),
+            ),
+            Span::styled(
+                format!("  Ln {}, Col {}", line + 1, column + 1),
+                Style::default().fg(theme.accent),
+            ),
+        ])
+    };
+    frame.render_widget(Paragraph::new(hint), hint_area);
+}
+
+/// Renders the editable surface: soft-wrapped rows with selection highlight
+/// and the real terminal cursor at the grapheme-accurate position.
+fn render_editor_surface(
+    frame: &mut Frame,
+    theme: Theme,
+    editor: &super::state::NoteEditor,
+    area: Rect,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let wrap_width = area.width;
+    editor.editor.note_wrap_width(wrap_width);
+    let rows = super::note_editor::compute_visual_rows(editor.editor.content(), wrap_width);
+    editor.editor.ensure_cursor_visible(&rows, area.height);
+    let scroll = editor.editor.scroll_row();
+    let height = usize::from(area.height);
+    let selection = editor.editor.selection_range();
+    let selection_style = Style::default().add_modifier(Modifier::REVERSED);
+    let base_style = Style::default().fg(theme.text);
+
+    let mut lines: Vec<Line> = Vec::with_capacity(height);
+    for row in rows.iter().skip(scroll).take(height) {
+        let row_text = editor.editor.row_text(row);
+        let mut spans: Vec<Span> = Vec::new();
+        for (relative, grapheme) in
+            unicode_segmentation::UnicodeSegmentation::grapheme_indices(row_text, true)
+        {
+            let absolute = row.start + relative;
+            let grapheme_end = absolute + grapheme.len();
+            let selected = selection
+                .is_some_and(|(sel_start, sel_end)| absolute < sel_end && grapheme_end > sel_start);
+            spans.push(Span::styled(
+                super::note_editor::display_grapheme(grapheme),
+                if selected {
+                    selection_style
+                } else {
+                    base_style
+                },
+            ));
+        }
+        // A selection covering the row's trailing newline is shown as a
+        // reversed blank cell so the line break itself is visibly selected.
+        // Only the final visual row of a logical line ends at the newline
+        // byte; continuation rows end at an ordinary wrap point.
+        let ends_at_newline = editor.editor.content().as_bytes().get(row.end) == Some(&b'\n');
+        if ends_at_newline
+            && selection
+                .is_some_and(|(sel_start, sel_end)| row.end >= sel_start && row.end < sel_end)
+        {
+            spans.push(Span::styled(" ", selection_style));
+        }
+        lines.push(Line::from(spans));
+    }
+    frame.render_widget(Paragraph::new(lines), area);
+
+    let position = editor.editor.visual_position(&rows);
+    if position.row >= scroll && position.row < scroll + height {
+        let column = position
+            .column
+            .min(usize::from(area.width.saturating_sub(1)));
+        let x = area
+            .x
+            .saturating_add(u16::try_from(column).unwrap_or(area.width));
+        let y = area
+            .y
+            .saturating_add(u16::try_from(position.row - scroll).unwrap_or(area.height));
+        if x < area.x + area.width && y < area.y + area.height {
+            frame.set_cursor_position((x, y));
+        }
+    }
+}
+
+/// Conservative hand-rolled terminal Markdown renderer. Supports ATX
+/// headings, fenced code blocks, inline code spans, bold/italic emphasis,
+/// unordered/ordered list indentation, and blockquotes. Everything else —
+/// including links, images, HTML, and any control syntax — renders as plain
+/// inert text. No external crate, no execution, no network or file access:
+/// the output is styled terminal text of the already-visible buffer only.
+fn render_markdown_preview(
+    frame: &mut Frame,
+    theme: Theme,
+    editor: &super::state::NoteEditor,
+    area: Rect,
+) {
+    use crate::presentation::terminal::sanitize_control_text;
+
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    // sanitize_control_text escapes control bytes (tab/CR included) so the
+    // preview can never emit terminal-active sequences even for content that
+    // predates the editor's input sanitization. The copy is zeroized on drop.
+    let sanitized = zeroize::Zeroizing::new(sanitize_control_text(editor.editor.content()));
+    let logical = markdown_lines(&sanitized, theme);
+
+    let width = usize::from(area.width);
+    let height = usize::from(area.height);
+    // Count hard-wrapped rows for the clamp first, then collect only the
+    // viewport window: large notes never allocate rows for the whole
+    // document. Spans borrow the sanitized buffer — no further copies.
+    let total_rows: usize = logical
+        .iter()
+        .map(|line| line.width().div_ceil(width).max(1))
+        .sum();
+    editor.clamp_preview_scroll(total_rows, height);
+    let scroll = editor.preview_scroll();
+    let mut row_index = 0usize;
+    let mut visible: Vec<Line> = Vec::new();
+    'lines: for line in &logical {
+        let mut column = 0usize;
+        let mut current: Vec<Span> = Vec::new();
+        for grapheme in line.styled_graphemes(Style::default()) {
+            let glyph_width = super::note_editor::grapheme_display_width(grapheme.symbol);
+            if column > 0 && column + glyph_width > width {
+                if row_index >= scroll {
+                    visible.push(Line::from(std::mem::take(&mut current)));
+                    if visible.len() >= height {
+                        break 'lines;
+                    }
+                } else {
+                    current.clear();
+                }
+                row_index += 1;
+                column = 0;
+            }
+            current.push(Span::styled(grapheme.symbol, grapheme.style));
+            column += glyph_width;
+        }
+        if row_index >= scroll {
+            visible.push(Line::from(std::mem::take(&mut current)));
+            if visible.len() >= height {
+                break 'lines;
+            }
+        }
+        row_index += 1;
+    }
+    frame.render_widget(Paragraph::new(visible), area);
+}
+
+/// Builds styled logical lines for the Markdown preview.
+fn markdown_lines(source: &str, theme: Theme) -> Vec<Line<'_>> {
+    let base = Style::default().fg(theme.text);
+    let code_style = Style::default().fg(theme.accent);
+    let mut lines = Vec::new();
+    let mut in_fence = false;
+    for raw in source.lines() {
+        if raw.trim_start().starts_with("```") || raw.trim_start().starts_with("~~~") {
+            in_fence = !in_fence;
+            lines.push(Line::from(Span::styled(
+                raw,
+                Style::default().fg(theme.dim),
+            )));
+            continue;
+        }
+        if in_fence {
+            lines.push(Line::from(Span::styled(raw, code_style)));
+            continue;
+        }
+        let trimmed = raw.trim_start();
+        let indent = &raw[..raw.len() - trimmed.len()];
+        if let Some(level) = heading_level(trimmed) {
+            let content = trimmed[level..].trim_start();
+            let mut spans = vec![Span::styled(indent, base)];
+            spans.extend(parse_inline(
+                content,
+                base.fg(theme.accent).add_modifier(Modifier::BOLD),
+                theme,
+            ));
+            lines.push(Line::from(spans));
+            continue;
+        }
+        if let Some((marker, content)) = list_marker(trimmed) {
+            let mut spans = vec![
+                Span::styled(indent, base),
+                Span::styled(marker, Style::default().fg(theme.accent)),
+                Span::styled(" ", base),
+            ];
+            spans.extend(parse_inline(content, base, theme));
+            lines.push(Line::from(spans));
+            continue;
+        }
+        if let Some(content) = trimmed.strip_prefix("> ") {
+            let mut spans = vec![
+                Span::styled(indent, base),
+                Span::styled("▌ ", Style::default().fg(theme.dim)),
+            ];
+            spans.extend(parse_inline(
+                content,
+                base.fg(theme.dim).add_modifier(Modifier::ITALIC),
+                theme,
+            ));
+            lines.push(Line::from(spans));
+            continue;
+        }
+        lines.push(Line::from(parse_inline(raw, base, theme)));
+    }
+    lines
+}
+
+/// ATX heading level (1-6) when the line opens with `#`…`######` plus space.
+fn heading_level(trimmed: &str) -> Option<usize> {
+    let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+    if (1..=6).contains(&hashes) && trimmed[hashes..].starts_with(' ') {
+        Some(hashes)
+    } else {
+        None
+    }
+}
+
+/// List marker slice (`-`, `*`, `+`, or `1.`-style) with the remaining content.
+fn list_marker(trimmed: &str) -> Option<(&str, &str)> {
+    for marker in ["- ", "* ", "+ "] {
+        if trimmed.starts_with(marker) {
+            return Some((&trimmed[..1], &trimmed[2..]));
+        }
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 && trimmed[digits..].starts_with(". ") {
+        return Some((&trimmed[..=digits], &trimmed[digits + 2..]));
+    }
+    None
+}
+
+/// Inline emphasis/code parsing. Non-nesting, conservative: unmatched
+/// markers render literally. Code spans win over emphasis inside them.
+fn parse_inline(text: &str, base: Style, theme: Theme) -> Vec<Span<'_>> {
+    let code_style = Style::default().fg(theme.accent);
+    let mut spans = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let Some(tick) = rest.find('`') else {
+            spans.extend(parse_emphasis(rest, base));
+            break;
+        };
+        if tick > 0 {
+            spans.extend(parse_emphasis(&rest[..tick], base));
+        }
+        rest = &rest[tick + 1..];
+        if let Some(close) = rest.find('`') {
+            spans.push(Span::styled(&rest[..close], code_style));
+            rest = &rest[close + 1..];
+        } else {
+            spans.push(Span::styled("`", base));
+            spans.extend(parse_emphasis(rest, base));
+            break;
+        }
+    }
+    spans
+}
+
+/// Bold (`**`) and italic (`*`) emphasis within one non-code segment.
+fn parse_emphasis(text: &str, base: Style) -> Vec<Span<'_>> {
+    let mut spans = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(open) = rest.find("**") {
+            if open > 0 {
+                spans.extend(parse_italic(&rest[..open], base));
+            }
+            let after = &rest[open + 2..];
+            if let Some(close) = after.find("**") {
+                spans.push(Span::styled(
+                    &after[..close],
+                    base.add_modifier(Modifier::BOLD),
+                ));
+                rest = &after[close + 2..];
+                continue;
+            }
+            spans.push(Span::styled("**", base));
+            rest = after;
+            continue;
+        }
+        spans.extend(parse_italic(rest, base));
+        break;
+    }
+    spans
+}
+
+/// Single-star italic emphasis; double-star sequences are left for the bold
+/// pass and render literally here when unmatched.
+fn parse_italic(text: &str, base: Style) -> Vec<Span<'_>> {
+    let mut spans = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let Some(open) = rest.find('*') else {
+            spans.push(Span::styled(rest, base));
+            break;
+        };
+        if rest[open..].starts_with("**") {
+            if open > 0 {
+                spans.push(Span::styled(&rest[..open], base));
+            }
+            spans.push(Span::styled("**", base));
+            rest = &rest[open + 2..];
+            continue;
+        }
+        if open > 0 {
+            spans.push(Span::styled(&rest[..open], base));
+        }
+        let after = &rest[open + 1..];
+        match after.find('*') {
+            Some(close) if close > 0 => {
+                spans.push(Span::styled(
+                    &after[..close],
+                    base.add_modifier(Modifier::ITALIC),
+                ));
+                rest = &after[close + 1..];
+            }
+            _ => {
+                spans.push(Span::styled("*", base));
+                rest = after;
+            }
+        }
+    }
+    spans
 }

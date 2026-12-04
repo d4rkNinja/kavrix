@@ -26,8 +26,12 @@ import { CredentialDetailsPane } from "../components/CredentialDetailsPane"
 import { CredentialEditor } from "../components/CredentialEditor"
 import { CredentialList } from "../components/CredentialList"
 import { CredentialToolbar } from "../components/CredentialToolbar"
+import { CredentialActionDialog, type CredentialActionKind, type CredentialActionRequest, type CredentialActionTarget } from "../components/CredentialActionDialog"
+import type { CredentialRowMenuActions } from "../components/CredentialRowContextMenu"
 import { OrganizationSidebar, createTauriOrganizationService, type OrganizationSelection } from "@/features/organization"
 import { BulkActionsBar } from "@/features/organization/components/BulkActionsBar"
+import { CredentialOrganizeDialog, type CredentialOrganizeKind, type CredentialOrganizeRequest } from "@/features/organization/components/CredentialOrganizeDialog"
+import { moveCredentialsToFolder } from "@/features/organization/operations"
 
 export function CredentialsScreen({
   service,
@@ -63,6 +67,8 @@ export function CredentialsScreen({
   const [error, setError] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editorExisting, setEditorExisting] = useState<CredentialDetails | null>(null)
+  const [credentialAction, setCredentialAction] = useState<CredentialActionRequest | null>(null)
+  const [organizeRequest, setOrganizeRequest] = useState<CredentialOrganizeRequest | null>(null)
   const listRequest = useRef(0)
   const detailsRequest = useRef(0)
 
@@ -177,6 +183,91 @@ export function CredentialsScreen({
     }
   }
 
+  function handleCredentialRemoved() {
+    setSelected(null)
+    setDetails(null)
+    void refresh()
+  }
+
+  // Shared credential operation invocation points. Detail-pane buttons, the
+  // bulk-action bar, and row context menus all call these exact handlers, so
+  // there is precisely one implementation of every operation.
+  function openCredentialAction(kind: CredentialActionKind, target: CredentialActionTarget) {
+    setCredentialAction({ kind, target })
+  }
+
+  function openOrganizeDialog(kind: CredentialOrganizeKind, items: CredentialSummary[]) {
+    if (items.length === 0) return
+    setOrganizeRequest({ kind, items })
+  }
+
+  function uncheckItems(items: CredentialSummary[]) {
+    setCheckedIds((current) => {
+      const next = new Set(current)
+      for (const item of items) next.delete(item.id)
+      return next
+    })
+  }
+
+  async function moveItemsToRoot(items: CredentialSummary[]) {
+    if (items.length === 0) return
+    setError(null)
+    try {
+      await moveCredentialsToFolder(organizationService, items, undefined)
+      uncheckItems(items)
+      refreshSelected()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The credentials could not be moved.")
+    }
+  }
+
+  async function openEditorForSummary(item: CredentialSummary) {
+    setError(null)
+    try {
+      const result = await service.get({
+        reference: { id: item.id },
+        vaultId: item.vaultId,
+      })
+      setEditorExisting(result)
+      setEditorOpen(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to load credential.")
+    }
+  }
+
+  // Standard context-menu selection behavior: opening the menu selects the
+  // row, and an existing multi-selection is preserved exactly when the row
+  // participates in it; otherwise the selection collapses to just the row.
+  function handleRowMenuOpen(item: CredentialSummary) {
+    if (selected?.id !== item.id) {
+      select(item)
+    }
+    setCheckedIds((current) => (current.has(item.id) ? current : new Set([item.id])))
+  }
+
+  function menuTargetsFor(item: CredentialSummary): CredentialSummary[] {
+    if (checkedIds.has(item.id) && checkedIds.size > 1) {
+      const targets = (page?.items ?? []).filter((candidate) => checkedIds.has(candidate.id))
+      if (targets.length > 1) return targets
+    }
+    return [item]
+  }
+
+  const rowMenuActions: CredentialRowMenuActions = {
+    onMenuOpen: handleRowMenuOpen,
+    targetsFor: menuTargetsFor,
+    onOpen: (item) => {
+      if (selected?.id !== item.id) select(item)
+    },
+    onEdit: (item) => void openEditorForSummary(item),
+    onAction: openCredentialAction,
+    onMoveToFolder: (items) => openOrganizeDialog("move", items),
+    onMoveToRoot: (items) => void moveItemsToRoot(items),
+    onAddTags: (items) => openOrganizeDialog("add-tags", items),
+    onRemoveTags: (items) => openOrganizeDialog("remove-tags", items),
+    onClearSelection: () => setCheckedIds(new Set()),
+  }
+
   return (
     <div className="flex h-full flex-col">
       <CredentialToolbar
@@ -212,10 +303,10 @@ export function CredentialsScreen({
         </Alert>
       ) : null}
       <BulkActionsBar
-        service={organizationService}
         selected={(page?.items ?? []).filter((item) => checkedIds.has(item.id))}
+        onOrganize={openOrganizeDialog}
+        onMoveToRoot={(items) => void moveItemsToRoot(items)}
         onClear={() => setCheckedIds(new Set())}
-        onChanged={refreshSelected}
       />
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[220px_minmax(220px,300px)_1fr]">
         <div className="hidden min-h-0 border-r lg:flex lg:flex-col">
@@ -243,6 +334,7 @@ export function CredentialsScreen({
                 })
               }
               onSelect={select}
+              menuActions={rowMenuActions}
             />
           </ScrollArea>
           {page && page.total > (page.limit || 1) ? (
@@ -291,15 +383,11 @@ export function CredentialsScreen({
             loading={loadingDetails}
             service={service}
             onChanged={refreshSelected}
-            onRemoved={() => {
-              setSelected(null)
-              setDetails(null)
-              void refresh()
-            }}
             onEdit={() => {
               setEditorExisting(details)
               setEditorOpen(true)
             }}
+            onCredentialAction={openCredentialAction}
           />
         </ScrollArea>
       </div>
@@ -311,6 +399,22 @@ export function CredentialsScreen({
         service={service}
         onClose={() => setEditorOpen(false)}
         onSaved={refreshSelected}
+      />
+      <CredentialActionDialog
+        action={credentialAction}
+        service={service}
+        onClose={() => setCredentialAction(null)}
+        onChanged={refreshSelected}
+        onRemoved={handleCredentialRemoved}
+      />
+      <CredentialOrganizeDialog
+        request={organizeRequest}
+        service={organizationService}
+        onClose={() => setOrganizeRequest(null)}
+        onCompleted={(items) => {
+          uncheckItems(items)
+          refreshSelected()
+        }}
       />
       <AlertDialog
         open={pendingVaultSwitch !== null}

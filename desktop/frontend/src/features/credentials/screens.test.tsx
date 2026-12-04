@@ -466,8 +466,8 @@ describe("credentials screens", () => {
         loading={false}
         service={makeService({ fieldRemove })}
         onChanged={() => {}}
-        onRemoved={() => {}}
         onEdit={() => {}}
+        onCredentialAction={() => {}}
       />,
     )
     await user.click(screen.getByRole("button", { name: /Remove field/ }))
@@ -504,8 +504,8 @@ describe("credentials screens", () => {
         loading={false}
         service={makeService({ fieldReorder })}
         onChanged={() => {}}
-        onRemoved={() => {}}
         onEdit={() => {}}
+        onCredentialAction={() => {}}
       />,
     )
     await user.click(screen.getAllByTitle("Move field down")[0])
@@ -537,8 +537,8 @@ describe("credentials screens", () => {
         loading={false}
         service={makeService({ fieldUpdateLabel })}
         onChanged={() => {}}
-        onRemoved={() => {}}
         onEdit={() => {}}
+        onCredentialAction={() => {}}
       />,
     )
     // The stable machine key is always visible and is not editable.
@@ -582,8 +582,8 @@ describe("credentials screens", () => {
         loading={false}
         service={makeService({ fieldUpdateLabel })}
         onChanged={() => {}}
-        onRemoved={() => {}}
         onEdit={() => {}}
+        onCredentialAction={() => {}}
       />,
     )
     await user.click(screen.getByRole("button", { name: /Edit label/ }))
@@ -604,8 +604,8 @@ describe("credentials screens", () => {
         loading={false}
         service={makeService()}
         onChanged={() => {}}
-        onRemoved={() => {}}
         onEdit={() => {}}
+        onCredentialAction={() => {}}
       />,
     )
     const control = screen.getByRole("button", { name: /Edit label/ })

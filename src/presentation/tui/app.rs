@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
+};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -38,6 +40,7 @@ use crate::security::secrets::SecretString;
 
 use crate::core::errors::AppError;
 
+use super::note_editor::{EditResult, NoteTextEditor};
 use super::state::{
     AppState, ConfirmAction, ConfirmDialog, CreateFlow, Dialog, ListPicker, MAX_DESCRIPTION_CHARS,
     MAX_NAME_CHARS, MAX_PALETTE_QUERY_CHARS, MAX_VALUE_CHARS, Mode, NoteEditor, PAGE_SIZE,
@@ -64,9 +67,6 @@ pub(crate) struct OrgServices {
     pub(crate) notes: NoteService,
 }
 
-/// Maximum accepted note editor content, matching the engine content bound.
-const MAX_NOTE_CHARS: usize = 1_048_576;
-
 /// Why the event loop ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExitReason {
@@ -85,7 +85,7 @@ impl TerminalGuard {
     fn enter() -> std::io::Result<Self> {
         enable_raw_mode()?;
         let mut stdout = std::io::stdout();
-        execute!(stdout, EnterAlternateScreen)?;
+        execute!(stdout, EnterAlternateScreen, EnableBracketedPaste)?;
         Ok(Self {
             terminal: Terminal::new(CrosstermBackend::new(stdout))?,
         })
@@ -94,8 +94,12 @@ impl TerminalGuard {
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
+        let _ = execute!(
+            self.terminal.backend_mut(),
+            DisableBracketedPaste,
+            LeaveAlternateScreen
+        );
         let _ = disable_raw_mode();
-        let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
         let _ = self.terminal.show_cursor();
     }
 }
@@ -132,14 +136,19 @@ pub(crate) fn run(
             }
             continue;
         }
-        if let Event::Key(key) =
-            event::read().map_err(|error| AppError::unclassified(error.to_string()))?
-        {
-            if key.kind != KeyEventKind::Press {
-                continue;
+        match event::read().map_err(|error| AppError::unclassified(error.to_string()))? {
+            Event::Key(key) => {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+                last_activity = Instant::now();
+                handle_key(service, org, &mut state, key);
             }
-            last_activity = Instant::now();
-            handle_key(service, org, &mut state, key);
+            Event::Paste(text) => {
+                last_activity = Instant::now();
+                handle_editor_paste(&mut state, text);
+            }
+            _ => {}
         }
     }
     Ok(if state.lock_requested {
@@ -1241,9 +1250,18 @@ fn reveal_note(org: &OrgServices, state: &mut AppState) {
 }
 
 /// Loads the selected note's content into the multiline editor for updating.
+/// The format is parsed before the content is revealed; an unknown stored
+/// format fails closed without disclosing plaintext into the editor.
 fn open_note_editor_for_existing(org: &OrgServices, state: &mut AppState) {
     let Some(note) = state.org.selected_note().cloned() else {
         return;
+    };
+    let format = match NoteFormat::parse(&note.format) {
+        Ok(format) => format,
+        Err(error) => {
+            state.set_status(error.to_string(), true);
+            return;
+        }
     };
     let reference = note_reference(&note);
     match org
@@ -1251,15 +1269,15 @@ fn open_note_editor_for_existing(org: &OrgServices, state: &mut AppState) {
         .reveal_content(None, &reference, note.sensitivity == "sensitive")
     {
         Ok(content) => {
-            state.dialog = Some(Dialog::NoteEditor(NoteEditor {
-                title: format!("Edit note: {}", note.title),
-                buffer: Zeroizing::new(content.expose_secret().to_owned()),
-                note_id: Some(note.id.clone()),
-                expected_revision: note.revision,
-                credential_id: None,
-                note_title: note.title.clone(),
-                return_mode: state.mode,
-            }));
+            state.dialog = Some(Dialog::NoteEditor(Box::new(NoteEditor::for_edit(
+                format!("Edit note: {}", note.title),
+                note.title.clone(),
+                note.id.clone(),
+                note.revision,
+                content.expose_secret().to_owned(),
+                format,
+                state.mode,
+            ))));
             state.mode = Mode::ConfirmDialog;
         }
         Err(error) => state.set_status(error.to_string(), true),
@@ -1684,6 +1702,160 @@ fn handle_type_picker_key(state: &mut AppState, mut picker: TypePicker, key: Key
     }
 }
 
+/// Outcome of one key press inside the note editor overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoteEditorAction {
+    /// Keep editing; the dialog stays open.
+    Continue,
+    /// Persist through the shared note service.
+    Save,
+    /// Close the editor; the buffer drops (and zeroizes) with the dialog.
+    Close,
+}
+
+/// Note-editor key mapping.
+///
+/// - Ctrl+S / Ctrl+Enter: save. Crossterm cannot distinguish Ctrl+Enter from
+///   plain Enter on most terminals because the carriage-return byte is
+///   identical; where the terminal does report it, both bindings save.
+/// - Ctrl+Z / Ctrl+Y: undo/redo (bounded, coalesced per typing run).
+/// - Ctrl+T: toggle Plain/Markdown format. Ctrl+P: toggle Markdown preview.
+/// - Shift+arrows/Home/End extend the selection where crossterm reports the
+///   SHIFT modifier (reliable on mainstream terminals; some terminal emulator
+///   and multiplexer combinations swallow or rebind shift-modified keys — the
+///   editor still works fully without selection in that case).
+/// - Ctrl/Alt+Left/Right move by Unicode word boundaries; Ctrl+Home/End move
+///   to document start/end.
+/// - Esc on a dirty editor arms a visible discard warning; a second Esc
+///   discards. Any other key disarms the warning so a stale armed state can
+///   never cause an accidental loss later.
+fn move_vertical_up(editor: &mut NoteTextEditor, shift: bool) {
+    editor.move_vertical(false, shift);
+}
+
+fn move_vertical_down(editor: &mut NoteTextEditor, shift: bool) {
+    editor.move_vertical(true, shift);
+}
+
+fn note_editor_key(
+    editor: &mut NoteEditor,
+    key: KeyEvent,
+    state: &mut AppState,
+) -> NoteEditorAction {
+    let control = key.modifiers.contains(event::KeyModifiers::CONTROL);
+    let shift = key.modifiers.contains(event::KeyModifiers::SHIFT);
+    let alt = key.modifiers.contains(event::KeyModifiers::ALT);
+
+    // Save is honored even while the discard warning is armed.
+    if control && (matches!(key.code, KeyCode::Char('s')) || matches!(key.code, KeyCode::Enter)) {
+        return NoteEditorAction::Save;
+    }
+
+    if let KeyCode::Esc = key.code {
+        if editor.has_unsaved_changes() && !editor.discard_armed() {
+            editor.arm_discard();
+            return NoteEditorAction::Continue;
+        }
+        return NoteEditorAction::Close;
+    }
+
+    // Every non-Esc key continues working and therefore disarms the warning.
+    editor.clear_discard_armed();
+
+    if control && matches!(key.code, KeyCode::Char('t')) {
+        editor.toggle_format();
+        return NoteEditorAction::Continue;
+    }
+    if control && matches!(key.code, KeyCode::Char('p')) {
+        editor.toggle_preview();
+        return NoteEditorAction::Continue;
+    }
+
+    if editor.is_preview() {
+        match key.code {
+            KeyCode::Up => editor.scroll_preview(-1),
+            KeyCode::Down => editor.scroll_preview(1),
+            KeyCode::PageUp => editor.scroll_preview(-10),
+            KeyCode::PageDown => editor.scroll_preview(10),
+            KeyCode::Home if control => editor.scroll_preview(isize::MIN + 1),
+            _ => {}
+        }
+        return NoteEditorAction::Continue;
+    }
+
+    if control && matches!(key.code, KeyCode::Char('z')) {
+        editor.editor.undo();
+        return NoteEditorAction::Continue;
+    }
+    if control && matches!(key.code, KeyCode::Char('y')) {
+        editor.editor.redo();
+        return NoteEditorAction::Continue;
+    }
+
+    // Movement keys mutate cursor/selection only.
+    let movement: Option<fn(&mut NoteTextEditor, bool)> = match key.code {
+        KeyCode::Left if control || alt => Some(NoteTextEditor::move_word_left),
+        KeyCode::Right if control || alt => Some(NoteTextEditor::move_word_right),
+        KeyCode::Left => Some(NoteTextEditor::move_left),
+        KeyCode::Right => Some(NoteTextEditor::move_right),
+        KeyCode::Up => Some(move_vertical_up),
+        KeyCode::Down => Some(move_vertical_down),
+        KeyCode::Home if control => Some(NoteTextEditor::move_document_start),
+        KeyCode::End if control => Some(NoteTextEditor::move_document_end),
+        KeyCode::Home => Some(NoteTextEditor::move_home),
+        KeyCode::End => Some(NoteTextEditor::move_end),
+        _ => None,
+    };
+    if let Some(apply) = movement {
+        apply(&mut editor.editor, shift);
+        return NoteEditorAction::Continue;
+    }
+
+    let result = match key.code {
+        KeyCode::Enter if !control && !alt => editor.editor.insert_newline(),
+        KeyCode::Tab if !control && !alt => editor.editor.insert_tab(),
+        KeyCode::Backspace if !control && !alt => editor.editor.backspace(),
+        KeyCode::Delete if !control && !alt => editor.editor.delete_forward(),
+        KeyCode::Char(character) if !control && !alt => editor.editor.insert_char(character),
+        _ => EditResult::Noop,
+    };
+    if result == EditResult::ExceedsBound {
+        state.set_status("Note size limit reached; edit rejected.".to_owned(), true);
+    }
+    NoteEditorAction::Continue
+}
+
+/// Inserts one bracketed-paste event into the note editor as a single undo
+/// unit. The pasted text is sanitized (control characters stripped, CRLF
+/// normalized) before it reaches the document. Paste events outside the note
+/// editor are ignored: single-line dialogs intentionally do not accept
+/// multiline paste. The pasted payload arrives as an owned `String` from
+/// crossterm; it is moved into a zeroizing wrapper immediately and the
+/// wrapper drops before this function returns.
+fn handle_editor_paste(state: &mut AppState, text: String) {
+    let text = Zeroizing::new(text);
+    let Some(Dialog::NoteEditor(editor)) = state.dialog.as_mut() else {
+        return;
+    };
+    if editor.is_preview() {
+        return;
+    }
+    let sanitized = super::note_editor::sanitize_note_paste(&text);
+    if sanitized.is_empty() {
+        return;
+    }
+    editor.clear_discard_armed();
+    match editor.editor.insert_paste(&sanitized) {
+        super::note_editor::EditResult::ExceedsBound => {
+            state.set_status(
+                "Paste exceeds the note size limit; not inserted.".to_owned(),
+                true,
+            );
+        }
+        super::note_editor::EditResult::Applied | super::note_editor::EditResult::Noop => {}
+    }
+}
+
 #[allow(clippy::too_many_lines)] // Flat modal router; arms delegate to one submit path each.
 fn handle_dialog_key(
     service: &CredentialService,
@@ -1819,28 +1991,10 @@ fn handle_dialog_key(
             }
             _ => state.dialog = Some(Dialog::ListPicker(picker)),
         },
-        Dialog::NoteEditor(mut editor) => match key.code {
-            KeyCode::Esc => state.mode = editor.return_mode,
-            KeyCode::Enter | KeyCode::Char('s')
-                if key.modifiers.contains(event::KeyModifiers::CONTROL) =>
-            {
-                finish_note_edit(org, state, editor);
-            }
-            KeyCode::Enter => {
-                editor.buffer.push('\n');
-                state.dialog = Some(Dialog::NoteEditor(editor));
-            }
-            KeyCode::Backspace => {
-                editor.buffer.pop();
-                state.dialog = Some(Dialog::NoteEditor(editor));
-            }
-            KeyCode::Char(_) => {
-                if editor.buffer.len() < MAX_NOTE_CHARS {
-                    text_input_char(&mut editor.buffer, key, MAX_NOTE_CHARS);
-                }
-                state.dialog = Some(Dialog::NoteEditor(editor));
-            }
-            _ => state.dialog = Some(Dialog::NoteEditor(editor)),
+        Dialog::NoteEditor(mut editor) => match note_editor_key(&mut editor, key, state) {
+            NoteEditorAction::Save => finish_note_edit(org, state, editor),
+            NoteEditorAction::Close => state.mode = editor.return_mode,
+            NoteEditorAction::Continue => state.dialog = Some(Dialog::NoteEditor(editor)),
         },
         Dialog::Text(mut text) => match key.code {
             KeyCode::Esc => {
@@ -2051,15 +2205,12 @@ fn submit_text(
                 None
             };
             state.org.pending.clear();
-            state.dialog = Some(Dialog::NoteEditor(NoteEditor {
-                title: format!("New note: {}", buffer.as_str()),
-                buffer: Zeroizing::new(String::new()),
-                note_id: None,
-                expected_revision: 0,
+            state.dialog = Some(Dialog::NoteEditor(Box::new(NoteEditor::for_create(
+                format!("New note: {}", buffer.as_str()),
+                buffer.as_str().to_owned(),
                 credential_id,
-                note_title: buffer.as_str().to_owned(),
-                return_mode: Mode::Normal,
-            }));
+                Mode::Normal,
+            ))));
             state.mode = Mode::ConfirmDialog;
         }
         TextAction::RenameNote => {
@@ -2304,55 +2455,76 @@ fn submit_picker(
     }
 }
 
-/// Persists the note editor buffer through the shared note service.
+/// Persists the note editor buffer through the shared note service. On any
+/// service error the editor is restored into the dialog with the buffer
+/// intact, so a transient failure or revision conflict never destroys the
+/// operator's editing session; on success the editor drops and its zeroizing
+/// buffer plus undo fragments are scrubbed. A changed format is persisted
+/// with `MaskedUpdate::Replace`; an unchanged format keeps the stored value
+/// without a gratuitous revision bump.
 #[allow(clippy::needless_pass_by_value)] // Owning the editor moves the zeroizing content buffer into this scope so it is scrubbed on drop.
-fn finish_note_edit(org: &OrgServices, state: &mut AppState, editor: NoteEditor) {
+fn finish_note_edit(org: &OrgServices, state: &mut AppState, editor: Box<NoteEditor>) {
     state.mode = editor.return_mode;
-    if editor.buffer.trim().is_empty() {
+    if editor.editor.content().trim().is_empty() {
         state.set_status("Note content is empty; not saved.".to_owned(), true);
         return;
     }
-    if let Some(note_id) = editor.note_id.clone() {
+    let format = editor.format();
+    let format_update = if editor.format_changed() {
+        MaskedUpdate::Replace(format)
+    } else {
+        MaskedUpdate::Keep
+    };
+    // One bounded transient copy (<= MAX_NOTE_BYTES) inside the zeroizing
+    // SecretString: the editor keeps its own buffer so the session survives
+    // a failed save and can be retried or cancelled explicitly.
+    let content = SecretString::new(editor.editor.content().to_owned());
+    let result = if let Some(note_id) = editor.note_id.clone() {
         let reference = NoteReference {
             reference: note_id,
             credential: None,
         };
-        match org.notes.update(UpdateNoteRequest {
-            vault_id: None,
-            reference,
-            expected_revision: editor.expected_revision,
-            title: MaskedUpdate::Keep,
-            content: MaskedUpdate::Replace(SecretString::new(editor.buffer.as_str().to_owned())),
-            format: MaskedUpdate::Keep,
-            sensitivity: MaskedUpdate::Keep,
-            folder: MaskedUpdate::Keep,
-            tags: MaskedUpdate::Keep,
-            pinned: MaskedUpdate::Keep,
-            confirm_sensitivity_downgrade: false,
-        }) {
-            Ok(_) => {
-                refresh_notes(org, state);
-                state.set_status("Note updated.".to_owned(), false);
-            }
-            Err(error) => state.set_status(error.to_string(), true),
-        }
+        org.notes
+            .update(UpdateNoteRequest {
+                vault_id: None,
+                reference,
+                expected_revision: editor.expected_revision,
+                title: MaskedUpdate::Keep,
+                content: MaskedUpdate::Replace(content),
+                format: format_update,
+                sensitivity: MaskedUpdate::Keep,
+                folder: MaskedUpdate::Keep,
+                tags: MaskedUpdate::Keep,
+                pinned: MaskedUpdate::Keep,
+                confirm_sensitivity_downgrade: false,
+            })
+            .map(|_| "Note updated.")
     } else {
-        match org.notes.create(CreateNoteRequest {
-            vault_id: None,
-            title: editor.note_title.clone(),
-            content: SecretString::new(editor.buffer.as_str().to_owned()),
-            format: NoteFormat::Plain,
-            sensitivity: NoteSensitivity::Sensitive,
-            credential: editor.credential_id.clone().map(CredentialReference::Id),
-            folder: None,
-            tags: vec![],
-            pinned: false,
-        }) {
-            Ok(_) => {
-                refresh_notes(org, state);
-                state.set_status("Secure note created.".to_owned(), false);
-            }
-            Err(error) => state.set_status(error.to_string(), true),
+        org.notes
+            .create(CreateNoteRequest {
+                vault_id: None,
+                title: editor.note_title.clone(),
+                content,
+                format,
+                sensitivity: NoteSensitivity::Sensitive,
+                credential: editor.credential_id.clone().map(CredentialReference::Id),
+                folder: None,
+                tags: vec![],
+                pinned: false,
+            })
+            .map(|_| "Secure note created.")
+    };
+    match result {
+        Ok(message) => {
+            refresh_notes(org, state);
+            state.set_status(message.to_owned(), false);
+        }
+        Err(error) => {
+            state.set_status(error.to_string(), true);
+            // Restore the editing session: content, cursor, undo history and
+            // format selection are all preserved for retry or explicit cancel.
+            state.dialog = Some(Dialog::NoteEditor(editor));
+            state.mode = Mode::ConfirmDialog;
         }
     }
 }
@@ -2767,12 +2939,12 @@ pub(crate) fn app_error(error: &CredentialError) -> AppError {
 #[cfg(test)]
 mod tests {
     use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
+    use ratatui::backend::{Backend as _, TestBackend};
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::super::state::{
-        AppState, Dialog, Mode, PALETTE_ENTRIES, PaletteState, RevealState, TextAction, TuiAction,
-        TypePicker,
+        AppState, Dialog, Mode, NoteEditor, PALETTE_ENTRIES, PaletteState, RevealState, TextAction,
+        TuiAction, TypePicker,
     };
     use super::super::theme::{Theme, ThemeId};
     use crate::modules::credential::domain::{
@@ -2780,6 +2952,7 @@ mod tests {
         CredentialSummary, ExportPolicy, FieldKey, FieldOrigin, FieldValueState,
         ReauthenticationPolicy, RevealPolicy, TemplateId, ValidationConstraints, VaultId,
     };
+    use crate::modules::note::NoteFormat;
     use crate::security::secrets::SecretString;
 
     fn theme() -> Theme {
@@ -3448,5 +3621,394 @@ mod tests {
             "the dialog must return to the palette's origin mode, got {:?}",
             dialog.return_mode
         );
+    }
+
+    fn note_editor() -> NoteEditor {
+        NoteEditor::for_create(
+            "New note: test".to_owned(),
+            "test".to_owned(),
+            None,
+            Mode::Normal,
+        )
+    }
+
+    #[test]
+    fn note_editor_ctrl_s_and_ctrl_enter_save() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        for code in [KeyCode::Char('s'), KeyCode::Enter] {
+            let action = super::note_editor_key(
+                &mut editor,
+                KeyEvent::new(code, KeyModifiers::CONTROL),
+                &mut state,
+            );
+            assert!(
+                matches!(action, super::NoteEditorAction::Save),
+                "ctrl+{code:?} must save"
+            );
+        }
+    }
+
+    #[test]
+    fn note_editor_escape_closes_clean_editor_immediately() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        let action = super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(matches!(action, super::NoteEditorAction::Close));
+    }
+
+    #[test]
+    fn note_editor_dirty_escape_requires_second_explicit_press() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_char('x');
+        let first = super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(matches!(first, super::NoteEditorAction::Continue));
+        assert!(editor.discard_armed());
+        let second = super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(matches!(second, super::NoteEditorAction::Close));
+    }
+
+    #[test]
+    fn note_editor_continuing_to_work_disarms_discard_warning() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_char('x');
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(editor.discard_armed());
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(!editor.discard_armed());
+        // The stale armed state must not carry over: Esc re-arms instead of closing.
+        let action = super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            &mut state,
+        );
+        assert!(matches!(action, super::NoteEditorAction::Continue));
+    }
+
+    #[test]
+    fn note_editor_format_toggle_persists_through_state_and_marks_dirty() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        assert_eq!(editor.format(), NoteFormat::Plain);
+        assert!(!editor.has_unsaved_changes());
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(editor.format(), NoteFormat::Markdown);
+        assert!(editor.format_changed());
+        assert!(
+            editor.has_unsaved_changes(),
+            "a format-only change must count as an unsaved change"
+        );
+        // Toggling back returns to a clean state.
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert!(!editor.has_unsaved_changes());
+    }
+
+    #[test]
+    fn note_editor_undo_redo_keys_round_trip() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        for character in ['a', 'b'] {
+            super::note_editor_key(
+                &mut editor,
+                KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE),
+                &mut state,
+            );
+        }
+        assert_eq!(editor.editor.content(), "ab");
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(editor.editor.content(), "");
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(editor.editor.content(), "ab");
+    }
+
+    #[test]
+    fn note_editor_shift_arrows_extend_selection_and_typing_replaces() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_paste("abcdef");
+        editor.editor.move_document_start(false);
+        for _ in 0..3 {
+            super::note_editor_key(
+                &mut editor,
+                KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT),
+                &mut state,
+            );
+        }
+        assert_eq!(editor.editor.selection_range(), Some((0, 3)));
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('X'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(editor.editor.content(), "Xdef");
+        assert_eq!(editor.editor.selection_range(), None);
+    }
+
+    #[test]
+    fn note_editor_ctrl_arrows_move_by_word_and_ctrl_home_end_by_document() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_paste("one two\nthree");
+        editor.editor.move_document_start(false);
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(editor.editor.logical_cursor_position().1, 4);
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL),
+            &mut state,
+        );
+        let (line, _) = editor.editor.logical_cursor_position();
+        assert_eq!(line, 1);
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert_eq!(editor.editor.logical_cursor_position(), (0, 0));
+    }
+
+    #[test]
+    fn note_editor_preview_toggle_and_scroll_keys() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert!(editor.is_preview());
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(editor.preview_scroll(), 1);
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(editor.preview_scroll(), 0);
+        // Typing must not edit the buffer while previewing.
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(editor.editor.content(), "");
+        super::note_editor_key(
+            &mut editor,
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL),
+            &mut state,
+        );
+        assert!(!editor.is_preview());
+    }
+
+    #[test]
+    fn note_editor_debug_output_never_contains_content() {
+        let mut editor = note_editor();
+        editor.editor.insert_paste("synthetic-note-canary-7x9");
+        let rendered = format!("{editor:?}");
+        assert!(!rendered.contains("synthetic-note-canary-7x9"));
+        assert!(rendered.contains("<redacted>"));
+    }
+
+    #[test]
+    fn paste_handler_sanitizes_and_inserts_as_one_undo_unit() {
+        let mut state = AppState::new(None);
+        state.dialog = Some(Dialog::NoteEditor(Box::new(note_editor())));
+        state.mode = Mode::ConfirmDialog;
+        super::handle_editor_paste(&mut state, "a\u{1b}b\r\nc".to_owned());
+        let Some(Dialog::NoteEditor(editor)) = &state.dialog else {
+            panic!("editor dialog must remain open");
+        };
+        assert_eq!(editor.editor.content(), "ab\nc");
+        assert!(editor.has_unsaved_changes());
+    }
+
+    #[test]
+    fn paste_handler_ignores_non_editor_dialogs() {
+        let mut state = AppState::new(None);
+        super::handle_editor_paste(&mut state, "payload".to_owned());
+        assert!(state.dialog.is_none());
+    }
+
+    #[test]
+    fn editor_render_positions_terminal_cursor_and_renders_content() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_paste("hello world");
+        state.dialog = Some(Dialog::NoteEditor(Box::new(editor)));
+        state.mode = Mode::ConfirmDialog;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("hello world"));
+        // The cursor starts after the last inserted character (end of buffer),
+        // inside the editor overlay rather than at the terminal origin.
+        let position = terminal
+            .backend_mut()
+            .get_cursor_position()
+            .expect("the editor must position the real terminal cursor");
+        assert!(position.x > 0 && position.y > 0);
+    }
+
+    #[test]
+    fn editor_render_shows_dirty_marker_format_and_hints() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_paste("content");
+        editor.toggle_format();
+        state.dialog = Some(Dialog::NoteEditor(Box::new(editor)));
+        state.mode = Mode::ConfirmDialog;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(
+            text.contains("markdown"),
+            "format must appear in the chrome"
+        );
+        assert!(text.contains('●'), "dirty marker must appear in the chrome");
+        assert!(text.contains("Ctrl+S save"));
+        assert!(text.contains("Ln 1, Col 8"));
+    }
+
+    #[test]
+    fn editor_render_warns_on_armed_discard() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_paste("content");
+        editor.arm_discard();
+        state.dialog = Some(Dialog::NoteEditor(Box::new(editor)));
+        state.mode = Mode::ConfirmDialog;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("press Esc again to discard"));
+    }
+
+    #[test]
+    fn markdown_preview_suppresses_markers_and_renders_content() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor
+            .editor
+            .insert_paste("# Title\n\nbody **bold** `code`\n");
+        editor.toggle_preview();
+        state.dialog = Some(Dialog::NoteEditor(Box::new(editor)));
+        state.mode = Mode::ConfirmDialog;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Title"), "heading content must render");
+        assert!(text.contains("bold"), "emphasized content must render");
+        assert!(text.contains("code"), "code span content must render");
+        assert!(
+            !text.contains("**"),
+            "emphasis markers must be suppressed in preview"
+        );
+        assert!(
+            !text.contains("# Title"),
+            "heading marker must be suppressed in preview"
+        );
+        assert!(text.contains("Ctrl+P back to edit"));
+    }
+
+    #[test]
+    fn markdown_preview_never_emits_raw_control_sequences() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        // Legacy/hostile content carrying an escape byte must be inert in
+        // preview output.
+        editor.editor.insert_paste("before\u{1b}[2k-after");
+        editor.toggle_preview();
+        state.dialog = Some(Dialog::NoteEditor(Box::new(editor)));
+        state.mode = Mode::ConfirmDialog;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(!text.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn editor_selection_renders_with_highlight() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_paste("abcdef");
+        editor.editor.move_document_start(false);
+        for _ in 0..2 {
+            editor.editor.move_right(true);
+        }
+        state.dialog = Some(Dialog::NoteEditor(Box::new(editor)));
+        state.mode = Mode::ConfirmDialog;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        // Locate the selected grapheme cells and verify they carry the
+        // reversed selection style.
+        let buffer = terminal.backend().buffer();
+        let has_reversed = buffer.content().iter().any(|cell| {
+            cell.modifier.contains(ratatui::style::Modifier::REVERSED) && cell.symbol() == "a"
+        });
+        assert!(has_reversed, "selected grapheme must render reversed");
     }
 }

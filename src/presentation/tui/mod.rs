@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod components;
+pub mod note_editor;
 pub mod screens;
 pub mod state;
 pub mod theme;

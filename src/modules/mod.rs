@@ -10,6 +10,7 @@ pub(crate) mod credential;
 pub(crate) mod database;
 pub(crate) mod execution;
 pub(crate) mod grant;
+pub(crate) mod migration;
 pub(crate) mod note;
 pub(crate) mod onboarding;
 pub(crate) mod policy;

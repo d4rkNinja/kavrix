@@ -1124,6 +1124,107 @@ async fn onboarding_pick_file(request: PickRequest) -> Result<PickResult, IpcErr
     .map_err(|_| internal("file picker task failed"))?
 }
 
+/// Builds the production credential/organization command routing table.
+///
+/// This generic constructor is shared by the production desktop runtime and
+/// by raw mock-runtime IPC probes, so Feature 04/05 command registration
+/// cannot drift between the two paths.
+pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
+-> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        super::credential::credential_unlock,
+        super::credential::credential_lock,
+        super::credential::credential_status,
+        super::credential::credential_list,
+        super::credential::credential_vaults,
+        super::credential::credential_get,
+        super::credential::credential_metadata,
+        super::credential::credential_duplicate_check,
+        super::credential::credential_create,
+        super::credential::credential_update,
+        super::credential::credential_rename,
+        super::credential::credential_remove,
+        super::credential::credential_duplicate,
+        super::credential::credential_reveal_field,
+        super::credential::credential_copy_field,
+        super::credential::credential_field_add,
+        super::credential::credential_field_update,
+        super::credential::credential_field_update_label,
+        super::credential::credential_field_remove,
+        super::credential::credential_field_reorder,
+        super::credential::template_list,
+        super::credential::template_get,
+        super::credential::template_validate,
+        super::credential::template_create,
+        super::credential::template_update,
+        super::credential::template_remove,
+        super::organization::folder_create,
+        super::organization::folder_list,
+        super::organization::folder_tree,
+        super::organization::folder_get,
+        super::organization::folder_update,
+        super::organization::folder_move,
+        super::organization::folder_remove,
+        super::organization::tag_create,
+        super::organization::tag_list,
+        super::organization::tag_get,
+        super::organization::tag_update,
+        super::organization::tag_assign,
+        super::organization::tag_unassign,
+        super::organization::tag_merge,
+        super::organization::tag_remove,
+        super::organization::credential_move,
+        super::organization::credential_bulk_move,
+        super::organization::note_create,
+        super::organization::note_list,
+        super::organization::note_get_metadata,
+        super::organization::note_update,
+        super::organization::note_reveal_content,
+        super::organization::note_copy_content,
+        super::organization::note_pin,
+        super::organization::note_unpin,
+        super::organization::note_remove,
+        super::organization::note_list_for_credential,
+    ]
+}
+
+fn onboarding_invoke_handler()
+-> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        onboarding_status,
+        onboarding_defaults,
+        onboarding_validate_storage,
+        onboarding_test_connection,
+        onboarding_validate_passphrase,
+        onboarding_validate_vault,
+        onboarding_validate_recovery,
+        onboarding_preview,
+        onboarding_initialize,
+        onboarding_cancel_initialization,
+        onboarding_inspect_incomplete,
+        onboarding_pick_directory,
+        onboarding_pick_file,
+    ]
+}
+
+/// Builds the exact production desktop invoke-handler registration.
+fn desktop_invoke_handler()
+-> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    let credential_organization = credential_organization_invoke_handler();
+    let onboarding = onboarding_invoke_handler();
+    move |invoke| {
+        // `Invoke` is not cloneable as a whole, but every field is cloneable.
+        // The fallback clone is only used when the first router reports that
+        // the command is not registered and therefore has not responded.
+        let fallback = tauri::ipc::Invoke {
+            message: invoke.message.clone(),
+            resolver: invoke.resolver.clone(),
+            acl: invoke.acl.clone(),
+        };
+        credential_organization(invoke) || onboarding(fallback)
+    }
+}
+
 #[allow(
     clippy::default_trait_access,
     clippy::manual_string_new,
@@ -1141,74 +1242,7 @@ fn run(
         .manage(onboarding_state)
         .manage(credential_state)
         .manage(organization_state)
-        .invoke_handler(tauri::generate_handler![
-            onboarding_status,
-            onboarding_defaults,
-            onboarding_validate_storage,
-            onboarding_test_connection,
-            onboarding_validate_passphrase,
-            onboarding_validate_vault,
-            onboarding_validate_recovery,
-            onboarding_preview,
-            onboarding_initialize,
-            onboarding_cancel_initialization,
-            onboarding_inspect_incomplete,
-            onboarding_pick_directory,
-            onboarding_pick_file,
-            super::credential::credential_unlock,
-            super::credential::credential_lock,
-            super::credential::credential_status,
-            super::credential::credential_list,
-            super::credential::credential_vaults,
-            super::credential::credential_get,
-            super::credential::credential_metadata,
-            super::credential::credential_duplicate_check,
-            super::credential::credential_create,
-            super::credential::credential_update,
-            super::credential::credential_rename,
-            super::credential::credential_remove,
-            super::credential::credential_duplicate,
-            super::credential::credential_reveal_field,
-            super::credential::credential_copy_field,
-            super::credential::credential_field_add,
-            super::credential::credential_field_update,
-            super::credential::credential_field_update_label,
-            super::credential::credential_field_remove,
-            super::credential::credential_field_reorder,
-            super::credential::template_list,
-            super::credential::template_get,
-            super::credential::template_validate,
-            super::credential::template_create,
-            super::credential::template_update,
-            super::credential::template_remove,
-            super::organization::folder_create,
-            super::organization::folder_list,
-            super::organization::folder_tree,
-            super::organization::folder_get,
-            super::organization::folder_update,
-            super::organization::folder_move,
-            super::organization::folder_remove,
-            super::organization::tag_create,
-            super::organization::tag_list,
-            super::organization::tag_get,
-            super::organization::tag_update,
-            super::organization::tag_assign,
-            super::organization::tag_unassign,
-            super::organization::tag_merge,
-            super::organization::tag_remove,
-            super::organization::credential_move,
-            super::organization::credential_bulk_move,
-            super::organization::note_create,
-            super::organization::note_list,
-            super::organization::note_get_metadata,
-            super::organization::note_update,
-            super::organization::note_reveal_content,
-            super::organization::note_copy_content,
-            super::organization::note_pin,
-            super::organization::note_unpin,
-            super::organization::note_remove,
-            super::organization::note_list_for_credential,
-        ])
+        .invoke_handler(desktop_invoke_handler())
         .build(context)
         .map_err(|_| internal("desktop runtime initialization failed"))?;
     app.run(|_, _| {});

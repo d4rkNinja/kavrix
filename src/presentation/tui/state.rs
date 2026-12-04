@@ -10,8 +10,10 @@ use crate::modules::credential::domain::{
 use crate::modules::credential::folders::FolderTreeNode;
 use crate::modules::credential::service::{CredentialTemplateDetail, CredentialTemplateMetadata};
 use crate::modules::credential::tags::TagDetails;
-use crate::modules::note::NoteMetadata;
+use crate::modules::note::{NoteFormat, NoteMetadata};
 use crate::security::secrets::SecretString;
+
+use super::note_editor::NoteTextEditor;
 
 /// Hard input bound matching the credential-domain name limit.
 pub(crate) const MAX_NAME_CHARS: usize = 256;
@@ -152,8 +154,10 @@ pub(crate) enum Dialog {
     TypePicker(TypePicker),
     /// Generic row picker for folder/tag/strategy selection.
     ListPicker(ListPicker),
-    /// Multiline secure-note editor.
-    NoteEditor(NoteEditor),
+    /// Multiline secure-note editor. Boxed: the editor state is large
+    /// (viewport, undo/redo deques) and other dialog variants must not pay
+    /// for it in every move of the enum.
+    NoteEditor(Box<NoteEditor>),
 }
 
 /// A dispatchable TUI action. Key handlers and command-palette rows both map
@@ -1008,12 +1012,17 @@ pub(crate) struct ListPicker {
     pub(crate) return_mode: Mode,
 }
 
-/// Multiline note editor state. The buffer zeroizes on drop because note
-/// content is arbitrary secret material.
-#[derive(Debug)]
+/// Multiline note editor state. The embedded text editor zeroizes the buffer
+/// and every undo fragment on drop because note content is arbitrary secret
+/// material. `Debug` is implemented manually so no content or undo fragment
+/// can ever appear in structural output.
 pub(crate) struct NoteEditor {
     pub(crate) title: String,
-    pub(crate) buffer: Zeroizing<String>,
+    /// Grapheme-safe multiline editing engine (content, cursor, selection,
+    /// viewport, undo/redo).
+    pub(crate) editor: NoteTextEditor,
+    format: NoteFormat,
+    original_format: NoteFormat,
     /// Whether the editor creates a new note or updates an existing one.
     pub(crate) note_id: Option<String>,
     pub(crate) expected_revision: u64,
@@ -1022,6 +1031,169 @@ pub(crate) struct NoteEditor {
     /// Title captured for a new note before the editor opens.
     pub(crate) note_title: String,
     pub(crate) return_mode: Mode,
+    preview: bool,
+    // Presentational preview scroll; interior mutability keeps frame
+    // rendering read-only over `AppState` and carries no secret data.
+    preview_scroll: std::cell::Cell<usize>,
+    discard_armed: bool,
+}
+
+impl std::fmt::Debug for NoteEditor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NoteEditor")
+            .field("title", &self.title)
+            .field("content", &"<redacted>")
+            .field("format", &self.format)
+            .field("note_id", &self.note_id)
+            .field("expected_revision", &self.expected_revision)
+            .field("preview", &self.preview)
+            .field("discard_armed", &self.discard_armed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl NoteEditor {
+    /// Creates an editor for a new note. New notes start in Plain format;
+    /// the operator can toggle the format before saving.
+    #[must_use]
+    pub(crate) fn for_create(
+        title: String,
+        note_title: String,
+        credential_id: Option<String>,
+        return_mode: Mode,
+    ) -> Self {
+        Self {
+            title,
+            editor: NoteTextEditor::new(String::new()),
+            format: NoteFormat::Plain,
+            original_format: NoteFormat::Plain,
+            note_id: None,
+            expected_revision: 0,
+            credential_id,
+            note_title,
+            return_mode,
+            preview: false,
+            preview_scroll: std::cell::Cell::new(0),
+            discard_armed: false,
+        }
+    }
+
+    /// Creates an editor over existing, explicitly authorized note content.
+    /// The format is parsed from the stored note metadata; the caller fails
+    /// closed and does not open the editor when parsing fails.
+    #[must_use]
+    pub(crate) fn for_edit(
+        title: String,
+        note_title: String,
+        note_id: String,
+        expected_revision: u64,
+        content: String,
+        format: NoteFormat,
+        return_mode: Mode,
+    ) -> Self {
+        Self {
+            title,
+            editor: NoteTextEditor::new(content),
+            format,
+            original_format: format,
+            note_id: Some(note_id),
+            expected_revision,
+            credential_id: None,
+            note_title,
+            return_mode,
+            preview: false,
+            preview_scroll: std::cell::Cell::new(0),
+            discard_armed: false,
+        }
+    }
+
+    /// Current note format.
+    #[must_use]
+    pub(crate) fn format(&self) -> NoteFormat {
+        self.format
+    }
+
+    /// Toggles between Plain and Markdown. A format change alone is already
+    /// an unsaved change.
+    pub(crate) fn toggle_format(&mut self) {
+        self.format = match self.format {
+            NoteFormat::Plain => NoteFormat::Markdown,
+            NoteFormat::Markdown => NoteFormat::Plain,
+        };
+    }
+
+    /// Whether the format differs from the format the note was opened with.
+    #[must_use]
+    pub(crate) fn format_changed(&self) -> bool {
+        self.format != self.original_format
+    }
+
+    /// Whether anything (content or format) differs from the opened state.
+    /// Conservative: undoing every content edit returns to a clean state;
+    /// retyping identical content may still report dirty — the safe direction.
+    #[must_use]
+    pub(crate) fn has_unsaved_changes(&self) -> bool {
+        self.editor.has_unsaved_changes() || self.format_changed()
+    }
+
+    /// Whether the Markdown preview is active.
+    #[must_use]
+    pub(crate) fn is_preview(&self) -> bool {
+        self.preview
+    }
+
+    /// Toggles the Markdown preview. Entering preview resets its scroll.
+    pub(crate) fn toggle_preview(&mut self) {
+        self.preview = !self.preview;
+        if self.preview {
+            self.preview_scroll.set(0);
+        }
+    }
+
+    /// Current preview scroll in visual rows.
+    #[must_use]
+    pub(crate) fn preview_scroll(&self) -> usize {
+        self.preview_scroll.get()
+    }
+
+    /// Scrolls the preview by signed rows; negative scrolls up. The value is
+    /// clamped at zero here and against the wrapped document length at render
+    /// time.
+    pub(crate) fn scroll_preview(&mut self, delta: isize) {
+        let current = self.preview_scroll.get();
+        let magnitude = delta.unsigned_abs();
+        let next = if delta.is_negative() {
+            current.saturating_sub(magnitude)
+        } else {
+            current.saturating_add(magnitude)
+        };
+        self.preview_scroll.set(next);
+    }
+
+    /// Clamps the preview scroll against the rendered row count. Called from
+    /// the render path through interior mutability; carries no secret data.
+    pub(crate) fn clamp_preview_scroll(&self, total_rows: usize, height: usize) {
+        let max_scroll = total_rows.saturating_sub(height);
+        if self.preview_scroll.get() > max_scroll {
+            self.preview_scroll.set(max_scroll);
+        }
+    }
+
+    /// Whether one Esc press already armed the dirty-buffer discard warning.
+    #[must_use]
+    pub(crate) fn discard_armed(&self) -> bool {
+        self.discard_armed
+    }
+
+    /// Arms the discard confirmation (first Esc on a dirty editor).
+    pub(crate) fn arm_discard(&mut self) {
+        self.discard_armed = true;
+    }
+
+    /// Clears the discard confirmation when the operator continues working.
+    pub(crate) fn clear_discard_armed(&mut self) {
+        self.discard_armed = false;
+    }
 }
 
 /// Root presentation state for the credential manager screen.

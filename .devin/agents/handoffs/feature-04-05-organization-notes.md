@@ -153,3 +153,85 @@ session (uncommitted at time of writing or in the newest commit on the branch):
 5. Add black-box CLI and raw-IPC tests for every new route/command, plus cross-process mutation/revision tests.
 6. Design and implement explicit legacy organization migration with backup confirmation; do not silently mutate legacy data.
 7. Perform security/reuse/parity review and then rerun all repository gates.
+
+
+## FINAL INTEGRATION STATE (orchestrator, end of completion cycle)
+
+All six remaining requirement areas were executed in this cycle through five
+specialist agents plus orchestrator integration. Detailed per-area handoffs:
+`.devin/agents/handoffs/feature-04-05-migration-tooling-handoff.md`,
+`.devin/agents/handoffs/desktop-context-menus.md`,
+`.devin/agents/handoffs/ipc-probe-results.md`,
+`.devin/agents/handoffs/feature-04-05-documentation.md`.
+
+### 1. Legacy migration tooling — IMPLEMENTED
+`src/modules/migration/` + `kavrix migrate preview`/`migrate apply` (own
+command folder). Context→root folder, service/group→child folder, items keep
+identity and gain folder assignment, freeform tags→managed definitions,
+legacy embedded item notes→credential-attached secure notes, group notes→
+standalone notes in the derived folder. Malformed/oversized notes are per-note
+conflicts and never silently dropped (opaque originals preserved). Verified
+migration-scoped encrypted backup required before apply, explicit
+confirmation, single atomic mutation, durable payload marker, post-migration
+verification. LIMITATIONS: backup format is migration-scoped with no restore
+workflow; no MongoDB evidence; skipped malformed notes cannot be re-migrated
+without a future repair workflow.
+
+### 2. Desktop context menus — IMPLEMENTED
+All six required menu surfaces (folders, credentials, tags, standalone notes,
+attached notes, multi-select) over shared handlers; zero duplicated logic;
+one real accessibility defect found and fixed. 169/169 frontend tests.
+
+### 3. Raw Tauri IPC probes — IMPLEMENTED (mock-runtime scope)
+`src/infrastructure/ipc/probe_tests.rs` exercises the REAL generated invoke
+handler (shared with production via extracted registration) through Tauri
+mock-runtime IPC: real routing, real serde transport, real service
+enforcement. Full probe matrix in the probe handoff. LIMIT: live-webview
+ACL/capability enforcement cannot be proven under MockRuntime; onboarding
+commands are not probeable (concrete Wry AppHandle). These are recorded as
+explicit unverified items, not claimed.
+
+### 4. Cross-interface parity — PARTIALLY IMPLEMENTED, architecturally bounded
+`tests/org_parity.rs`: end-to-end CLI organization round-trip + six-process
+concurrent mutation integrity (typed conflicts, zero corruption). The
+operation-level parity matrix is documented in
+`docs/features/interface-parity.md` and operation contracts. HONEST LIMIT:
+direct CLI-vs-engine comparison is impossible because services are
+`pub(crate)`; TUI/desktop parity is structural (same services), not
+executable evidence. This is recorded in validation-evidence.md.
+
+### 5. Documentation — IMPLEMENTED
+9 new docs (features x3, architecture, contracts x2, security, migration),
+16 updated. All describe actual behavior with implemented/verified/deferred
+status. check-docs passes.
+
+### 6. TUI note editor — IMPLEMENTED
+Custom zeroizing grapheme-safe multiline editor (tui-textarea evaluated and
+rejected for uncontrolled plaintext proliferation — evidence in the editor
+handoff): full cursor movement, selection, undo/redo, bracketed paste,
+dirty-protection, format toggle, safe markdown preview. 76/76 TUI tests.
+
+### Orchestrator integration fixes beyond agent scope
+- `tag_revision` hardcoded to 0 on assign/unassign/merge/remove receipts —
+  now reports truthful revisions.
+- Concurrent-conflict CLI errors surfaced as UNCLASSIFIED_FAILURE — added
+  additive `REVISION_CONFLICT` error class (exit 19) outside the frozen
+  legacy vocabulary; automation can now distinguish retryable conflicts.
+- CLI `note copy` route was missing (TUI/desktop had copy) — implemented
+  with --confirm/interactive authorization and 45s auto-clear; catalog now
+  155 routes.
+- Catalog count test updated for additive routes (legitimate expansion).
+- Yanked transitive pin-project-lite 0.2.18 updated to 0.2.19 (cargo deny
+  gate). Pre-existing unmaintained/unsound warnings (chrono, paste, lru)
+  documented; they predate this work and have no available fixes in the
+  transitive closure.
+- `note add` remains deliberately fail-closed UNIMPLEMENTED: it is the
+  legacy-shaped compatibility route (positional item + context/service
+  hierarchy), consistent with the branch's legacy-compat development-preview
+  state, NOT a Feature 04/05 modern-surface gap.
+
+### Remaining unverified items (must not be claimed)
+- Live-webview ACL enforcement, interactive PTY terminal sessions, real
+  OS-clipboard behavior, MongoDB-backed organization/migration, non-macOS
+  platforms, performance benchmarks, independent plaintext-lifetime security
+  review of IPC reveal responses and JS editor state.

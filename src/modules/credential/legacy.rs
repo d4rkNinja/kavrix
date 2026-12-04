@@ -261,6 +261,26 @@ impl std::fmt::Debug for LegacyItem {
     }
 }
 
+/// Durable marker recording completion of the legacy Context/Service-to-folder
+/// organization migration. The marker is evidence of completion only; it is not
+/// a rollback record and never stores decrypted credential values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct LegacyOrganizationMigration {
+    pub version: u32,
+    pub rule: String,
+    pub status: String,
+    pub source_version: u32,
+    pub migrated_at: String,
+    pub context_count: u32,
+    pub group_count: u32,
+    pub item_count: u32,
+    pub created_folder_count: u32,
+    pub created_tag_count: u32,
+    pub reused_tag_count: u32,
+    pub root_assigned_item_count: u32,
+}
+
 /// Organizational folder record persisted inside the encrypted vault payload.
 /// This is a wire type; folder services own the business invariants that use it.
 #[derive(Clone, Serialize, Deserialize)]
@@ -383,6 +403,8 @@ pub(crate) struct StructuredVaultPayload {
     pub tag_definitions: Vec<LegacyTagDefinition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secure_notes: Vec<LegacySecureNote>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization_migration: Option<LegacyOrganizationMigration>,
     pub attachments: Vec<Value>,
     pub history: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -649,6 +671,7 @@ pub(crate) fn validate_structured_payload(
     let organization_in_use = !payload.folders.is_empty()
         || !payload.tag_definitions.is_empty()
         || !payload.secure_notes.is_empty()
+        || payload.organization_migration.is_some()
         || payload
             .items
             .iter()
@@ -657,6 +680,7 @@ pub(crate) fn validate_structured_payload(
         return Err(malformed());
     }
 
+    validate_organization_migration(payload)?;
     validate_folders(payload)?;
     validate_tag_definitions(payload)?;
     for folder in &payload.folders {
@@ -815,6 +839,30 @@ pub(crate) fn validate_structured_payload(
 
 fn valid_optional_text(value: Option<&String>, max: usize) -> bool {
     value.is_none_or(|text| text.len() <= max && !text.chars().any(char::is_control))
+}
+
+fn validate_organization_migration(
+    payload: &StructuredVaultPayload,
+) -> Result<(), CredentialError> {
+    let Some(marker) = &payload.organization_migration else {
+        return Ok(());
+    };
+    if marker.version != 1
+        || marker.rule != "context-service-folder-v1"
+        || marker.status != "complete"
+        || !(1..=3).contains(&marker.source_version)
+        || !valid_timestamp(&marker.migrated_at)
+        || marker.context_count > 10_000
+        || marker.group_count > 10_000
+        || marker.item_count > 100_000
+        || marker.created_folder_count > 10_000
+        || marker.created_tag_count > 10_000
+        || marker.reused_tag_count > 10_000
+        || marker.root_assigned_item_count > 100_000
+    {
+        return Err(malformed());
+    }
+    Ok(())
 }
 
 fn validate_folders(payload: &StructuredVaultPayload) -> Result<(), CredentialError> {

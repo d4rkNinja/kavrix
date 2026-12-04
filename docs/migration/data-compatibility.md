@@ -8,6 +8,7 @@ Compatibility artifacts include legacy v2 vaults, database containers, profile r
 - Preserve domain strings, encoding, nonce/tag sizes, canonical AAD, KDF/HKDF parameters, armor grammar, checksums, and schema versioning.
 - Treat both `credvault/…` and `kavrix/…` domain families as permanent data.
 - Structured payload v2 is a one-way compatibility boundary for older clients.
+- Structured payload version 3 is the additive organization extension (folders, managed tag definitions, secure notes, item `folderId`/`tagIds` associations, and the `organizationMigration` marker). Any payload carrying organization data requires version 3; vaults without organization data remain valid at versions 1–3. The strict schema accepts versions 1–3; organization data below version 3 is malformed and fails closed. Older clients that enforce lower payload versions cannot read vaults after organization data exists — including after `migrate apply` — so applying the organization migration is a one-way door for those clients. No downgrade writer exists.
 - Legacy flat names containing `/` are not automatically folder paths.
 - Preserve stable IDs or create explicit migration mappings for policies/grants/history.
 

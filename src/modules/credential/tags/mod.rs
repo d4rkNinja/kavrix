@@ -241,7 +241,7 @@ impl TagService {
         if tags.is_empty() || tags.len() > 100 {
             return Err(invalid("tag assignment requires 1-100 tags"));
         }
-        let ((tag_id, credential_count), vault_revision) =
+        let ((tag_id, credential_count, tag_revision), vault_revision) =
             self.credentials
                 .mutate(vault_id, |payload, timestamp, crypto| {
                     let ids = ensure_tag_ids(payload, tags, timestamp, crypto)?;
@@ -264,14 +264,19 @@ impl TagService {
                         item.revision += 1;
                         timestamp.clone_into(&mut item.updated_at);
                     }
+                    let first_revision = ids
+                        .first()
+                        .and_then(|id| payload.tag_definitions.iter().find(|tag| &tag.id == id))
+                        .map_or(0, |tag| tag.revision);
                     Ok((
                         ids.first().cloned().unwrap_or_default(),
                         usize::from(changed),
+                        first_revision,
                     ))
                 })?;
         Ok(TagMutationReceipt {
             tag_id,
-            tag_revision: 0,
+            tag_revision,
             vault_revision,
             affected_credentials: credential_count,
             affected_notes: 0,
@@ -285,7 +290,7 @@ impl TagService {
         expected_revision: Option<u64>,
         tags: &[String],
     ) -> Result<TagMutationReceipt, CredentialError> {
-        let ((tag_id, removed), vault_revision) =
+        let ((tag_id, removed, tag_revision), vault_revision) =
             self.credentials
                 .mutate(vault_id, |payload, timestamp, _crypto| {
                     let ids = resolve_tag_ids(payload, tags)?;
@@ -301,11 +306,19 @@ impl TagService {
                         item.revision += 1;
                         timestamp.clone_into(&mut item.updated_at);
                     }
-                    Ok((ids.first().cloned().unwrap_or_default(), removed))
+                    let first_revision = ids
+                        .first()
+                        .and_then(|id| payload.tag_definitions.iter().find(|tag| &tag.id == id))
+                        .map_or(0, |tag| tag.revision);
+                    Ok((
+                        ids.first().cloned().unwrap_or_default(),
+                        removed,
+                        first_revision,
+                    ))
                 })?;
         Ok(TagMutationReceipt {
             tag_id,
-            tag_revision: 0,
+            tag_revision,
             vault_revision,
             affected_credentials: removed,
             affected_notes: 0,
@@ -319,7 +332,7 @@ impl TagService {
         target: &str,
         expected_revision: u64,
     ) -> Result<TagMutationReceipt, CredentialError> {
-        let ((target_id, credentials, notes), vault_revision) =
+        let ((target_id, credentials, notes, target_revision), vault_revision) =
             self.credentials
                 .mutate(vault_id, |payload, timestamp, _crypto| {
                     let source_index = tag_index(payload, source)?;
@@ -368,11 +381,16 @@ impl TagService {
                             .ok_or(CredentialError::Conflict)?;
                         timestamp.clone_into(&mut target.updated_at);
                     }
-                    Ok((target_id, credentials, notes))
+                    let target_revision = payload
+                        .tag_definitions
+                        .iter()
+                        .find(|tag| tag.id == target_id)
+                        .map_or(0, |tag| tag.revision);
+                    Ok((target_id, credentials, notes, target_revision))
                 })?;
         Ok(TagMutationReceipt {
             tag_id: target_id,
-            tag_revision: 0,
+            tag_revision: target_revision,
             vault_revision,
             affected_credentials: credentials,
             affected_notes: notes,
@@ -386,7 +404,7 @@ impl TagService {
         expected_revision: u64,
         confirmed: bool,
     ) -> Result<TagMutationReceipt, CredentialError> {
-        let ((id, credentials, notes), vault_revision) =
+        let ((id, credentials, notes, final_revision), vault_revision) =
             self.credentials
                 .mutate(vault_id, |payload, timestamp, _crypto| {
                     let index = tag_index(payload, reference)?;
@@ -430,11 +448,11 @@ impl TagService {
                     payload
                         .tag_definitions
                         .retain(|candidate| candidate.id != tag.id);
-                    Ok((tag.id, credentials, notes))
+                    Ok((tag.id, credentials, notes, tag.revision))
                 })?;
         Ok(TagMutationReceipt {
             tag_id: id,
-            tag_revision: 0,
+            tag_revision: final_revision,
             vault_revision,
             affected_credentials: credentials,
             affected_notes: notes,

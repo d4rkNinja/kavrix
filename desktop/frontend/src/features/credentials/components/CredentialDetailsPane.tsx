@@ -32,6 +32,7 @@ import type {
 import type { CredentialService } from "../service"
 import { FIELD_TYPE_LABELS } from "../contracts"
 import { SensitiveValue } from "./SensitiveValue"
+import type { CredentialActionKind, CredentialActionTarget } from "./CredentialActionDialog"
 import { CustomFieldBuilder, createCustomFieldDraft, type CustomFieldDraft } from "./CustomFieldBuilder"
 
 /**
@@ -419,68 +420,22 @@ function AddCustomFieldDialog({
 
 export function CredentialActions({
   credential,
-  service,
-  onChanged,
-  onRemoved,
+  onAction,
 }: {
   credential: CredentialDetails
-  service: CredentialService
-  onChanged: () => void
-  onRemoved: () => void
+  onAction: (kind: CredentialActionKind, target: CredentialActionTarget) => void
 }) {
-  const [action, setAction] = useState<"rename" | "duplicate" | "remove" | null>(null)
-  const [name, setName] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function run() {
-    setBusy(true)
-    setError(null)
-    try {
-      if (action === "rename") {
-        await service.rename({
-          reference: { id: credential.id },
-          vaultId: credential.vaultId,
-          expectedRevision: credential.revision,
-          newName: name,
-        })
-        onChanged()
-      } else if (action === "duplicate") {
-        await service.duplicate({
-          reference: { id: credential.id },
-          vaultId: credential.vaultId,
-          newName: name,
-          authorized: true,
-        })
-        onChanged()
-      } else if (action === "remove") {
-        await service.remove({
-          reference: { id: credential.id },
-          vaultId: credential.vaultId,
-          expectedRevision: credential.revision,
-          confirmationName: name,
-        })
-        onRemoved()
-      }
-      setAction(null)
-      setName("")
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Operation failed.")
-    } finally {
-      setBusy(false)
-    }
-  }
-
+  // The buttons only open the screen-level shared credential action dialog;
+  // rename/duplicate/remove logic (including the exact-name removal
+  // confirmation) lives in exactly one place so row context menus and these
+  // buttons can never diverge.
   return (
     <div className="flex gap-2">
       <Button
         type="button"
         variant="outline"
         size="sm"
-        onClick={() => {
-          setName(credential.name)
-          setAction("rename")
-        }}
+        onClick={() => onAction("rename", credential)}
       >
         <Pencil className="size-4" /> Rename
       </Button>
@@ -488,10 +443,7 @@ export function CredentialActions({
         type="button"
         variant="outline"
         size="sm"
-        onClick={() => {
-          setName(`${credential.name} copy`)
-          setAction("duplicate")
-        }}
+        onClick={() => onAction("duplicate", credential)}
       >
         <Copy className="size-4" /> Duplicate
       </Button>
@@ -499,61 +451,10 @@ export function CredentialActions({
         type="button"
         variant="destructive"
         size="sm"
-        onClick={() => {
-          setName("")
-          setAction("remove")
-        }}
+        onClick={() => onAction("remove", credential)}
       >
         <Trash2 className="size-4" /> Remove
       </Button>
-      <AlertDialog open={action !== null} onOpenChange={(open) => !open && setAction(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {action === "rename"
-                ? "Rename credential"
-                : action === "duplicate"
-                  ? "Duplicate credential"
-                  : "Remove credential"}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {action === "remove"
-                ? "This removes the credential from active listings. Type its exact name to confirm."
-                : action === "duplicate"
-                  ? "Secret field values are copied inside the encrypted vault. This requires explicit authorization."
-                  : "Enter the new name."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="grid gap-1.5">
-            <Label htmlFor="credential-action-name">
-              {action === "remove" ? "Confirm name" : "Name"}
-            </Label>
-            <Input
-              id="credential-action-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              autoComplete="off"
-            />
-            {error ? <p className="text-xs text-destructive">{error}</p> : null}
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={
-                busy ||
-                name.trim().length === 0 ||
-                (action === "remove" && name !== credential.name)
-              }
-              onClick={(event) => {
-                event.preventDefault()
-                void run()
-              }}
-            >
-              {action === "remove" ? "Remove" : "Confirm"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 }
@@ -563,15 +464,15 @@ export function CredentialDetailsPane({
   loading,
   service,
   onChanged,
-  onRemoved,
   onEdit,
+  onCredentialAction,
 }: {
   credential: CredentialDetails | null
   loading: boolean
   service: CredentialService
   onChanged: () => void
-  onRemoved: () => void
   onEdit: () => void
+  onCredentialAction: (kind: CredentialActionKind, target: CredentialActionTarget) => void
 }) {
   const noteService = useMemo(() => createTauriNoteService(), [])
   const [reorderBusy, setReorderBusy] = useState(false)
@@ -645,9 +546,7 @@ export function CredentialDetailsPane({
         <div className="flex flex-col items-end gap-2">
           <CredentialActions
             credential={credential}
-            service={service}
-            onChanged={onChanged}
-            onRemoved={onRemoved}
+            onAction={onCredentialAction}
           />
           <Button type="button" variant="outline" size="sm" onClick={onEdit}>
             Edit fields

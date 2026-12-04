@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus, Settings2, Tag as TagIcon, Trash2 } from "lucide-react"
+import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus, GitMerge, Settings2, Tag as TagIcon, Trash2 } from "lucide-react"
 
 import {
   AlertDialog,
@@ -13,6 +13,16 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import {
   Dialog,
   DialogContent,
@@ -28,7 +38,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils"
 import type { CredentialSummary } from "@/features/credentials/contracts"
 import { FolderMoveDialog } from "./FolderMoveDialog"
-import { TagManagerDialog } from "./TagManagerDialog"
+import { TagManagerDialog, type TagManagerFocusAction } from "./TagManagerDialog"
+import { TAG_COLORS, updateTagColor } from "../operations"
 import type {
   FolderDetails,
   FolderRemoveStrategy,
@@ -77,6 +88,7 @@ export function OrganizationSidebar({
   const [removeFolder, setRemoveFolder] = useState<FolderDetails | null>(null)
   const [moveFolderState, setMoveFolderState] = useState<FolderDetails | null>(null)
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
+  const [tagManagerFocus, setTagManagerFocus] = useState<TagManagerFocusAction>(null)
   const [strategy, setStrategy] = useState<FolderRemoveStrategy>("move-contents-to-parent")
   const [busy, setBusy] = useState(false)
 
@@ -224,71 +236,127 @@ export function OrganizationSidebar({
     }
   }
 
+  function openTagManager(focus: TagManagerFocusAction = null) {
+    setTagManagerFocus(focus)
+    setTagManagerOpen(true)
+  }
+
+  async function changeTagColor(tag: TagDetails, color: string) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await updateTagColor(service, tag, color)
+      await refresh()
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The tag color could not be changed.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function renderNode(node: FolderTreeNode, depth: number) {
     const folder = node.folder
     const isExpanded = expanded.has(folder.id)
     const selected = selection.kind === "folder" && selection.folder.id === folder.id
+    const row = (
+      <div
+        className={cn(
+          "group flex h-8 items-center gap-1 rounded-md px-1 text-sm hover:bg-accent/60",
+          selected && "bg-accent text-accent-foreground",
+        )}
+        style={{ paddingLeft: `${depth * 14 + 4}px` }}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => void dropCredential(event, folder)}
+        draggable
+        onDragStart={(event) => {
+          event.dataTransfer.setData("application/x-kavrix-folder-id", folder.id)
+          event.dataTransfer.effectAllowed = "move"
+        }}
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-5"
+          aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
+          onClick={() =>
+            setExpanded((current) => {
+              const next = new Set(current)
+              if (next.has(folder.id)) next.delete(folder.id)
+              else next.add(folder.id)
+              return next
+            })
+          }
+        >
+          {node.children.length > 0 ? (isExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />) : <span className="size-3" />}
+        </Button>
+        <button
+          type="button"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          onClick={() => onSelect({ kind: "folder", folder })}
+        >
+          <FolderIcon className="size-3.5 shrink-0" style={folder.color ? { color: folder.color } : undefined} />
+          <span className="truncate">{folder.name}</span>
+          <span className="ml-auto text-xs text-muted-foreground">{folder.credentialCount}</span>
+        </button>
+        <div className="hidden items-center group-hover:flex">
+          {selectedCredential ? (
+            <Tooltip>
+              <TooltipTrigger render={<Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs" onClick={() => void moveSelected(folder)}>Move</Button>} />
+              <TooltipContent>Move the selected credential here. Folders organize credentials; they are not separate security boundaries.</TooltipContent>
+            </Tooltip>
+          ) : null}
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Create subfolder in ${folder.name}`} onClick={() => openEditor({ mode: "create-folder", parent: folder })}>
+            <FolderPlus className="size-3.5" />
+          </Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${folder.name} to another parent`} onClick={() => setMoveFolderState(folder)}>
+            <FolderInput className="size-3.5" />
+          </Button>
+          <Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs" onClick={() => openEditor({ mode: "rename-folder", folder })}>Rename</Button>
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${folder.name}`} onClick={() => setRemoveFolder(folder)}>
+            <Trash2 className="size-3.5" />
+          </Button>
+        </div>
+      </div>
+    )
     return (
       <div key={folder.id}>
-        <div
-          className={cn(
-            "group flex h-8 items-center gap-1 rounded-md px-1 text-sm hover:bg-accent/60",
-            selected && "bg-accent text-accent-foreground",
-          )}
-          style={{ paddingLeft: `${depth * 14 + 4}px` }}
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={(event) => void dropCredential(event, folder)}
-          draggable
-          onDragStart={(event) => {
-            event.dataTransfer.setData("application/x-kavrix-folder-id", folder.id)
-            event.dataTransfer.effectAllowed = "move"
-          }}
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-5"
-            aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
-            onClick={() =>
-              setExpanded((current) => {
-                const next = new Set(current)
-                if (next.has(folder.id)) next.delete(folder.id)
-                else next.add(folder.id)
-                return next
-              })
-            }
-          >
-            {node.children.length > 0 ? (isExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />) : <span className="size-3" />}
-          </Button>
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-            onClick={() => onSelect({ kind: "folder", folder })}
-          >
-            <FolderIcon className="size-3.5 shrink-0" style={folder.color ? { color: folder.color } : undefined} />
-            <span className="truncate">{folder.name}</span>
-            <span className="ml-auto text-xs text-muted-foreground">{folder.credentialCount}</span>
-          </button>
-          <div className="hidden items-center group-hover:flex">
+        {/*
+         * The trigger renders as the row element itself, so the list layout,
+         * hover actions, and drag-and-drop behavior are unchanged. Every menu
+         * item invokes the exact handler the hover buttons use.
+         */}
+        <ContextMenu>
+          <ContextMenuTrigger render={row} />
+          <ContextMenuContent>
+            {selected ? (
+              <ContextMenuItem onClick={() => onSelect({ kind: "all" })}>Clear filter</ContextMenuItem>
+            ) : (
+              <ContextMenuItem onClick={() => onSelect({ kind: "folder", folder })}>Filter by folder</ContextMenuItem>
+            )}
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={() => openEditor({ mode: "create-folder", parent: folder })}>
+              <FolderPlus /> New subfolder
+            </ContextMenuItem>
+            <ContextMenuItem onClick={() => openEditor({ mode: "rename-folder", folder })}>
+              Rename…
+            </ContextMenuItem>
+            <ContextMenuItem onClick={() => setMoveFolderState(folder)}>
+              <FolderInput /> Move to new parent…
+            </ContextMenuItem>
             {selectedCredential ? (
-              <Tooltip>
-                <TooltipTrigger render={<Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs" onClick={() => void moveSelected(folder)}>Move</Button>} />
-                <TooltipContent>Move the selected credential here. Folders organize credentials; they are not separate security boundaries.</TooltipContent>
-              </Tooltip>
+              <ContextMenuItem onClick={() => void moveSelected(folder)}>
+                Move selected credential here
+              </ContextMenuItem>
             ) : null}
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Create subfolder in ${folder.name}`} onClick={() => openEditor({ mode: "create-folder", parent: folder })}>
-              <FolderPlus className="size-3.5" />
-            </Button>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${folder.name} to another parent`} onClick={() => setMoveFolderState(folder)}>
-              <FolderInput className="size-3.5" />
-            </Button>
-            <Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs" onClick={() => openEditor({ mode: "rename-folder", folder })}>Rename</Button>
-            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${folder.name}`} onClick={() => setRemoveFolder(folder)}>
-              <Trash2 className="size-3.5" />
-            </Button>
-          </div>
-        </div>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" onClick={() => setRemoveFolder(folder)}>
+              <Trash2 /> Remove folder…
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
         {isExpanded ? node.children.map((child) => renderNode(child, depth + 1)) : null}
       </div>
     )
@@ -334,7 +402,7 @@ export function OrganizationSidebar({
               <TooltipContent>Create a reusable tag for flexible categorization across folders.</TooltipContent>
             </Tooltip>
             <Tooltip>
-              <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Manage tags" onClick={() => setTagManagerOpen(true)}><Settings2 className="size-4" /></Button>} />
+              <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Manage tags" onClick={() => openTagManager()}><Settings2 className="size-4" /></Button>} />
               <TooltipContent>Rename, merge, color, or remove tags. Merging retags every credential transactionally.</TooltipContent>
             </Tooltip>
           </div>
@@ -354,13 +422,62 @@ export function OrganizationSidebar({
           {tree.length === 0 ? <p className="px-2 py-2 text-xs text-muted-foreground">No folders yet. Create one only when it helps organize credentials.</p> : tree.map((node) => renderNode(node, 0))}
           <div className="mt-2 px-1 py-1 text-xs font-medium text-muted-foreground">Tags</div>
           <div className="flex flex-wrap gap-1 px-1 pb-2">
-            {tags.map((tag) => (
-              <button key={tag.id} type="button" onClick={() => onSelect({ kind: "tag", tag })} onDoubleClick={() => openEditor({ mode: "rename-tag", tag })}>
-                <Badge variant={selection.kind === "tag" && selection.tag.id === tag.id ? "default" : "secondary"} className="cursor-pointer">
-                  {tag.name} <span className="text-[10px] opacity-70">{tag.usageCount}</span>
-                </Badge>
-              </button>
-            ))}
+            {tags.map((tag) => {
+              const tagSelected = selection.kind === "tag" && selection.tag.id === tag.id
+              const badge = (
+                <button type="button" onClick={() => onSelect({ kind: "tag", tag })} onDoubleClick={() => openEditor({ mode: "rename-tag", tag })}>
+                  <Badge variant={tagSelected ? "default" : "secondary"} className="cursor-pointer">
+                    {tag.name} <span className="text-[10px] opacity-70">{tag.usageCount}</span>
+                  </Badge>
+                </button>
+              )
+              return (
+                /*
+                 * Tag context menu: rename reuses the sidebar editor (the
+                 * double-click workflow), color reuses the shared palette
+                 * operation, and merge/removal open the tag manager with the
+                 * confirmation already engaged for this tag — the exact same
+                 * dialogs as the manager's own row buttons.
+                 */
+                <ContextMenu key={tag.id}>
+                  <ContextMenuTrigger render={badge} />
+                  <ContextMenuContent>
+                    {tagSelected ? (
+                      <ContextMenuItem onClick={() => onSelect({ kind: "all" })}>Clear filter</ContextMenuItem>
+                    ) : (
+                      <ContextMenuItem onClick={() => onSelect({ kind: "tag", tag })}>Filter by tag</ContextMenuItem>
+                    )}
+                    <ContextMenuSeparator />
+                    <ContextMenuItem onClick={() => openEditor({ mode: "rename-tag", tag })}>Rename…</ContextMenuItem>
+                    <ContextMenuSub>
+                      <ContextMenuSubTrigger>Change color</ContextMenuSubTrigger>
+                      <ContextMenuSubContent>
+                        {TAG_COLORS.map((color) => {
+                          const active = tag.color === color || (!tag.color && color === "")
+                          return (
+                            <ContextMenuItem key={color || "none"} disabled={busy} onClick={() => void changeTagColor(tag, color)}>
+                              <span
+                                className="size-3 rounded-full border"
+                                style={color ? { backgroundColor: color } : { background: "transparent" }}
+                              />
+                              {color || "No color"}
+                              {active ? <span className="ml-auto text-xs">✓</span> : null}
+                            </ContextMenuItem>
+                          )
+                        })}
+                      </ContextMenuSubContent>
+                    </ContextMenuSub>
+                    <ContextMenuItem onClick={() => openTagManager({ tag, action: "merge" })}>
+                      <GitMerge /> Merge into another tag…
+                    </ContextMenuItem>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem variant="destructive" onClick={() => openTagManager({ tag, action: "remove" })}>
+                      <Trash2 /> Remove tag…
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
+              )
+            })}
             {tags.length === 0 ? <p className="px-1 text-xs text-muted-foreground">No tags yet.</p> : null}
           </div>
         </div>
@@ -433,7 +550,11 @@ export function OrganizationSidebar({
       <TagManagerDialog
         open={tagManagerOpen}
         service={service}
-        onClose={() => setTagManagerOpen(false)}
+        focusAction={tagManagerFocus}
+        onClose={() => {
+          setTagManagerOpen(false)
+          setTagManagerFocus(null)
+        }}
         onChanged={() => {
           void refresh()
           onChanged()

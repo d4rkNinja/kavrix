@@ -8,6 +8,9 @@ pub mod credential;
 pub mod organization;
 pub mod tauri;
 
+#[cfg(test)]
+mod probe_tests;
+
 use crate::infrastructure::InfrastructureError;
 
 /// Local IPC endpoint identity. Platform-specific paths or names stay inside

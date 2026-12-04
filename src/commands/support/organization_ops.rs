@@ -900,6 +900,43 @@ pub(crate) fn run_note_pin(
     )
 }
 
+/// Clipboard auto-clear delay requested for note copies, consistent with the
+/// TUI and desktop interfaces.
+const NOTE_COPY_AUTO_CLEAR_SECONDS: u64 = 45;
+
+pub(crate) fn run_note_copy(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    unlock(matches, context, 0)?;
+    let service = note_service(context)?;
+    let (reference, metadata) = current_note(matches, &service)?;
+    let confirmed = if metadata.sensitivity == "sensitive" {
+        flag(matches, "confirm")
+            || confirm_interactive("Copy sensitive note content to the OS clipboard?")?
+    } else {
+        true
+    };
+    service
+        .copy_content(
+            explicit(matches, "vault").as_deref(),
+            &reference,
+            confirmed,
+            Some(NOTE_COPY_AUTO_CLEAR_SECONDS),
+        )
+        .map_err(credential_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        return json_outcome(&json!({
+            "copied": true,
+            "noteId": metadata.id,
+            "autoClearSeconds": NOTE_COPY_AUTO_CLEAR_SECONDS,
+        }));
+    }
+    Ok(text_outcome("copied note content to clipboard
+"))
+}
+
 pub(crate) fn run_note_remove(
     matches: &ArgMatches,
     invocation: &CommandInvocation,

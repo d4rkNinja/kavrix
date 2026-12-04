@@ -6,6 +6,8 @@
 
 This document specifies how the legacy flat and context/service/item models migrate into the simplified Vault → Credential → optional Folder model without weakening authorization identity.
 
+**Implementation status pointer:** the organization-migration subset of this target specification is implemented as the CLI-only `migrate preview`/`migrate apply` workflow with one fixed mapping rule (`context-service-folder-v1`), a migration-scoped verified backup, atomic single-mutation application, and a durable completion marker. Implemented behavior — including the fixed-mapping deviation from the operator-selectable policies in this document, the no-restore-workflow backup limitation, and the unmigrated legacy embedded notes — is documented authoritatively in [organization-migration.md](organization-migration.md). This document remains the target specification; where they conflict, the implementation document describes actual behavior.
+
 ## 1. Migration goals
 
 1. Users must no longer need to understand contexts, services, or items.

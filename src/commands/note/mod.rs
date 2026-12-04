@@ -1,4 +1,5 @@
 pub(crate) mod add;
+pub(crate) mod copy;
 pub(crate) mod create;
 pub(crate) mod edit;
 pub(crate) mod list;
@@ -11,11 +12,12 @@ pub(crate) mod unpin;
 /// Builds this non-executing command group.
 pub(crate) fn command() -> clap::Command {
     clap::Command::new("note")
-        .about("Manage encrypted notes attached to credential items.")
+        .about("Manage standalone and credential-attached encrypted secure notes.")
         .hide(false)
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(add::command())
+        .subcommand(copy::command())
         .subcommand(create::command())
         .subcommand(edit::command())
         .subcommand(rename::command())

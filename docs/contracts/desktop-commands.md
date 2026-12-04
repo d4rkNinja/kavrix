@@ -25,11 +25,16 @@ Implemented credential/template command names currently registered in `src/infra
 | `credential_remove` | `OP-CRED-010` (tombstone; permanent removal unsupported) |
 | `credential_duplicate` | `OP-CRED-001` duplicate facet |
 | `credential_reveal_field` / `credential_copy_field` | `OP-CRED-005`/`OP-CRED-006` |
+| `folder_create` / `folder_list` / `folder_tree` / `folder_get` / `folder_update` / `folder_move` / `folder_remove` | `OP-FOLDER-001`–`OP-FOLDER-007` |
+| `tag_create` / `tag_list` / `tag_get` / `tag_update` / `tag_assign` / `tag_unassign` / `tag_merge` / `tag_remove` | `OP-TAG-001`–`OP-TAG-008` |
+| `credential_move` / `credential_bulk_move` | `OP-CRED-009` |
+| `note_create` / `note_list` / `note_list_for_credential` / `note_get_metadata` / `note_update` / `note_pin` / `note_unpin` / `note_remove` | `OP-NOTE-001`/`OP-NOTE-002`/`OP-NOTE-003`/`OP-NOTE-006`/`OP-NOTE-007`/`OP-NOTE-008` |
+| `note_reveal_content` / `note_copy_content` | `OP-NOTE-004`/`OP-NOTE-005` |
 | `credential_field_add` / `credential_field_update` / `credential_field_remove` / `credential_field_reorder` | `OP-CRED-007` field facets |
 | `template_list` / `template_get` / `template_validate` | `OP-CRED-016`/`OP-CRED-017`/`OP-CRED-019` |
 | `template_create` / `template_update` / `template_remove` | typed unsupported (`UnsupportedTemplatePersistence`); deliberate unsupported result, not success |
 
-Target command names not yet implemented include history/snapshot, generation-into, permanent remove, and folder operations. The table below lists onboarding commands plus representative target names for families not yet wired:
+Target command names not yet implemented include history/snapshot, generation-into, and permanent remove. The table below lists onboarding commands plus representative target names for families not yet wired:
 
 | Desktop command | Backing operation ID |
 | --- | --- |
@@ -62,6 +67,16 @@ Composite guided workflows may invoke multiple operations, but each privileged s
 
 
 `onboarding_pick_directory` and `onboarding_pick_file` are explicit presentation-only helper commands for native picker invocation. They return only a user-selected path string or `null`; they perform no validation authority, grant no filesystem capability to the webview, and do not map to a business operation ID.
+
+## Organization command transport notes
+
+Organization adapters live in `src/infrastructure/ipc/organization.rs` over a shared `DesktopOrganizationState` bundling `FolderService`/`TagService`/`NoteService`. All transports use camelCase `deny_unknown_fields` structs with explicit bounds (ids ≤ 128 bytes, names ≤ 256, colors ≤ 64, descriptions ≤ 1,024, bulk moves 1–100 references, list limits 1–100):
+
+- Folder create/update/move/remove mirror the service request shapes; `folder_remove` carries `strategy` (`empty`/`move-contents-to-parent`/`move-contents-to-root`/`recursive`) plus `confirmed`; `folder_update` carries masked patch objects.
+- `credential_move` moves one credential by reference; `credential_bulk_move` accepts 1–100 credential references with optional per-credential expected revisions and a nullable `targetFolder` (null = vault root).
+- Tag assign/unassign accept 1–100 tag references; merge carries source/target references plus the source's expected revision.
+- `note_create` accepts `credentialId` (attached) or `folderId`/`tags` (standalone), `format`, `sensitivity`, `pinned`, and content as a zeroizing secret transport field; `note_update` uses masked patches with `confirmSensitivityDowngrade`; `note_reveal_content`/`note_copy_content` carry a `confirmed` boolean enforced by the sensitivity gate. `note_list_for_credential` is a single typed request `{ vaultId, credential }` — the credential-scoped facet of `OP-NOTE-002`, not a separate operation.
+- Note list/metadata responses are secret-free. The reveal response is the narrow exception; it is never emitted as an event and is rendered only in explicit reveal UI. Raw-IPC probe evidence for this family does not exist yet — parity is documented from source and jsdom contract tests, not runtime probes.
 
 ## Security contract
 

@@ -76,6 +76,10 @@ Use synthetic secrets and isolated/disposable infrastructure. Include malformed 
 | --- | --- | --- | --- | --- |
 | Init/onboarding | Required | Guided equivalent | Guided equivalent | Same system service |
 | Credential CRUD/search/history | Required | Required | Required | Same operation IDs |
+| Folder CRUD/tree/credential moves | Implemented subset | Implemented subset | Implemented subset | `OP-FOLDER-001`–`007`/`OP-CRED-009`; TUI tree hidden below 140 columns (palette/picker fallback); evidence scope per validation-evidence.md |
+| Managed tags/merge/filtering | Implemented subset | Implemented subset | Implemented subset | `OP-TAG-001`–`008`; match-any/all filtering in `OP-CRED-003` |
+| Secure notes create/list/reveal/copy/edit/pin/remove | Implemented subset | Implemented subset | Implemented subset | `OP-NOTE-001`–`008`; zeroizing multiline editor complete; no interactive PTY evidence |
+| Legacy organization migration | Implemented subset (CLI-only) | Not exposed | Not exposed | `OP-DATA-012`–`014` combined in `migrate preview`/`migrate apply`; deliberate CLI-only scope |
 | Vault lifecycle/status | Required | Required | Required | Lock is explicit, not close |
 | Policy create/check/explain/activate | Required | Guided required | Guided required | Same evaluator |
 | Grant create/inspect/revoke | Required | Required | Required | Same transaction semantics |
@@ -89,4 +93,4 @@ Use synthetic secrets and isolated/disposable infrastructure. Include malformed 
 | Stdin frames/exit codes | Required | Not applicable | Not applicable | Interface-specific exception |
 | Command palette | Optional compatibility behavior | Required | Required | Interaction parity, not business operation |
 
-**Live evidence:** the init/onboarding row is implemented on CLI and desktop; credential CRUD/reveal/copy/templates/custom-fields and the `vault list`/`status` subset are implemented on all three interfaces per the status paragraph above. Every other matrix row remains a target and fails closed (`UNIMPLEMENTED`) where scaffolded.
+**Live evidence:** the init/onboarding row is implemented on CLI and desktop; credential CRUD/reveal/copy/templates/custom-fields and the `vault list`/`status` subset are implemented on all three interfaces per the status paragraph above. The folder/tag/secure-note rows are implemented on all three interfaces with the caveats in the Notes column; the migration row is implemented CLI-only. Verification is piecewise (macOS engine integration, TUI unit/palette, jsdom frontend); CLI black-box, raw-IPC, interactive-session, cross-platform, and full-sweep evidence remain missing. Every other matrix row remains a target and fails closed (`UNIMPLEMENTED`) where scaffolded.

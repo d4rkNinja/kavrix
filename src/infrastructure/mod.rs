@@ -23,6 +23,8 @@ mod database_format_tests;
 #[cfg(test)]
 mod legacy_format_fixture_tests;
 #[cfg(test)]
+mod migration_integration_test;
+#[cfg(test)]
 mod onboarding_integration_test;
 
 /// Fail-closed infrastructure error boundary.

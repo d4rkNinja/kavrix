@@ -14,6 +14,13 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -25,6 +32,7 @@ import type { CredentialDetails } from "@/features/credentials/contracts"
 import type { NoteMetadata, NoteService } from "../contracts"
 import { MarkdownPreview } from "./MarkdownPreview"
 import { NoteEditorDialog } from "./NoteEditorDialog"
+import { NoteRenameDialog } from "./NoteRenameDialog"
 
 type PendingAction =
   | { kind: "reveal" | "copy" | "remove"; note: NoteMetadata }
@@ -50,6 +58,7 @@ export function AttachedNotes({
   const [editingContent, setEditingContent] = useState("")
   const [revealed, setRevealed] = useState<{ noteId: string; content: string } | null>(null)
   const [pending, setPending] = useState<PendingAction>(null)
+  const [renaming, setRenaming] = useState<NoteMetadata | null>(null)
   const credentialRef = { id: credential.id }
 
   const refresh = useCallback(async () => {
@@ -95,6 +104,9 @@ export function AttachedNotes({
           confirmed: true,
         })
         setRevealed({ noteId: action.note.id, content })
+        // The viewer opens only now that the confirmation has closed, so the
+        // two modal layers never compete for the accessibility tree.
+        setViewing(action.note)
       } else if (action.kind === "copy") {
         await service.copy({
           reference: action.note.id,
@@ -145,6 +157,11 @@ export function AttachedNotes({
     }
   }
 
+  function openViewer(note: NoteMetadata) {
+    setViewing(note)
+    if (revealed?.noteId !== note.id) setRevealed(null)
+  }
+
   const shownContent = viewing && revealed?.noteId === viewing.id ? revealed.content : null
 
   return (
@@ -158,16 +175,54 @@ export function AttachedNotes({
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       {notes.length === 0 && !error ? <p className="text-sm text-muted-foreground">No notes are attached to this credential.</p> : null}
       <div className="grid gap-1">
-        {notes.map((note) => (
-          <div key={note.id} className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
-            {note.pinned ? <Pin className="size-3.5 shrink-0" /> : null}
-            <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => { setViewing(note); if (revealed?.noteId !== note.id) setRevealed(null) }}>
-              {note.title}
-            </button>
-            {note.sensitivity === "sensitive" ? <Badge variant="destructive">sensitive</Badge> : null}
-            <Button type="button" variant="ghost" size="sm" onClick={() => { setViewing(note); if (revealed?.noteId !== note.id) setRevealed(null) }}>Open</Button>
-          </div>
-        ))}
+        {notes.map((note) => {
+          const row = (
+            <div className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
+              {note.pinned ? <Pin className="size-3.5 shrink-0" /> : null}
+              <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => openViewer(note)}>
+                {note.title}
+              </button>
+              {note.sensitivity === "sensitive" ? <Badge variant="destructive">sensitive</Badge> : null}
+              <Button type="button" variant="ghost" size="sm" onClick={() => openViewer(note)}>Open</Button>
+            </div>
+          )
+          return (
+            /*
+             * Attached-note context menu. Items invoke the exact handlers the
+             * viewer footer buttons use, and reveal still passes through the
+             * same explicit confirmation. Folder/tag items are deliberately
+             * absent: attached notes inherit organization from their
+             * credential and the engine rejects direct mutation.
+             */
+            <ContextMenu key={note.id}>
+              <ContextMenuTrigger render={row} />
+              <ContextMenuContent>
+                <ContextMenuItem onClick={() => openViewer(note)}>Open</ContextMenuItem>
+                <ContextMenuItem onClick={() => void openEditor(note)}>
+                  <Pencil /> Edit…
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => setRenaming(note)}>Rename…</ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  disabled={revealed?.noteId === note.id}
+                  onClick={() => setPending({ kind: "reveal", note })}
+                >
+                  Reveal content…
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => setPending({ kind: "copy", note })}>
+                  <Copy /> Copy content…
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => void togglePin(note)}>
+                  {note.pinned ? <PinOff /> : <Pin />} {note.pinned ? "Unpin" : "Pin"}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem variant="destructive" onClick={() => setPending({ kind: "remove", note })}>
+                  <Trash2 /> Remove…
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          )
+        })}
       </div>
 
       <NoteEditorDialog
@@ -184,6 +239,13 @@ export function AttachedNotes({
         initialContent={editingContent}
         credential={credentialRef}
         onClose={() => setEditing(null)}
+        onSaved={() => void refresh()}
+      />
+      <NoteRenameDialog
+        note={renaming}
+        service={service}
+        credential={credentialRef}
+        onClose={() => setRenaming(null)}
         onSaved={() => void refresh()}
       />
 

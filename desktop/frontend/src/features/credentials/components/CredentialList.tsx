@@ -7,6 +7,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import type { CredentialSummary } from "../contracts"
+import { CredentialRowContextMenu, type CredentialRowMenuActions } from "./CredentialRowContextMenu"
 
 export function CredentialListItem({
   item,
@@ -14,14 +15,16 @@ export function CredentialListItem({
   checked,
   onToggleChecked,
   onSelect,
+  menuActions,
 }: {
   item: CredentialSummary
   selected: boolean
   checked?: boolean
   onToggleChecked?: (checked: boolean) => void
   onSelect: () => void
+  menuActions?: CredentialRowMenuActions
 }) {
-  return (
+  const row = (
     <button
       type="button"
       onClick={onSelect}
@@ -55,6 +58,8 @@ export function CredentialListItem({
       {item.deletedAt ? <Badge variant="secondary">removed</Badge> : null}
     </button>
   )
+  if (!menuActions) return row
+  return <CredentialRowContextMenu item={item} actions={menuActions} row={row} />
 }
 
 export function CredentialList({
@@ -64,6 +69,7 @@ export function CredentialList({
   checkedIds,
   onToggleChecked,
   onSelect,
+  menuActions,
 }: {
   items: CredentialSummary[] | null
   loading: boolean
@@ -71,6 +77,7 @@ export function CredentialList({
   checkedIds?: ReadonlySet<string>
   onToggleChecked?: (item: CredentialSummary, checked: boolean) => void
   onSelect: (item: CredentialSummary) => void
+  menuActions?: CredentialRowMenuActions
 }) {
   if (loading && items === null) {
     return (
@@ -138,6 +145,7 @@ export function CredentialList({
                 }
               : {})}
             onSelect={() => onSelect(item)}
+            {...(menuActions ? { menuActions } : {})}
           />
         </li>
       ))}

@@ -176,6 +176,20 @@ impl std::fmt::Debug for UnlockRequest {
     }
 }
 
+/// Secret-free receipt for a verified encrypted vault migration snapshot.
+/// The snapshot contains only the already-encrypted database/vault records;
+/// decrypted payload plaintext is never written to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VaultMigrationBackupReceipt {
+    pub path: String,
+    pub database_id: String,
+    pub vault_id: String,
+    pub database_revision: u64,
+    pub vault_revision: u64,
+    pub bytes: u64,
+    pub readback_verified: bool,
+}
+
 /// Secret-free access status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AccessStatus {
@@ -822,6 +836,95 @@ impl CredentialService {
             .map_err(|_| CredentialError::Malformed)?;
         let payload = parse_structured_payload(&payload_json)?;
         Ok((store, database, vault, payload, vault_root))
+    }
+
+    /// Creates and verifies an encrypted migration backup snapshot for the
+    /// authenticated vault. This narrow additive boundary exists because the
+    /// general backup service is still a deferred Phase 1 scaffold. The file
+    /// contains ciphertext records only and is atomically create-only.
+    pub(crate) fn write_verified_vault_migration_backup(
+        &self,
+        requested_vault: Option<&str>,
+        destination: &str,
+    ) -> Result<VaultMigrationBackupReceipt, CredentialError> {
+        const BACKUP_READ_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
+        let guard = self.state.lock().map_err(|_| CredentialError::Internal)?;
+        let state = guard.as_ref().ok_or(CredentialError::Locked)?;
+        Self::assert_vault_scope(state, requested_vault)?;
+        let (_store, database, vault, _payload, _vault_root) = self.authenticated_payload(state)?;
+        let timestamp = format_canonical_timestamp(self.clock.now());
+        let backup = json!({
+            "format": "kavrix-vault-migration-backup",
+            "version": 1,
+            "createdAt": timestamp,
+            "database": crate::modules::database::documents::database_document_to_json(&database),
+            "vault": crate::modules::database::documents::vault_document_to_json(&vault),
+            "verification": {
+                "authenticatedSource": true,
+                "databaseRevision": database.revision,
+                "vaultRevision": vault.revision,
+                "payloadMetadataDigest": vault.payload_metadata_digest,
+            },
+        });
+        let canonical = canonical_json(&backup).map_err(|_| CredentialError::Internal)?;
+        let path = ProtectedPathBuf::new(destination).map_err(|_| {
+            invalid("backup destination must be a non-empty path without control characters")
+        })?;
+        self.fs
+            .validate_new_file_destination(&path)
+            .map_err(|_| invalid("backup destination is not a safe protected-file destination"))?;
+        self.fs
+            .create_owner_only_file(&path, canonical.as_bytes())
+            .map_err(|error| match error.kind() {
+                crate::security::protection::ProtectionErrorKind::Exists => {
+                    invalid("backup destination already exists")
+                }
+                _ => CredentialError::Storage,
+            })?;
+        let verification = (|| -> Result<(), CredentialError> {
+            let readback = self
+                .fs
+                .read_owner_only_file(&path, BACKUP_READ_LIMIT_BYTES)
+                .map_err(|_| CredentialError::Storage)?;
+            if readback != canonical.as_bytes() {
+                return Err(CredentialError::Storage);
+            }
+            let parsed: Value =
+                serde_json::from_slice(&readback).map_err(|_| CredentialError::Storage)?;
+            let valid = parsed.get("format").and_then(Value::as_str)
+                == Some("kavrix-vault-migration-backup")
+                && parsed.get("version").and_then(Value::as_u64) == Some(1)
+                && parsed
+                    .get("database")
+                    .and_then(crate::modules::database::documents::database_document_from_json)
+                    == Some(database.clone())
+                && parsed
+                    .get("vault")
+                    .and_then(crate::modules::database::documents::vault_document_from_json)
+                    == Some(vault.clone());
+            if valid {
+                Ok(())
+            } else {
+                Err(CredentialError::Storage)
+            }
+        })();
+        if let Err(error) = verification {
+            // The artifact was conclusively created by this operation. Remove
+            // it best-effort so a failed verification never masquerades as a
+            // usable backup; deletion failure is secondary to the original
+            // verification failure.
+            let _cleanup = self.fs.delete_regular_file(&path);
+            return Err(error);
+        }
+        Ok(VaultMigrationBackupReceipt {
+            path: destination.to_owned(),
+            database_id: database.id,
+            vault_id: vault.id,
+            database_revision: database.revision,
+            vault_revision: vault.revision,
+            bytes: canonical.len() as u64,
+            readback_verified: true,
+        })
     }
 
     fn group_for_item<'a>(
