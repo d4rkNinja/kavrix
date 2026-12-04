@@ -72,7 +72,12 @@ pub(crate) fn execute(
             || matches.get_flag("color"),
     };
 
-    let result = crate::presentation::tui::run(&service, options);
+    let org = crate::presentation::tui::app::OrgServices {
+        folders: crate::modules::credential::folders::FolderService::new(service.clone()),
+        tags: crate::modules::credential::tags::TagService::new(service.clone()),
+        notes: crate::modules::note::NoteService::new(service.clone()),
+    };
+    let result = crate::presentation::tui::run(&service, &org, options);
     // Locking is best-effort on every exit path; a lock failure must not mask
     // the application's own result.
     let _ = service.lock();

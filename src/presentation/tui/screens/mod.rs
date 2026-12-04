@@ -15,7 +15,7 @@ use super::components::{
     render_picker, render_text_dialog,
 };
 use super::state::{
-    AppState, CreateFlow, Dialog, Mode, PAGE_SIZE, filter_palette, palette_entries,
+    AppState, CreateFlow, Dialog, Mode, PAGE_SIZE, Pane, View, filter_palette, palette_entries,
     value_state_text,
 };
 use super::theme::Theme;
@@ -47,10 +47,33 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState, theme: Theme) {
 
     render_toolbar(frame, state, theme, rows[0]);
 
-    let panes =
-        Layout::horizontal([Constraint::Percentage(38), Constraint::Percentage(62)]).split(rows[1]);
-    render_list(frame, state, theme, panes[0]);
-    render_details(frame, state, theme, panes[1]);
+    if state.org.view == View::Credentials {
+        // Small-terminal adaptation: below 140 columns the tree sidebar would
+        // squeeze the details table below its usable width, so the tree is
+        // hidden and folder operations remain reachable through the palette.
+        if rows[1].width >= 140 {
+            let panes = Layout::horizontal([
+                Constraint::Percentage(22),
+                Constraint::Percentage(30),
+                Constraint::Percentage(48),
+            ])
+            .split(rows[1]);
+            render_tree(frame, state, theme, panes[0]);
+            render_list(frame, state, theme, panes[1]);
+            render_details(frame, state, theme, panes[2]);
+        } else {
+            let panes =
+                Layout::horizontal([Constraint::Percentage(38), Constraint::Percentage(62)])
+                    .split(rows[1]);
+            render_list(frame, state, theme, panes[0]);
+            render_details(frame, state, theme, panes[1]);
+        }
+    } else {
+        let panes = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
+            .split(rows[1]);
+        render_note_list(frame, state, theme, panes[0]);
+        render_note_details(frame, state, theme, panes[1]);
+    }
 
     render_keymap(frame, theme, rows[2], keymap_hint(state.mode));
     render_status(frame, state, theme, rows[3]);
@@ -215,11 +238,11 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
         Table::new(
             rows,
             [
-                Constraint::Length(14),
-                Constraint::Min(10),
-                Constraint::Length(14),
-                Constraint::Length(6),
-                Constraint::Length(22),
+                Constraint::Length(12),
+                Constraint::Min(8),
+                Constraint::Length(10),
+                Constraint::Length(4),
+                Constraint::Length(20),
             ],
         )
         .header(
@@ -248,6 +271,14 @@ fn render_overlays(frame: &mut Frame, state: &AppState, theme: Theme) {
             Some(Dialog::Text(dialog)) => render_text_dialog(frame, theme, dialog),
             Some(Dialog::Confirm(dialog)) => {
                 render_confirm_dialog(frame, theme, &dialog.title, &dialog.lines);
+            }
+            Some(Dialog::ListPicker(picker)) => {
+                let rows: Vec<String> =
+                    picker.rows.iter().map(|(_, label)| label.clone()).collect();
+                render_picker(frame, theme, &picker.title, &rows, picker.index);
+            }
+            Some(Dialog::NoteEditor(editor)) => {
+                render_note_editor(frame, theme, &editor.title, editor.buffer.as_str());
             }
             Some(Dialog::TypePicker(picker)) => {
                 let rows: Vec<String> =
@@ -435,4 +466,204 @@ fn keymap_hint(mode: Mode) -> &'static str {
         Mode::Palette => "type to filter · ↑/↓ move · Enter run · Esc close",
         Mode::Help => "Esc close",
     }
+}
+
+/// Renders the folder tree sidebar with expand/collapse markers.
+fn render_tree(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let focused = state.mode == Mode::Normal && state.org.pane == Pane::Tree;
+    let filter = if state.org.unfiled_only {
+        " · unfiled".to_owned()
+    } else if let Some((_, label)) = &state.org.folder_filter {
+        format!(" · filter: {label}")
+    } else {
+        String::new()
+    };
+    let block = Block::default()
+        .title(cell(&format!(" Folders{filter} ")))
+        .border_set(border_set(theme))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(if focused { theme.accent } else { theme.dim }));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if state.org.tree_rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                "No folders yet. Use the palette (:) to create one.",
+                Style::default().fg(theme.dim),
+            )),
+            inner,
+        );
+        return;
+    }
+    let lines: Vec<Line> = state
+        .org
+        .tree_rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let marker = if row.has_children {
+                if row.expanded { "▾ " } else { "▸ " }
+            } else {
+                "  "
+            };
+            let indent = "  ".repeat(row.depth.min(8));
+            let text = format!("{indent}{marker}{} ({})", row.name, row.credential_count);
+            let style = if index == state.org.tree_selected && focused {
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else if index == state.org.tree_selected {
+                Style::default().add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            Line::from(Span::styled(cell(&text), style))
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// Renders the secure-note list pane.
+fn render_note_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let focused = state.mode == Mode::Normal;
+    let filter = state
+        .org
+        .note_credential_filter
+        .as_ref()
+        .map_or(String::new(), |(_, name)| format!(" · credential: {name}"));
+    let block = Block::default()
+        .title(cell(&format!(" Secure notes{filter} ")))
+        .border_set(border_set(theme))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(if focused { theme.accent } else { theme.dim }));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if state.org.notes.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                "No secure notes. Use the palette (:) to create one.",
+                Style::default().fg(theme.dim),
+            )),
+            inner,
+        );
+        return;
+    }
+    let lines: Vec<Line> = state
+        .org
+        .notes
+        .iter()
+        .enumerate()
+        .map(|(index, note)| {
+            let pin = if note.pinned { "📌 " } else { "" };
+            let sensitive = if note.sensitivity == "sensitive" {
+                "🔒 "
+            } else {
+                ""
+            };
+            let attached = if note.credential_id.is_some() {
+                "🔗 "
+            } else {
+                ""
+            };
+            let text = format!("{pin}{sensitive}{attached}{}", note.title);
+            let style = if index == state.org.note_selected {
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            Line::from(Span::styled(cell(&text), style))
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// Renders note metadata in the details pane; content is never rendered
+/// here — only the reveal overlay may show plaintext.
+fn render_note_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let block = Block::default()
+        .title(cell(" Note details "))
+        .border_set(border_set(theme))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(theme.dim));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let Some(note) = state.org.selected_note() else {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                "No note selected.",
+                Style::default().fg(theme.dim),
+            )),
+            inner,
+        );
+        return;
+    };
+    let mut lines = vec![
+        Line::from(Span::styled(
+            cell(&format!("Title: {}", note.title)),
+            Style::default().add_modifier(Modifier::BOLD),
+        )),
+        Line::from(cell(&format!("Format: {}", note.format))),
+        Line::from(cell(&format!("Sensitivity: {}", note.sensitivity))),
+        Line::from(cell(&format!(
+            "Pinned: {}",
+            if note.pinned { "yes" } else { "no" }
+        ))),
+        Line::from(cell(&format!("Revision: {}", note.revision))),
+        Line::from(cell(&format!(
+            "Credential: {}",
+            note.credential_id.as_deref().unwrap_or("standalone")
+        ))),
+        Line::from(cell(&format!(
+            "Tags: {}",
+            if note.tags.is_empty() {
+                "none".to_owned()
+            } else {
+                note.tags.join(", ")
+            }
+        ))),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Content is masked. Press 'r' for authorized reveal, 'e' to edit, 'c' to copy.",
+            Style::default().fg(theme.dim),
+        )),
+    ];
+    lines.truncate(inner.height as usize);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
+/// Renders the multiline note editor overlay. Content shown here was either
+/// typed locally or explicitly authorized for editing.
+fn render_note_editor(frame: &mut Frame, theme: Theme, title: &str, buffer: &str) {
+    let full = frame.area();
+    let area = centered(
+        full,
+        full.width.saturating_sub(6).max(30),
+        full.height.saturating_sub(4).max(8),
+    );
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .title(cell(&format!(" {title} · Ctrl+S save · Esc cancel ")))
+        .border_set(border_set(theme))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(theme.accent));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let visible: String = buffer
+        .lines()
+        .rev()
+        .take(inner.height as usize)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        );
+    frame.render_widget(
+        Paragraph::new(cell(&visible)).wrap(Wrap { trim: false }),
+        inner,
+    );
 }

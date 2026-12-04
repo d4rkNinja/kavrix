@@ -31,7 +31,8 @@ pub(crate) struct TuiOptions {
 /// caller can lock the service and exit without printing secrets.
 pub(crate) fn run(
     service: &CredentialService,
+    org: &app::OrgServices,
     options: TuiOptions,
 ) -> Result<app::ExitReason, AppError> {
-    app::run(service, options)
+    app::run(service, org, options)
 }

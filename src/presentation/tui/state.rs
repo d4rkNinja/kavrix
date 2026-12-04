@@ -7,7 +7,10 @@ use crate::modules::credential::domain::{
     CredentialDetails, CredentialField, CredentialFieldType, CredentialSummary, FieldOrigin,
     FieldValueState,
 };
+use crate::modules::credential::folders::FolderTreeNode;
 use crate::modules::credential::service::{CredentialTemplateDetail, CredentialTemplateMetadata};
+use crate::modules::credential::tags::TagDetails;
+use crate::modules::note::NoteMetadata;
 use crate::security::secrets::SecretString;
 
 /// Hard input bound matching the credential-domain name limit.
@@ -63,6 +66,22 @@ pub(crate) enum TextAction {
     EditDescription,
     /// New display label for the selected custom field.
     RelabelField,
+    /// Name for a new folder (created under the selected tree row or root).
+    CreateFolder,
+    /// New name for the selected folder.
+    RenameFolder,
+    /// New description for the selected folder.
+    EditFolderDescription,
+    /// Name for a new tag.
+    CreateTag,
+    /// New name for the selected tag.
+    RenameTag,
+    /// Title for a new secure note.
+    NoteTitle,
+    /// New title when renaming a note.
+    RenameNote,
+    /// Comma-separated tags for the selected standalone note.
+    EditNoteTags,
 }
 
 /// Action approved through an explicit confirmation dialog.
@@ -76,6 +95,18 @@ pub(crate) enum ConfirmAction {
     ClearFieldValue,
     /// Authorize copying all stored values into a new credential.
     DuplicateCredential,
+    /// Confirm folder removal with the previously picked strategy.
+    RemoveFolder,
+    /// Confirm tag removal.
+    RemoveTag,
+    /// Confirm note removal.
+    RemoveNote,
+    /// Authorize revealing the selected note's content.
+    RevealNote,
+    /// Authorize copying the selected note's content to the clipboard.
+    CopyNote,
+    /// Authorize loading sensitive note content into the editor.
+    EditNoteContent,
 }
 
 /// Single-line text input dialog with an optional mask.
@@ -119,6 +150,10 @@ pub(crate) enum Dialog {
     Confirm(ConfirmDialog),
     /// Custom-field type selection.
     TypePicker(TypePicker),
+    /// Generic row picker for folder/tag/strategy selection.
+    ListPicker(ListPicker),
+    /// Multiline secure-note editor.
+    NoteEditor(NoteEditor),
 }
 
 /// A dispatchable TUI action. Key handlers and command-palette rows both map
@@ -162,6 +197,74 @@ pub(crate) enum TuiAction {
     NextPage,
     /// Show the previous page of credentials.
     PrevPage,
+    /// Cycle focus across tree/list/details panes.
+    CyclePane,
+    /// Toggle between credentials and notes views.
+    ToggleNotesView,
+    /// Create a folder under the selected tree row (or vault root).
+    CreateFolder,
+    /// Rename the selected folder.
+    RenameFolder,
+    /// Edit the selected folder description.
+    EditFolderDescription,
+    /// Move the selected folder to a new parent.
+    MoveFolder,
+    /// Remove the selected folder with an explicit content strategy.
+    RemoveFolder,
+    /// Move marked or selected credentials into a folder.
+    MoveCredentialsToFolder,
+    /// Move marked or selected credentials back to the vault root.
+    MoveCredentialsToRoot,
+    /// Apply the selected tree row as the credential folder filter.
+    FilterByFolder,
+    /// Show only credentials without a folder.
+    FilterUnfiled,
+    /// Clear folder/tag credential filters.
+    ClearOrgFilter,
+    /// Toggle a mark on the selected credential for bulk operations.
+    ToggleMark,
+    /// Clear all credential marks.
+    ClearMarks,
+    /// Create a tag.
+    CreateTag,
+    /// Rename a tag.
+    RenameTag,
+    /// Remove a tag.
+    RemoveTag,
+    /// Assign a tag to the selected credential.
+    AssignTag,
+    /// Unassign a tag from the selected credential.
+    UnassignTag,
+    /// Add a tag to the credential filter.
+    AddTagFilter,
+    /// Toggle match-any versus match-all tag filtering.
+    ToggleTagMatch,
+    /// Merge one tag into another.
+    MergeTags,
+    /// Create a standalone secure note.
+    CreateNote,
+    /// Create a note attached to the selected credential.
+    CreateAttachedNote,
+    /// Edit the selected note's content.
+    EditNote,
+    /// Rename the selected note.
+    RenameNote,
+    /// Reveal the selected note's content.
+    RevealNote,
+    /// Copy the selected note's content.
+    CopyNote,
+    /// Pin or unpin the selected note.
+    ToggleNotePin,
+    /// Remove the selected note.
+    RemoveNote,
+    /// Assign the selected standalone note to a folder.
+    AssignNoteFolder,
+    /// Edit the selected standalone note's tags.
+    EditNoteTags,
+    /// Show only notes attached to the selected credential.
+    ViewCredentialNotes,
+    /// Clear the attached-credential note filter.
+    ClearNoteFilter,
 }
 
 /// One static command-palette row. Titles and keywords are trusted static
@@ -288,6 +391,210 @@ pub(crate) const PALETTE_ENTRIES: &[PaletteEntry] = &[
         keywords: "keys keybindings documentation",
         key_hint: "?",
     },
+    PaletteEntry {
+        action: TuiAction::CyclePane,
+        title: "Focus next pane",
+        keywords: "tab tree details focus",
+        key_hint: "b",
+    },
+    PaletteEntry {
+        action: TuiAction::ToggleNotesView,
+        title: "Toggle secure notes view",
+        keywords: "notes switch view",
+        key_hint: "N",
+    },
+    PaletteEntry {
+        action: TuiAction::CreateFolder,
+        title: "Create folder",
+        keywords: "new folder organize",
+        key_hint: "F",
+    },
+    PaletteEntry {
+        action: TuiAction::RenameFolder,
+        title: "Rename folder",
+        keywords: "folder rename",
+        key_hint: "w",
+    },
+    PaletteEntry {
+        action: TuiAction::EditFolderDescription,
+        title: "Edit folder description",
+        keywords: "folder metadata",
+        key_hint: "g",
+    },
+    PaletteEntry {
+        action: TuiAction::MoveFolder,
+        title: "Move folder to new parent",
+        keywords: "folder move reparent",
+        key_hint: "G",
+    },
+    PaletteEntry {
+        action: TuiAction::RemoveFolder,
+        title: "Remove folder",
+        keywords: "folder delete remove",
+        key_hint: "X",
+    },
+    PaletteEntry {
+        action: TuiAction::MoveCredentialsToFolder,
+        title: "Move credentials to folder",
+        keywords: "organize file move bulk",
+        key_hint: "M",
+    },
+    PaletteEntry {
+        action: TuiAction::MoveCredentialsToRoot,
+        title: "Move credentials to vault root",
+        keywords: "unfile organize root",
+        key_hint: "O",
+    },
+    PaletteEntry {
+        action: TuiAction::FilterByFolder,
+        title: "Filter credentials by folder",
+        keywords: "tree filter folder",
+        key_hint: "Enter",
+    },
+    PaletteEntry {
+        action: TuiAction::FilterUnfiled,
+        title: "Show unfiled credentials",
+        keywords: "root no folder filter",
+        key_hint: "U",
+    },
+    PaletteEntry {
+        action: TuiAction::ClearOrgFilter,
+        title: "Clear organization filters",
+        keywords: "reset filter all",
+        key_hint: "u",
+    },
+    PaletteEntry {
+        action: TuiAction::ToggleMark,
+        title: "Mark credential for bulk operation",
+        keywords: "select bulk mark",
+        key_hint: "v",
+    },
+    PaletteEntry {
+        action: TuiAction::ClearMarks,
+        title: "Clear bulk marks",
+        keywords: "unselect deselect",
+        key_hint: "V",
+    },
+    PaletteEntry {
+        action: TuiAction::CreateTag,
+        title: "Create tag",
+        keywords: "new tag label",
+        key_hint: "C",
+    },
+    PaletteEntry {
+        action: TuiAction::RenameTag,
+        title: "Rename tag",
+        keywords: "tag rename",
+        key_hint: "W",
+    },
+    PaletteEntry {
+        action: TuiAction::RemoveTag,
+        title: "Remove tag",
+        keywords: "tag delete remove",
+        key_hint: "x",
+    },
+    PaletteEntry {
+        action: TuiAction::AssignTag,
+        title: "Assign tag to credential",
+        keywords: "tag label attach",
+        key_hint: "A",
+    },
+    PaletteEntry {
+        action: TuiAction::UnassignTag,
+        title: "Unassign tag from credential",
+        keywords: "tag detach remove",
+        key_hint: "z",
+    },
+    PaletteEntry {
+        action: TuiAction::AddTagFilter,
+        title: "Filter credentials by tag",
+        keywords: "tag filter search",
+        key_hint: "T",
+    },
+    PaletteEntry {
+        action: TuiAction::ToggleTagMatch,
+        title: "Toggle match-any versus match-all tags",
+        keywords: "filter any all mode",
+        key_hint: "a",
+    },
+    PaletteEntry {
+        action: TuiAction::MergeTags,
+        title: "Merge two tags",
+        keywords: "tag merge deduplicate",
+        key_hint: "y",
+    },
+    PaletteEntry {
+        action: TuiAction::CreateNote,
+        title: "Create secure note",
+        keywords: "new note standalone",
+        key_hint: "n",
+    },
+    PaletteEntry {
+        action: TuiAction::CreateAttachedNote,
+        title: "Create note attached to credential",
+        keywords: "new note attach credential",
+        key_hint: "Y",
+    },
+    PaletteEntry {
+        action: TuiAction::EditNote,
+        title: "Edit note content",
+        keywords: "note edit update",
+        key_hint: "e",
+    },
+    PaletteEntry {
+        action: TuiAction::RenameNote,
+        title: "Rename note",
+        keywords: "note title rename",
+        key_hint: "m",
+    },
+    PaletteEntry {
+        action: TuiAction::RevealNote,
+        title: "Reveal note content",
+        keywords: "note show plaintext unmask",
+        key_hint: "r",
+    },
+    PaletteEntry {
+        action: TuiAction::CopyNote,
+        title: "Copy note content",
+        keywords: "note clipboard paste",
+        key_hint: "c",
+    },
+    PaletteEntry {
+        action: TuiAction::ToggleNotePin,
+        title: "Pin or unpin note",
+        keywords: "note pin favorite",
+        key_hint: "p",
+    },
+    PaletteEntry {
+        action: TuiAction::RemoveNote,
+        title: "Remove note",
+        keywords: "note delete archive",
+        key_hint: "D",
+    },
+    PaletteEntry {
+        action: TuiAction::AssignNoteFolder,
+        title: "Assign note to folder",
+        keywords: "note folder organize",
+        key_hint: "o",
+    },
+    PaletteEntry {
+        action: TuiAction::EditNoteTags,
+        title: "Edit note tags",
+        keywords: "note tags labels",
+        key_hint: "t",
+    },
+    PaletteEntry {
+        action: TuiAction::ViewCredentialNotes,
+        title: "Show notes attached to credential",
+        keywords: "notes credential filter attached",
+        key_hint: "Z",
+    },
+    PaletteEntry {
+        action: TuiAction::ClearNoteFilter,
+        title: "Show all notes",
+        keywords: "notes clear filter",
+        key_hint: "u",
+    },
 ];
 
 /// Command-palette overlay state.
@@ -349,7 +656,10 @@ pub(crate) fn action_available(state: &AppState, action: TuiAction) -> bool {
         | TuiAction::ShowHelp
         | TuiAction::StartSearch
         | TuiAction::RefreshList
-        | TuiAction::CreateCredential => true,
+        | TuiAction::CreateCredential
+        | TuiAction::CyclePane
+        | TuiAction::ToggleNotesView
+        | TuiAction::CreateNote => true,
         TuiAction::NextPage => next_page_offset(state.offset, state.total, PAGE_SIZE).is_some(),
         TuiAction::PrevPage => prev_page_offset(state.offset, PAGE_SIZE).is_some(),
         TuiAction::RenameCredential
@@ -361,7 +671,58 @@ pub(crate) fn action_available(state: &AppState, action: TuiAction) -> bool {
         | TuiAction::ClearFieldValue
         | TuiAction::RelabelField
         | TuiAction::RevealField
-        | TuiAction::CopyField => details_focused && state.selected_field().is_some(),
+        | TuiAction::CopyField => {
+            details_focused
+                && state.org.view == View::Credentials
+                && state.selected_field().is_some()
+        }
+
+        TuiAction::FilterByFolder
+        | TuiAction::ClearOrgFilter
+        | TuiAction::FilterUnfiled
+        | TuiAction::CreateFolder
+        | TuiAction::CreateTag
+        | TuiAction::AddTagFilter
+        | TuiAction::ToggleTagMatch => state.org.view == View::Credentials,
+        TuiAction::ToggleMark
+        | TuiAction::ClearMarks
+        | TuiAction::AssignTag
+        | TuiAction::UnassignTag
+        | TuiAction::CreateAttachedNote
+        | TuiAction::ViewCredentialNotes => {
+            state.org.view == View::Credentials && state.selected_summary().is_some()
+        }
+        TuiAction::RenameFolder
+        | TuiAction::EditFolderDescription
+        | TuiAction::MoveFolder
+        | TuiAction::RemoveFolder => {
+            state.org.view == View::Credentials && state.org.selected_row().is_some()
+        }
+        TuiAction::MoveCredentialsToFolder | TuiAction::MoveCredentialsToRoot => {
+            state.org.view == View::Credentials
+                && (state.selected_summary().is_some() || !state.org.marks.is_empty())
+        }
+        TuiAction::RenameTag | TuiAction::RemoveTag | TuiAction::MergeTags => {
+            state.org.view == View::Credentials && !state.org.tags.is_empty()
+        }
+        TuiAction::ClearNoteFilter => {
+            state.org.view == View::Notes && state.org.note_credential_filter.is_some()
+        }
+        TuiAction::EditNote
+        | TuiAction::RenameNote
+        | TuiAction::RevealNote
+        | TuiAction::CopyNote
+        | TuiAction::ToggleNotePin
+        | TuiAction::RemoveNote => {
+            state.org.view == View::Notes && state.org.selected_note().is_some()
+        }
+        TuiAction::AssignNoteFolder | TuiAction::EditNoteTags => {
+            state.org.view == View::Notes
+                && state
+                    .org
+                    .selected_note()
+                    .is_some_and(|note| note.credential_id.is_none())
+        }
     }
 }
 
@@ -486,6 +847,183 @@ impl Default for AddFieldDraft {
     }
 }
 
+/// Primary content view of the TUI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum View {
+    /// Credential list and details.
+    #[default]
+    Credentials,
+    /// Secure-note list and details.
+    Notes,
+}
+
+/// Which pane holds focus in the credentials view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Pane {
+    /// Folder tree sidebar.
+    Tree,
+    /// Credential or note list.
+    #[default]
+    List,
+    /// Details pane.
+    Details,
+}
+
+/// One visible flattened folder-tree row.
+#[derive(Debug, Clone)]
+pub(crate) struct TreeRow {
+    pub(crate) id: String,
+    pub(crate) parent_id: Option<String>,
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) depth: usize,
+    pub(crate) credential_count: usize,
+    pub(crate) has_children: bool,
+    pub(crate) expanded: bool,
+    pub(crate) revision: u64,
+}
+
+/// Organization presentation state. Holds no business logic — only the
+/// latest service projections and UI selection/filter positions.
+#[derive(Debug, Default)]
+pub(crate) struct OrgState {
+    pub(crate) tree_rows: Vec<TreeRow>,
+    pub(crate) expanded: std::collections::BTreeSet<String>,
+    pub(crate) tree_selected: usize,
+    pub(crate) pane: Pane,
+    /// Active folder filter: folder id plus display label.
+    pub(crate) folder_filter: Option<(String, String)>,
+    pub(crate) unfiled_only: bool,
+    pub(crate) tag_filter: Vec<String>,
+    pub(crate) tag_match_all: bool,
+    pub(crate) tags: Vec<TagDetails>,
+    pub(crate) notes: Vec<NoteMetadata>,
+    pub(crate) view: View,
+    pub(crate) note_selected: usize,
+    /// Restrict the notes view to one owning credential.
+    pub(crate) note_credential_filter: Option<(String, String)>,
+    /// Marked credential ids for bulk operations.
+    pub(crate) marks: std::collections::BTreeSet<String>,
+    /// Scratch value for staged picker flows (tag id, strategy key).
+    pub(crate) pending: String,
+    /// Scratch secondary value (tag reference revision source id).
+    pub(crate) pending_revision: u64,
+}
+
+impl OrgState {
+    /// Rebuilds flattened visible rows from the authoritative tree.
+    pub(crate) fn rebuild_rows(&mut self, tree: &[FolderTreeNode]) {
+        fn walk(
+            node: &FolderTreeNode,
+            depth: usize,
+            expanded: &std::collections::BTreeSet<String>,
+            out: &mut Vec<TreeRow>,
+        ) {
+            let is_expanded = expanded.contains(node.folder.id.as_str());
+            out.push(TreeRow {
+                id: node.folder.id.clone(),
+                parent_id: node.folder.parent_id.clone(),
+                name: node.folder.name.clone(),
+                path: node.folder.path.clone(),
+                depth,
+                credential_count: node.folder.credential_count,
+                has_children: !node.children.is_empty(),
+                expanded: is_expanded,
+                revision: node.folder.revision,
+            });
+            if is_expanded {
+                for child in &node.children {
+                    walk(child, depth + 1, expanded, out);
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        for node in tree {
+            walk(node, 0, &self.expanded, &mut rows);
+        }
+        // Preserve selection by folder id where possible.
+        let selected_id = self
+            .tree_rows
+            .get(self.tree_selected)
+            .map(|row| row.id.clone());
+        self.tree_rows = rows;
+        if let Some(id) = selected_id
+            && let Some(index) = self.tree_rows.iter().position(|row| row.id == id)
+        {
+            self.tree_selected = index;
+            return;
+        }
+        if self.tree_rows.is_empty() {
+            self.tree_selected = 0;
+        } else if self.tree_selected >= self.tree_rows.len() {
+            self.tree_selected = self.tree_rows.len() - 1;
+        }
+    }
+
+    /// Currently highlighted tree row.
+    #[must_use]
+    pub(crate) fn selected_row(&self) -> Option<&TreeRow> {
+        self.tree_rows.get(self.tree_selected)
+    }
+
+    /// Currently highlighted note.
+    #[must_use]
+    pub(crate) fn selected_note(&self) -> Option<&NoteMetadata> {
+        self.notes.get(self.note_selected)
+    }
+}
+
+/// Purpose of a generic list-picker dialog. Every variant maps onto exactly
+/// one shared-service operation at submit time in `app.rs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PickerPurpose {
+    /// Destination folder for moving marked or selected credentials.
+    MoveCredentialsToFolder,
+    /// New parent for the selected tree folder.
+    MoveFolderToParent,
+    /// Folder removal strategy selection.
+    FolderRemoveStrategy,
+    /// Tag to assign to the selected credential.
+    AssignTag,
+    /// Tag to unassign from the selected credential.
+    UnassignTag,
+    /// Tag to add to the credential filter.
+    AddTagFilter,
+    /// Source tag for a merge operation.
+    MergeTagSource,
+    /// Target tag for a merge operation.
+    MergeTagTarget,
+    /// Folder assignment for the selected standalone note.
+    NoteFolder,
+}
+
+/// Generic row-picker dialog for folder/tag/strategy selection.
+#[derive(Debug)]
+pub(crate) struct ListPicker {
+    pub(crate) title: String,
+    /// `(value, label)` rows; the value is a folder id, tag name, or strategy key.
+    pub(crate) rows: Vec<(String, String)>,
+    pub(crate) index: usize,
+    pub(crate) purpose: PickerPurpose,
+    pub(crate) return_mode: Mode,
+}
+
+/// Multiline note editor state. The buffer zeroizes on drop because note
+/// content is arbitrary secret material.
+#[derive(Debug)]
+pub(crate) struct NoteEditor {
+    pub(crate) title: String,
+    pub(crate) buffer: Zeroizing<String>,
+    /// Whether the editor creates a new note or updates an existing one.
+    pub(crate) note_id: Option<String>,
+    pub(crate) expected_revision: u64,
+    /// Owning credential id when creating an attached note.
+    pub(crate) credential_id: Option<String>,
+    /// Title captured for a new note before the editor opens.
+    pub(crate) note_title: String,
+    pub(crate) return_mode: Mode,
+}
+
 /// Root presentation state for the credential manager screen.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // Independent UI flags, not a state machine.
@@ -531,6 +1069,8 @@ pub(crate) struct AppState {
     pub(crate) quit: bool,
     /// Whether a lock-and-quit was requested.
     pub(crate) lock_requested: bool,
+    /// Folder/tag/note organization presentation state.
+    pub(crate) org: OrgState,
 }
 
 impl AppState {
@@ -558,6 +1098,7 @@ impl AppState {
             locked: false,
             quit: false,
             lock_requested: false,
+            org: OrgState::default(),
         }
     }
 

@@ -18,6 +18,10 @@ use crate::modules::credential::domain::{
     EnvironmentMapValueInput, FieldValueInput, MaskedUpdate, SortDirection, TagMatch,
     ValidationConstraints,
 };
+use crate::modules::credential::folders::{
+    CreateFolderRequest, FolderRemoveStrategy, FolderService, MoveCredentialsRequest,
+    RemoveFolderRequest, UpdateFolderRequest,
+};
 use crate::modules::credential::service::{
     AddFieldRequest, CopyFieldRequest, CreateCredentialRequest, CredentialListPage,
     CredentialReference, CredentialService, CustomFieldInput, DuplicateCredentialRequest,
@@ -25,15 +29,21 @@ use crate::modules::credential::service::{
     RevealedFieldValue, TemplateValueInput, UpdateCredentialRequest, UpdateCustomFieldLabelRequest,
     UpdateFieldRequest,
 };
+use crate::modules::credential::tags::{CreateTagRequest, TagService, UpdateTagRequest};
+use crate::modules::note::{
+    CreateNoteRequest, ListNotesRequest, NoteFormat, NoteReference, NoteSensitivity, NoteService,
+    UpdateNoteRequest,
+};
 use crate::security::secrets::SecretString;
 
 use crate::core::errors::AppError;
 
 use super::state::{
-    AppState, ConfirmAction, ConfirmDialog, CreateFlow, Dialog, MAX_DESCRIPTION_CHARS,
-    MAX_NAME_CHARS, MAX_PALETTE_QUERY_CHARS, MAX_VALUE_CHARS, Mode, PAGE_SIZE, PaletteState,
-    RevealState, TextAction, TextDialog, TuiAction, TypePicker, clamp_offset, filter_palette,
-    next_page_offset, palette_entries, prev_page_offset, push_bounded, relabel_supported,
+    AppState, ConfirmAction, ConfirmDialog, CreateFlow, Dialog, ListPicker, MAX_DESCRIPTION_CHARS,
+    MAX_NAME_CHARS, MAX_PALETTE_QUERY_CHARS, MAX_VALUE_CHARS, Mode, NoteEditor, PAGE_SIZE,
+    PaletteState, Pane, PickerPurpose, RevealState, TextAction, TextDialog, TuiAction, TypePicker,
+    View, clamp_offset, filter_palette, next_page_offset, palette_entries, prev_page_offset,
+    push_bounded, relabel_supported,
 };
 use super::theme::Theme;
 use super::{TuiOptions, screens};
@@ -44,6 +54,18 @@ const IDLE_LOCK: Duration = Duration::from_secs(300);
 const POLL: Duration = Duration::from_millis(500);
 /// Clipboard auto-clear delay requested for copies.
 const CLIPBOARD_CLEAR_SECONDS: u64 = 45;
+
+/// Folder/tag/note service bundle. Constructed over the same shared
+/// `Arc<CredentialService>` by the caller so every organization mutation
+/// flows through the one shared engine; no TUI-local business logic exists.
+pub(crate) struct OrgServices {
+    pub(crate) folders: FolderService,
+    pub(crate) tags: TagService,
+    pub(crate) notes: NoteService,
+}
+
+/// Maximum accepted note editor content, matching the engine content bound.
+const MAX_NOTE_CHARS: usize = 1_048_576;
 
 /// Why the event loop ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +103,7 @@ impl Drop for TerminalGuard {
 /// Runs the credential manager until quit or lock.
 pub(crate) fn run(
     service: &CredentialService,
+    org: &OrgServices,
     options: TuiOptions,
 ) -> Result<ExitReason, AppError> {
     let theme = Theme::resolve(options.theme, options.ascii, options.color);
@@ -95,6 +118,7 @@ pub(crate) fn run(
         .collect();
     refresh_list(service, &mut state);
     refresh_details(service, &mut state);
+    refresh_org(org, &mut state);
     let mut last_activity = Instant::now();
 
     while !state.quit && !state.lock_requested {
@@ -115,7 +139,7 @@ pub(crate) fn run(
                 continue;
             }
             last_activity = Instant::now();
-            handle_key(service, &mut state, key);
+            handle_key(service, org, &mut state, key);
         }
     }
     Ok(if state.lock_requested {
@@ -164,12 +188,16 @@ fn fetch_page(
             Some(state.query.clone())
         },
         template_id: None,
-        tags: vec![],
-        tag_match: TagMatch::All,
+        tags: state.org.tag_filter.clone(),
+        tag_match: if state.org.tag_match_all {
+            TagMatch::All
+        } else {
+            TagMatch::Any
+        },
         without_tags: false,
-        folder: None,
-        unfiled: false,
-        include_descendants: false,
+        folder: state.org.folder_filter.as_ref().map(|(id, _)| id.clone()),
+        unfiled: state.org.unfiled_only,
+        include_descendants: true,
         include_removed: false,
         sort: CredentialSort::Name,
         direction: SortDirection::Ascending,
@@ -240,6 +268,49 @@ fn refresh_details(service: &CredentialService, state: &mut AppState) {
             state.details = None;
             state.set_status(error.to_string(), true);
         }
+    }
+}
+
+/// Reloads folder tree, tags, and notes from the shared services.
+fn refresh_org(org: &OrgServices, state: &mut AppState) {
+    match org.folders.tree(None) {
+        Ok(tree) => state.org.rebuild_rows(&tree),
+        Err(error) => state.set_status(error.to_string(), true),
+    }
+    match org.tags.list(None, None) {
+        Ok(tags) => state.org.tags = tags,
+        Err(error) => state.set_status(error.to_string(), true),
+    }
+    refresh_notes(org, state);
+}
+
+/// Reloads the notes projection, applying the attached-credential filter.
+fn refresh_notes(org: &OrgServices, state: &mut AppState) {
+    let credential = state
+        .org
+        .note_credential_filter
+        .as_ref()
+        .map(|(id, _)| CredentialReference::Id(id.clone()));
+    let result = org.notes.list(&ListNotesRequest {
+        vault_id: None,
+        credential,
+        folder: None,
+        tags: vec![],
+        pinned_only: false,
+        query: None,
+        include_archived: false,
+        limit: 100,
+    });
+    match result {
+        Ok(notes) => {
+            state.org.notes = notes;
+            if state.org.notes.is_empty() {
+                state.org.note_selected = 0;
+            } else if state.org.note_selected >= state.org.notes.len() {
+                state.org.note_selected = state.org.notes.len() - 1;
+            }
+        }
+        Err(error) => state.set_status(error.to_string(), true),
     }
 }
 
@@ -351,7 +422,7 @@ fn open_confirm(
     state.mode = Mode::ConfirmDialog;
 }
 
-fn handle_key(service: &CredentialService, state: &mut AppState, key: KeyEvent) {
+fn handle_key(service: &CredentialService, org: &OrgServices, state: &mut AppState, key: KeyEvent) {
     match state.mode {
         Mode::Help => {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('q' | '?')) {
@@ -359,12 +430,12 @@ fn handle_key(service: &CredentialService, state: &mut AppState, key: KeyEvent) 
             }
         }
         Mode::RevealView => handle_reveal_key(service, state, key),
-        Mode::ConfirmDialog => handle_dialog_key(service, state, key),
+        Mode::ConfirmDialog => handle_dialog_key(service, org, state, key),
         Mode::Create => handle_create_key(service, state, key),
         Mode::Search => handle_search_key(service, state, key),
-        Mode::Normal => handle_normal_key(service, state, key),
-        Mode::Details => handle_details_key(service, state, key),
-        Mode::Palette => handle_palette_key(service, state, key),
+        Mode::Normal => handle_normal_key(service, org, state, key),
+        Mode::Details => handle_details_key(service, org, state, key),
+        Mode::Palette => handle_palette_key(service, org, state, key),
     }
 }
 
@@ -385,6 +456,51 @@ fn normal_action_for_key(code: KeyCode) -> Option<TuiAction> {
         KeyCode::Char('D') | KeyCode::Delete => TuiAction::RemoveCredential,
         KeyCode::Char('[') | KeyCode::PageUp => TuiAction::PrevPage,
         KeyCode::Char(']') | KeyCode::PageDown => TuiAction::NextPage,
+        KeyCode::Char('b') => TuiAction::CyclePane,
+        KeyCode::Char('N') => TuiAction::ToggleNotesView,
+        KeyCode::Char('v') => TuiAction::ToggleMark,
+        KeyCode::Char('V') => TuiAction::ClearMarks,
+        KeyCode::Char('f') => TuiAction::FilterByFolder,
+        KeyCode::Char('U') => TuiAction::FilterUnfiled,
+        KeyCode::Char('u') => TuiAction::ClearOrgFilter,
+        KeyCode::Char('F') => TuiAction::CreateFolder,
+        KeyCode::Char('w') => TuiAction::RenameFolder,
+        KeyCode::Char('g') => TuiAction::EditFolderDescription,
+        KeyCode::Char('G') => TuiAction::MoveFolder,
+        KeyCode::Char('X') => TuiAction::RemoveFolder,
+        KeyCode::Char('M') => TuiAction::MoveCredentialsToFolder,
+        KeyCode::Char('O') => TuiAction::MoveCredentialsToRoot,
+        KeyCode::Char('C') => TuiAction::CreateTag,
+        KeyCode::Char('W') => TuiAction::RenameTag,
+        KeyCode::Char('x') => TuiAction::RemoveTag,
+        KeyCode::Char('A') => TuiAction::AssignTag,
+        KeyCode::Char('z') => TuiAction::UnassignTag,
+        KeyCode::Char('T') => TuiAction::AddTagFilter,
+        KeyCode::Char('a') => TuiAction::ToggleTagMatch,
+        KeyCode::Char('y') => TuiAction::MergeTags,
+        _ => return None,
+    })
+}
+
+/// Action-key mapping for the notes view. Keys are interpreted in notes
+/// context only, so letters may overlap credential-view meanings.
+fn notes_action_for_key(code: KeyCode) -> Option<TuiAction> {
+    Some(match code {
+        KeyCode::Char('n') => TuiAction::CreateNote,
+        KeyCode::Char('e') => TuiAction::EditNote,
+        KeyCode::Char('m') => TuiAction::RenameNote,
+        KeyCode::Char('r') => TuiAction::RevealNote,
+        KeyCode::Char('c') => TuiAction::CopyNote,
+        KeyCode::Char('p') => TuiAction::ToggleNotePin,
+        KeyCode::Char('D') | KeyCode::Delete => TuiAction::RemoveNote,
+        KeyCode::Char('o') => TuiAction::AssignNoteFolder,
+        KeyCode::Char('t') => TuiAction::EditNoteTags,
+        KeyCode::Char('u') => TuiAction::ClearNoteFilter,
+        KeyCode::Char('q') => TuiAction::Quit,
+        KeyCode::Char('L') => TuiAction::LockAndExit,
+        KeyCode::Char('?') => TuiAction::ShowHelp,
+        KeyCode::Char('b') => TuiAction::CyclePane,
+        KeyCode::Char('N') => TuiAction::ToggleNotesView,
         _ => return None,
     })
 }
@@ -402,13 +518,32 @@ fn details_action_for_key(code: KeyCode) -> Option<TuiAction> {
         KeyCode::Char('l') => TuiAction::RelabelField,
         KeyCode::Char('r') => TuiAction::RevealField,
         KeyCode::Char('c') => TuiAction::CopyField,
+        KeyCode::Char('Y') => TuiAction::CreateAttachedNote,
+        KeyCode::Char('Z') => TuiAction::ViewCredentialNotes,
         KeyCode::Char('[') | KeyCode::PageUp => TuiAction::PrevPage,
         KeyCode::Char(']') | KeyCode::PageDown => TuiAction::NextPage,
         _ => return None,
     })
 }
 
-fn handle_normal_key(service: &CredentialService, state: &mut AppState, key: KeyEvent) {
+fn handle_normal_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
+    if key.code == KeyCode::Tab {
+        dispatch(service, org, state, TuiAction::CyclePane);
+        return;
+    }
+    if state.org.view == View::Credentials && state.org.pane == Pane::Tree {
+        handle_tree_key(service, org, state, key);
+        return;
+    }
+    if state.org.view == View::Notes {
+        handle_notes_key(service, org, state, key);
+        return;
+    }
     match key.code {
         KeyCode::Char('j') | KeyCode::Down => {
             state.select_next();
@@ -426,21 +561,108 @@ fn handle_normal_key(service: &CredentialService, state: &mut AppState, key: Key
         KeyCode::Char(':') => open_palette(state),
         _ => {
             if let Some(action) = normal_action_for_key(key.code) {
-                dispatch(service, state, action);
+                dispatch(service, org, state, action);
             }
         }
     }
 }
 
-fn handle_details_key(service: &CredentialService, state: &mut AppState, key: KeyEvent) {
+/// Folder-tree navigation keys: expand/collapse, nested movement, filter.
+fn handle_tree_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => {
+            if state.org.tree_selected + 1 < state.org.tree_rows.len() {
+                state.org.tree_selected += 1;
+            }
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            state.org.tree_selected = state.org.tree_selected.saturating_sub(1);
+        }
+        KeyCode::Char('l') | KeyCode::Right => {
+            if let Some(row) = state.org.selected_row()
+                && row.has_children
+            {
+                state.org.expanded.insert(row.id.clone());
+                reload_tree(org, state);
+            }
+        }
+        KeyCode::Char('h') | KeyCode::Left => {
+            if let Some(row) = state.org.selected_row() {
+                if row.expanded {
+                    state.org.expanded.remove(&row.id.clone());
+                    reload_tree(org, state);
+                } else if let Some(parent) = row.parent_id.clone()
+                    && let Some(index) = state.org.tree_rows.iter().position(|r| r.id == parent)
+                {
+                    state.org.tree_selected = index;
+                }
+            }
+        }
+        KeyCode::Enter | KeyCode::Char(' ') => {
+            dispatch(service, org, state, TuiAction::FilterByFolder);
+        }
+        KeyCode::Char(':') => open_palette(state),
+        _ => {
+            if let Some(action) = normal_action_for_key(key.code) {
+                dispatch(service, org, state, action);
+            }
+        }
+    }
+}
+
+/// Secure-notes view keys. Creation/editing operations dispatch through the
+/// same action paths as the palette; navigation is local selection movement.
+fn handle_notes_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
+    match key.code {
+        KeyCode::Char('j') | KeyCode::Down => {
+            if state.org.note_selected + 1 < state.org.notes.len() {
+                state.org.note_selected += 1;
+            }
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            state.org.note_selected = state.org.note_selected.saturating_sub(1);
+        }
+        KeyCode::Char(':') => open_palette(state),
+        _ => {
+            if let Some(action) = notes_action_for_key(key.code) {
+                dispatch(service, org, state, action);
+            }
+        }
+    }
+}
+
+/// Rebuilds tree rows after expand-state changes without discarding filters.
+fn reload_tree(org: &OrgServices, state: &mut AppState) {
+    if let Ok(tree) = org.folders.tree(None) {
+        state.org.rebuild_rows(&tree);
+    }
+}
+
+fn handle_details_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
     match key.code {
         KeyCode::Esc | KeyCode::Char('h') | KeyCode::Left => state.mode = Mode::Normal,
         KeyCode::Char('j') | KeyCode::Down => state.field_next(),
         KeyCode::Char('k') | KeyCode::Up => state.field_prev(),
         KeyCode::Char(':') => open_palette(state),
+        KeyCode::Tab => dispatch(service, org, state, TuiAction::CyclePane),
         _ => {
             if let Some(action) = details_action_for_key(key.code) {
-                dispatch(service, state, action);
+                dispatch(service, org, state, action);
             }
         }
     }
@@ -449,7 +671,13 @@ fn handle_details_key(service: &CredentialService, state: &mut AppState, key: Ke
 /// Central action dispatcher. Keybindings and command-palette rows both
 /// resolve to `TuiAction` variants and converge here, so a palette row can
 /// never diverge from or bypass the keybinding action path.
-fn dispatch(service: &CredentialService, state: &mut AppState, action: TuiAction) {
+#[allow(clippy::too_many_lines)] // Flat action router; each arm delegates to one service operation.
+fn dispatch(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    action: TuiAction,
+) {
     match action {
         TuiAction::Quit => state.quit = true,
         TuiAction::LockAndExit => state.lock_requested = true,
@@ -476,6 +704,565 @@ fn dispatch(service: &CredentialService, state: &mut AppState, action: TuiAction
         TuiAction::CopyField => copy_action(service, state),
         TuiAction::NextPage => change_page(service, state, PageStep::Next),
         TuiAction::PrevPage => change_page(service, state, PageStep::Prev),
+        TuiAction::CyclePane => {
+            state.org.pane = match state.org.pane {
+                Pane::Tree => Pane::List,
+                Pane::List => Pane::Details,
+                Pane::Details => Pane::Tree,
+            };
+            if state.org.pane == Pane::Details && state.details.is_some() {
+                state.mode = Mode::Details;
+            } else {
+                state.mode = Mode::Normal;
+            }
+        }
+        TuiAction::ToggleNotesView => {
+            state.org.view = match state.org.view {
+                View::Credentials => View::Notes,
+                View::Notes => View::Credentials,
+            };
+            state.org.pane = Pane::List;
+            state.mode = Mode::Normal;
+            if state.org.view == View::Notes {
+                refresh_notes(org, state);
+            }
+        }
+        TuiAction::CreateFolder => open_text_dialog(
+            state,
+            "New folder name (created under the selected tree folder or vault root)".to_owned(),
+            false,
+            MAX_NAME_CHARS,
+            TextAction::CreateFolder,
+        ),
+        TuiAction::RenameFolder => {
+            if state.org.selected_row().is_some() {
+                open_text_dialog(
+                    state,
+                    "New folder name".to_owned(),
+                    false,
+                    MAX_NAME_CHARS,
+                    TextAction::RenameFolder,
+                );
+            }
+        }
+        TuiAction::EditFolderDescription => {
+            if state.org.selected_row().is_some() {
+                open_text_dialog(
+                    state,
+                    "New folder description".to_owned(),
+                    false,
+                    MAX_DESCRIPTION_CHARS,
+                    TextAction::EditFolderDescription,
+                );
+            }
+        }
+        TuiAction::MoveFolder => {
+            if let Some(row) = state.org.selected_row() {
+                let current = row.id.clone();
+                let mut rows = vec![(String::new(), "<vault root>".to_owned())];
+                for candidate in &state.org.tree_rows {
+                    if candidate.id != current {
+                        rows.push((candidate.id.clone(), candidate.path.clone()));
+                    }
+                }
+                open_list_picker(
+                    state,
+                    "Move folder to parent".to_owned(),
+                    rows,
+                    PickerPurpose::MoveFolderToParent,
+                );
+            }
+        }
+        TuiAction::RemoveFolder => {
+            if state.org.selected_row().is_some() {
+                open_list_picker(
+                    state,
+                    "Folder removal strategy".to_owned(),
+                    vec![
+                        ("empty".to_owned(), "Remove only when empty".to_owned()),
+                        (
+                            "parent".to_owned(),
+                            "Move contents to parent folder".to_owned(),
+                        ),
+                        ("root".to_owned(), "Move contents to vault root".to_owned()),
+                        (
+                            "recursive".to_owned(),
+                            "Recursively archive folder and contents".to_owned(),
+                        ),
+                    ],
+                    PickerPurpose::FolderRemoveStrategy,
+                );
+            }
+        }
+        TuiAction::MoveCredentialsToFolder => {
+            if move_targets(state).is_empty() {
+                state.set_status("No credentials selected or marked.", true);
+                return;
+            }
+            let mut rows = vec![(String::new(), "<vault root>".to_owned())];
+            for candidate in &state.org.tree_rows {
+                rows.push((candidate.id.clone(), candidate.path.clone()));
+            }
+            open_list_picker(
+                state,
+                "Move credentials to folder".to_owned(),
+                rows,
+                PickerPurpose::MoveCredentialsToFolder,
+            );
+        }
+        TuiAction::MoveCredentialsToRoot => move_credentials(org, state, None),
+        TuiAction::FilterByFolder => {
+            let selected_row = state.org.selected_row().cloned();
+            if let Some(row) = selected_row {
+                state.org.folder_filter = Some((row.id.clone(), row.path.clone()));
+                state.org.unfiled_only = false;
+                state.offset = 0;
+                state.selected = 0;
+                state.details = None;
+                refresh_list(service, state);
+                refresh_details(service, state);
+                state.set_status(format!("Filtered to folder {}.", row.path), false);
+            } else {
+                state.org.folder_filter = None;
+                state.org.unfiled_only = false;
+                state.offset = 0;
+                refresh_list(service, state);
+                refresh_details(service, state);
+                state.set_status("Folder filter cleared.".to_owned(), false);
+            }
+        }
+        TuiAction::FilterUnfiled => {
+            state.org.unfiled_only = true;
+            state.org.folder_filter = None;
+            state.offset = 0;
+            refresh_list(service, state);
+            refresh_details(service, state);
+            state.set_status("Showing unfiled credentials.".to_owned(), false);
+        }
+        TuiAction::ClearOrgFilter => {
+            state.org.folder_filter = None;
+            state.org.unfiled_only = false;
+            state.org.tag_filter.clear();
+            state.offset = 0;
+            refresh_list(service, state);
+            refresh_details(service, state);
+            state.set_status("Organization filters cleared.".to_owned(), false);
+        }
+        TuiAction::ToggleMark => {
+            if let Some(summary) = state.selected_summary() {
+                let id = summary.id.as_str().to_owned();
+                if !state.org.marks.remove(&id) {
+                    state.org.marks.insert(id);
+                }
+                state.set_status(
+                    format!("{} credential(s) marked.", state.org.marks.len()),
+                    false,
+                );
+            }
+        }
+        TuiAction::ClearMarks => {
+            state.org.marks.clear();
+            state.set_status("Marks cleared.".to_owned(), false);
+        }
+        TuiAction::CreateTag => open_text_dialog(
+            state,
+            "New tag name".to_owned(),
+            false,
+            MAX_NAME_CHARS,
+            TextAction::CreateTag,
+        ),
+        TuiAction::RenameTag => {
+            let rows = tag_picker_rows(state);
+            if !rows.is_empty() {
+                open_list_picker(
+                    state,
+                    "Rename which tag?".to_owned(),
+                    rows,
+                    PickerPurpose::AssignTag,
+                );
+                "rename".clone_into(&mut state.org.pending);
+            }
+        }
+        TuiAction::RemoveTag => {
+            let rows = tag_picker_rows(state);
+            if !rows.is_empty() {
+                open_list_picker(
+                    state,
+                    "Remove which tag?".to_owned(),
+                    rows,
+                    PickerPurpose::UnassignTag,
+                );
+                "remove".clone_into(&mut state.org.pending);
+            }
+        }
+        TuiAction::AssignTag => {
+            if state.selected_summary().is_none() {
+                return;
+            }
+            let rows = tag_picker_rows(state);
+            if rows.is_empty() {
+                state.set_status("No tags defined; create one first.".to_owned(), true);
+                return;
+            }
+            state.org.pending.clear();
+            open_list_picker(
+                state,
+                "Assign tag".to_owned(),
+                rows,
+                PickerPurpose::AssignTag,
+            );
+        }
+        TuiAction::UnassignTag => {
+            if state.selected_summary().is_none() {
+                return;
+            }
+            let rows = tag_picker_rows(state);
+            if rows.is_empty() {
+                state.set_status("No tags defined.".to_owned(), true);
+                return;
+            }
+            state.org.pending.clear();
+            open_list_picker(
+                state,
+                "Unassign tag".to_owned(),
+                rows,
+                PickerPurpose::UnassignTag,
+            );
+        }
+        TuiAction::AddTagFilter => {
+            let rows = tag_picker_rows(state);
+            if rows.is_empty() {
+                state.set_status("No tags defined.".to_owned(), true);
+                return;
+            }
+            open_list_picker(
+                state,
+                "Filter by tag".to_owned(),
+                rows,
+                PickerPurpose::AddTagFilter,
+            );
+        }
+        TuiAction::ToggleTagMatch => {
+            state.org.tag_match_all = !state.org.tag_match_all;
+            state.offset = 0;
+            refresh_list(service, state);
+            refresh_details(service, state);
+            state.set_status(
+                if state.org.tag_match_all {
+                    "Tag filter matches ALL tags."
+                } else {
+                    "Tag filter matches ANY tag."
+                },
+                false,
+            );
+        }
+        TuiAction::MergeTags => {
+            let rows = tag_picker_rows(state);
+            if rows.len() < 2 {
+                state.set_status("Merging requires at least two tags.".to_owned(), true);
+                return;
+            }
+            open_list_picker(
+                state,
+                "Merge FROM which tag?".to_owned(),
+                rows,
+                PickerPurpose::MergeTagSource,
+            );
+        }
+        TuiAction::CreateNote => open_text_dialog(
+            state,
+            "New secure note title".to_owned(),
+            false,
+            MAX_NAME_CHARS,
+            TextAction::NoteTitle,
+        ),
+        TuiAction::CreateAttachedNote => {
+            if state.selected_summary().is_some() {
+                "attached".clone_into(&mut state.org.pending);
+                open_text_dialog(
+                    state,
+                    "New attached note title".to_owned(),
+                    false,
+                    MAX_NAME_CHARS,
+                    TextAction::NoteTitle,
+                );
+            }
+        }
+        TuiAction::EditNote => {
+            let Some(note) = state.org.selected_note() else {
+                return;
+            };
+            if note.sensitivity == "sensitive" {
+                open_confirm(
+                    state,
+                    "Edit sensitive note",
+                    vec![
+                        format!("Note '{}' is marked sensitive.", note.title),
+                        "Its plaintext content will be loaded into the editor and visible on this screen.".to_owned(),
+                    ],
+                    ConfirmAction::EditNoteContent,
+                );
+            } else {
+                open_note_editor_for_existing(org, state);
+            }
+        }
+        TuiAction::RenameNote => {
+            if state.org.selected_note().is_some() {
+                open_text_dialog(
+                    state,
+                    "New note title".to_owned(),
+                    false,
+                    MAX_NAME_CHARS,
+                    TextAction::RenameNote,
+                );
+            }
+        }
+        TuiAction::RevealNote => {
+            let Some(note) = state.org.selected_note() else {
+                return;
+            };
+            if note.sensitivity == "sensitive" {
+                open_confirm(
+                    state,
+                    "Reveal note content",
+                    vec![
+                        format!("Note '{}' is marked sensitive.", note.title),
+                        "The plaintext will be visible on this screen.".to_owned(),
+                        "Make sure nobody else can see your terminal.".to_owned(),
+                    ],
+                    ConfirmAction::RevealNote,
+                );
+            } else {
+                reveal_note(org, state);
+            }
+        }
+        TuiAction::CopyNote => {
+            if let Some(note) = state.org.selected_note() {
+                open_confirm(
+                    state,
+                    "Copy note to clipboard",
+                    vec![
+                        format!(
+                            "Note '{}' content will be copied to the OS clipboard.",
+                            note.title
+                        ),
+                        format!("Clipboard auto-clears after {CLIPBOARD_CLEAR_SECONDS}s."),
+                    ],
+                    ConfirmAction::CopyNote,
+                );
+            }
+        }
+        TuiAction::ToggleNotePin => {
+            if let Some(note) = state.org.selected_note().cloned() {
+                let reference = note_reference(&note);
+                match org.notes.pin(None, &reference, !note.pinned) {
+                    Ok(_) => {
+                        refresh_notes(org, state);
+                        state.set_status(
+                            if note.pinned {
+                                "Note unpinned."
+                            } else {
+                                "Note pinned."
+                            },
+                            false,
+                        );
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+        TuiAction::RemoveNote => {
+            if let Some(note) = state.org.selected_note() {
+                open_confirm(
+                    state,
+                    "Remove secure note",
+                    vec![
+                        format!("Archive note '{}'?", note.title),
+                        "The note is archived and no longer listed.".to_owned(),
+                    ],
+                    ConfirmAction::RemoveNote,
+                );
+            }
+        }
+        TuiAction::AssignNoteFolder => {
+            if state.org.selected_note().is_some() {
+                let mut rows = vec![(String::new(), "<vault root>".to_owned())];
+                for candidate in &state.org.tree_rows {
+                    rows.push((candidate.id.clone(), candidate.path.clone()));
+                }
+                open_list_picker(
+                    state,
+                    "Assign note to folder".to_owned(),
+                    rows,
+                    PickerPurpose::NoteFolder,
+                );
+            }
+        }
+        TuiAction::EditNoteTags => {
+            if state.org.selected_note().is_some() {
+                open_text_dialog(
+                    state,
+                    "Note tags (comma-separated)".to_owned(),
+                    false,
+                    MAX_DESCRIPTION_CHARS,
+                    TextAction::EditNoteTags,
+                );
+            }
+        }
+        TuiAction::ViewCredentialNotes => {
+            if let Some(summary) = state.selected_summary() {
+                state.org.note_credential_filter =
+                    Some((summary.id.as_str().to_owned(), summary.name.clone()));
+                state.org.view = View::Notes;
+                state.org.pane = Pane::List;
+                state.mode = Mode::Normal;
+                refresh_notes(org, state);
+            }
+        }
+        TuiAction::ClearNoteFilter => {
+            state.org.note_credential_filter = None;
+            refresh_notes(org, state);
+            state.set_status("Showing all notes.".to_owned(), false);
+        }
+    }
+}
+
+/// Credentials targeted by bulk operations: marks when present, else the
+/// selected row.
+fn move_targets(state: &AppState) -> Vec<(String, Option<u64>)> {
+    if !state.org.marks.is_empty() {
+        // Revision checking is skipped for marked rows because their details
+        // are not loaded; the engine treats None as unchecked.
+        return state
+            .org
+            .marks
+            .iter()
+            .map(|id| (id.clone(), None))
+            .collect();
+    }
+    state
+        .selected_summary()
+        .map(|summary| (summary.id.as_str().to_owned(), None))
+        .into_iter()
+        .collect()
+}
+
+/// Executes an atomic credential move through the shared folder service.
+fn move_credentials(org: &OrgServices, state: &mut AppState, target: Option<&str>) {
+    let targets = move_targets(state);
+    if targets.is_empty() {
+        state.set_status("No credentials selected or marked.".to_owned(), true);
+        return;
+    }
+    let count = targets.len();
+    let request = MoveCredentialsRequest {
+        vault_id: None,
+        references: targets
+            .iter()
+            .map(|(id, _)| CredentialReference::Id(id.clone()))
+            .collect(),
+        expected_revisions: targets.iter().map(|(_, revision)| *revision).collect(),
+        target_folder: target.map(str::to_owned),
+    };
+    match org.folders.move_credentials(request) {
+        Ok(_) => {
+            state.org.marks.clear();
+            state.details = None;
+            refresh_org(org, state);
+            state.set_status(format!("Moved {count} credential(s)."), false);
+            // The credential list itself is refreshed by the caller chain.
+        }
+        Err(error) => state.set_status(error.to_string(), true),
+    }
+}
+
+/// Tag picker rows with usage information in the label.
+fn tag_picker_rows(state: &AppState) -> Vec<(String, String)> {
+    state
+        .org
+        .tags
+        .iter()
+        .map(|tag| {
+            (
+                tag.name.clone(),
+                format!(
+                    "{} ({} credentials, {} notes)",
+                    tag.name, tag.usage_count, tag.note_usage_count
+                ),
+            )
+        })
+        .collect()
+}
+
+/// Opens the generic list-picker dialog.
+fn open_list_picker(
+    state: &mut AppState,
+    title: String,
+    rows: Vec<(String, String)>,
+    purpose: PickerPurpose,
+) {
+    state.dialog = Some(Dialog::ListPicker(ListPicker {
+        title,
+        rows,
+        index: 0,
+        purpose,
+        return_mode: state.mode,
+    }));
+    state.mode = Mode::ConfirmDialog;
+}
+
+/// Builds the note reference for engine calls.
+fn note_reference(note: &crate::modules::note::NoteMetadata) -> NoteReference {
+    NoteReference {
+        reference: note.id.clone(),
+        credential: None,
+    }
+}
+
+/// Reveals the selected note into the reveal overlay.
+fn reveal_note(org: &OrgServices, state: &mut AppState) {
+    let Some(note) = state.org.selected_note() else {
+        return;
+    };
+    let reference = note_reference(note);
+    match org
+        .notes
+        .reveal_content(None, &reference, note.sensitivity == "sensitive")
+    {
+        Ok(content) => {
+            state.reveal = Some(RevealState {
+                title: format!("Note: {}", note.title),
+                body: content,
+            });
+            state.mode = Mode::RevealView;
+        }
+        Err(error) => state.set_status(error.to_string(), true),
+    }
+}
+
+/// Loads the selected note's content into the multiline editor for updating.
+fn open_note_editor_for_existing(org: &OrgServices, state: &mut AppState) {
+    let Some(note) = state.org.selected_note().cloned() else {
+        return;
+    };
+    let reference = note_reference(&note);
+    match org
+        .notes
+        .reveal_content(None, &reference, note.sensitivity == "sensitive")
+    {
+        Ok(content) => {
+            state.dialog = Some(Dialog::NoteEditor(NoteEditor {
+                title: format!("Edit note: {}", note.title),
+                buffer: Zeroizing::new(content.expose_secret().to_owned()),
+                note_id: Some(note.id.clone()),
+                expected_revision: note.revision,
+                credential_id: None,
+                note_title: note.title.clone(),
+                return_mode: state.mode,
+            }));
+            state.mode = Mode::ConfirmDialog;
+        }
+        Err(error) => state.set_status(error.to_string(), true),
     }
 }
 
@@ -779,7 +1566,12 @@ fn resolve_palette_enter(state: &mut AppState, palette: &PaletteState) -> Option
     Some(action)
 }
 
-fn handle_palette_key(service: &CredentialService, state: &mut AppState, key: KeyEvent) {
+fn handle_palette_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
     let Some(mut palette) = state.palette.take() else {
         state.mode = Mode::Normal;
         return;
@@ -794,7 +1586,7 @@ fn handle_palette_key(service: &CredentialService, state: &mut AppState, key: Ke
                 // The resolution restores the originating mode first, so
                 // follow-up dialogs capture the correct return mode; dispatch
                 // then runs exactly the same action path as the keybinding.
-                Some(action) => dispatch(service, state, action),
+                Some(action) => dispatch(service, org, state, action),
                 // No matching row: keep the palette open rather than acting.
                 None => state.palette = Some(palette),
             }
@@ -892,7 +1684,13 @@ fn handle_type_picker_key(state: &mut AppState, mut picker: TypePicker, key: Key
     }
 }
 
-fn handle_dialog_key(service: &CredentialService, state: &mut AppState, key: KeyEvent) {
+#[allow(clippy::too_many_lines)] // Flat modal router; arms delegate to one submit path each.
+fn handle_dialog_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
     let Some(dialog) = state.dialog.take() else {
         state.mode = Mode::Normal;
         return;
@@ -926,12 +1724,124 @@ fn handle_dialog_key(service: &CredentialService, state: &mut AppState, key: Key
                             TextAction::DuplicateName,
                         );
                     }
+                    ConfirmAction::RevealNote => reveal_note(org, state),
+                    ConfirmAction::EditNoteContent => open_note_editor_for_existing(org, state),
+                    ConfirmAction::CopyNote => {
+                        if let Some(note) = state.org.selected_note() {
+                            let reference = note_reference(note);
+                            match org.notes.copy_content(
+                                None,
+                                &reference,
+                                note.sensitivity == "sensitive",
+                                Some(CLIPBOARD_CLEAR_SECONDS),
+                            ) {
+                                Ok(()) => {
+                                    state.set_status("Note copied; clipboard auto-clears.", false);
+                                }
+                                Err(error) => state.set_status(error.to_string(), true),
+                            }
+                        }
+                    }
+                    ConfirmAction::RemoveNote => {
+                        if let Some(note) = state.org.selected_note().cloned() {
+                            let reference = note_reference(&note);
+                            match org.notes.remove(None, &reference, note.revision, true) {
+                                Ok(_) => {
+                                    refresh_notes(org, state);
+                                    state.set_status("Note archived.".to_owned(), false);
+                                }
+                                Err(error) => state.set_status(error.to_string(), true),
+                            }
+                        }
+                    }
+                    ConfirmAction::RemoveTag => {
+                        let reference = state.org.pending.clone();
+                        let revision = state.org.pending_revision;
+                        match org.tags.remove(None, &reference, revision, true) {
+                            Ok(_) => {
+                                refresh_org(org, state);
+                                state.set_status("Tag removed.".to_owned(), false);
+                            }
+                            Err(error) => state.set_status(error.to_string(), true),
+                        }
+                    }
+                    ConfirmAction::RemoveFolder => {
+                        if let Some(row) = state.org.selected_row().cloned() {
+                            let strategy = match state.org.pending.as_str() {
+                                "parent" => FolderRemoveStrategy::MoveContentsToParent,
+                                "root" => FolderRemoveStrategy::MoveContentsToRoot,
+                                "recursive" => FolderRemoveStrategy::Recursive,
+                                _ => FolderRemoveStrategy::Empty,
+                            };
+                            let request = RemoveFolderRequest {
+                                vault_id: None,
+                                reference: row.id.clone(),
+                                expected_revision: row.revision,
+                                strategy,
+                                confirmed: true,
+                            };
+                            match org.folders.remove(request) {
+                                Ok(_) => {
+                                    state.org.folder_filter = None;
+                                    refresh_org(org, state);
+                                    refresh_list(service, state);
+                                    refresh_details(service, state);
+                                    state.set_status("Folder removed.".to_owned(), false);
+                                }
+                                Err(error) => state.set_status(error.to_string(), true),
+                            }
+                        }
+                    }
                 }
             }
             KeyCode::Esc => state.mode = confirm.return_mode,
             _ => state.dialog = Some(Dialog::Confirm(confirm)),
         },
         Dialog::TypePicker(picker) => handle_type_picker_key(state, picker, key),
+        Dialog::ListPicker(mut picker) => match key.code {
+            KeyCode::Esc => state.mode = picker.return_mode,
+            KeyCode::Char('j') | KeyCode::Down => {
+                if picker.index + 1 < picker.rows.len() {
+                    picker.index += 1;
+                }
+                state.dialog = Some(Dialog::ListPicker(picker));
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                picker.index = picker.index.saturating_sub(1);
+                state.dialog = Some(Dialog::ListPicker(picker));
+            }
+            KeyCode::Enter => {
+                let selected = picker.rows.get(picker.index).cloned();
+                state.mode = picker.return_mode;
+                if let Some((value, _label)) = selected {
+                    submit_picker(service, org, state, &picker.purpose, &value);
+                }
+            }
+            _ => state.dialog = Some(Dialog::ListPicker(picker)),
+        },
+        Dialog::NoteEditor(mut editor) => match key.code {
+            KeyCode::Esc => state.mode = editor.return_mode,
+            KeyCode::Enter | KeyCode::Char('s')
+                if key.modifiers.contains(event::KeyModifiers::CONTROL) =>
+            {
+                finish_note_edit(org, state, editor);
+            }
+            KeyCode::Enter => {
+                editor.buffer.push('\n');
+                state.dialog = Some(Dialog::NoteEditor(editor));
+            }
+            KeyCode::Backspace => {
+                editor.buffer.pop();
+                state.dialog = Some(Dialog::NoteEditor(editor));
+            }
+            KeyCode::Char(_) => {
+                if editor.buffer.len() < MAX_NOTE_CHARS {
+                    text_input_char(&mut editor.buffer, key, MAX_NOTE_CHARS);
+                }
+                state.dialog = Some(Dialog::NoteEditor(editor));
+            }
+            _ => state.dialog = Some(Dialog::NoteEditor(editor)),
+        },
         Dialog::Text(mut text) => match key.code {
             KeyCode::Esc => {
                 state.mode = text.return_mode;
@@ -949,7 +1859,7 @@ fn handle_dialog_key(service: &CredentialService, state: &mut AppState, key: Key
                 let action = text.action;
                 let buffer = std::mem::take(&mut text.buffer);
                 state.mode = text.return_mode;
-                submit_text(service, state, action, buffer);
+                submit_text(service, org, state, action, buffer);
             }
             _ => state.dialog = Some(Dialog::Text(text)),
         },
@@ -960,8 +1870,10 @@ fn handle_dialog_key(service: &CredentialService, state: &mut AppState, key: Key
 // secret buffer transfers into this function so exactly one scope is
 // responsible for dropping (and thereby zeroizing) it.
 #[allow(clippy::needless_pass_by_value)]
+#[allow(clippy::too_many_lines)] // Flat action router; every arm is one service call plus refresh.
 fn submit_text(
     service: &CredentialService,
+    org: &OrgServices,
     state: &mut AppState,
     action: TextAction,
     buffer: Zeroizing<String>,
@@ -1041,6 +1953,407 @@ fn submit_text(
         TextAction::RenameCredential => submit_rename(service, state, buffer.as_str()),
         TextAction::EditDescription => submit_description(service, state, buffer.as_str()),
         TextAction::RelabelField => submit_relabel(service, state, buffer.as_str()),
+        TextAction::CreateFolder => {
+            let parent = state.org.selected_row().map(|row| row.id.clone());
+            match org.folders.create(CreateFolderRequest {
+                vault_id: None,
+                parent,
+                name: buffer.as_str().to_owned(),
+                description: None,
+                icon: None,
+                color: None,
+                sort_order: 0,
+            }) {
+                Ok(_) => {
+                    refresh_org(org, state);
+                    state.set_status("Folder created.".to_owned(), false);
+                }
+                Err(error) => state.set_status(error.to_string(), true),
+            }
+        }
+        TextAction::RenameFolder => {
+            if let Some(row) = state.org.selected_row().cloned() {
+                match org.folders.update(UpdateFolderRequest {
+                    vault_id: None,
+                    reference: row.id.clone(),
+                    expected_revision: row.revision,
+                    name: MaskedUpdate::Replace(buffer.as_str().to_owned()),
+                    description: MaskedUpdate::Keep,
+                    icon: MaskedUpdate::Keep,
+                    color: MaskedUpdate::Keep,
+                    sort_order: MaskedUpdate::Keep,
+                }) {
+                    Ok(_) => {
+                        refresh_org(org, state);
+                        state.set_status("Folder renamed.".to_owned(), false);
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+        TextAction::EditFolderDescription => {
+            if let Some(row) = state.org.selected_row().cloned() {
+                match org.folders.update(UpdateFolderRequest {
+                    vault_id: None,
+                    reference: row.id.clone(),
+                    expected_revision: row.revision,
+                    name: MaskedUpdate::Keep,
+                    description: MaskedUpdate::Replace(buffer.as_str().to_owned()),
+                    icon: MaskedUpdate::Keep,
+                    color: MaskedUpdate::Keep,
+                    sort_order: MaskedUpdate::Keep,
+                }) {
+                    Ok(_) => {
+                        refresh_org(org, state);
+                        state.set_status("Folder description updated.".to_owned(), false);
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+        TextAction::CreateTag => {
+            match org.tags.create(CreateTagRequest {
+                vault_id: None,
+                name: buffer.as_str().to_owned(),
+                color: None,
+            }) {
+                Ok(_) => {
+                    refresh_org(org, state);
+                    state.set_status("Tag created.".to_owned(), false);
+                }
+                Err(error) => state.set_status(error.to_string(), true),
+            }
+        }
+        TextAction::RenameTag => {
+            let reference = state.org.pending.clone();
+            let revision = state.org.pending_revision;
+            match org.tags.update(UpdateTagRequest {
+                vault_id: None,
+                reference,
+                expected_revision: revision,
+                name: MaskedUpdate::Replace(buffer.as_str().to_owned()),
+                color: MaskedUpdate::Keep,
+            }) {
+                Ok(_) => {
+                    refresh_org(org, state);
+                    state.set_status("Tag renamed.".to_owned(), false);
+                }
+                Err(error) => state.set_status(error.to_string(), true),
+            }
+        }
+        TextAction::NoteTitle => {
+            let attached = state.org.pending == "attached";
+            let credential_id = if attached {
+                state
+                    .selected_summary()
+                    .map(|summary| summary.id.as_str().to_owned())
+            } else {
+                None
+            };
+            state.org.pending.clear();
+            state.dialog = Some(Dialog::NoteEditor(NoteEditor {
+                title: format!("New note: {}", buffer.as_str()),
+                buffer: Zeroizing::new(String::new()),
+                note_id: None,
+                expected_revision: 0,
+                credential_id,
+                note_title: buffer.as_str().to_owned(),
+                return_mode: Mode::Normal,
+            }));
+            state.mode = Mode::ConfirmDialog;
+        }
+        TextAction::RenameNote => {
+            if let Some(note) = state.org.selected_note().cloned() {
+                let reference = note_reference(&note);
+                match org.notes.update(UpdateNoteRequest {
+                    vault_id: None,
+                    reference,
+                    expected_revision: note.revision,
+                    title: MaskedUpdate::Replace(buffer.as_str().to_owned()),
+                    content: MaskedUpdate::Keep,
+                    format: MaskedUpdate::Keep,
+                    sensitivity: MaskedUpdate::Keep,
+                    folder: MaskedUpdate::Keep,
+                    tags: MaskedUpdate::Keep,
+                    pinned: MaskedUpdate::Keep,
+                    confirm_sensitivity_downgrade: false,
+                }) {
+                    Ok(_) => {
+                        refresh_notes(org, state);
+                        state.set_status("Note renamed.".to_owned(), false);
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+        TextAction::EditNoteTags => {
+            if let Some(note) = state.org.selected_note().cloned() {
+                let reference = note_reference(&note);
+                let tags: Vec<String> = buffer
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|tag| !tag.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                match org.notes.update(UpdateNoteRequest {
+                    vault_id: None,
+                    reference,
+                    expected_revision: note.revision,
+                    title: MaskedUpdate::Keep,
+                    content: MaskedUpdate::Keep,
+                    format: MaskedUpdate::Keep,
+                    sensitivity: MaskedUpdate::Keep,
+                    folder: MaskedUpdate::Keep,
+                    tags: MaskedUpdate::Replace(tags),
+                    pinned: MaskedUpdate::Keep,
+                    confirm_sensitivity_downgrade: false,
+                }) {
+                    Ok(_) => {
+                        refresh_notes(org, state);
+                        state.set_status("Note tags updated.".to_owned(), false);
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+    }
+}
+
+/// Handles a confirmed generic picker selection. Every purpose maps onto one
+/// shared-service operation; there is no picker-only logic.
+#[allow(clippy::too_many_lines)] // Flat purpose router; each arm is one service operation.
+fn submit_picker(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    purpose: &PickerPurpose,
+    value: &str,
+) {
+    match purpose {
+        PickerPurpose::MoveCredentialsToFolder => {
+            let target = if value.is_empty() { None } else { Some(value) };
+            move_credentials(org, state, target);
+            refresh_list(service, state);
+            refresh_details(service, state);
+        }
+        PickerPurpose::MoveFolderToParent => {
+            if let Some(row) = state.org.selected_row().cloned() {
+                let parent = if value.is_empty() { None } else { Some(value) };
+                match org.folders.move_folder(None, &row.id, row.revision, parent) {
+                    Ok(_) => {
+                        refresh_org(org, state);
+                        state.set_status("Folder moved.".to_owned(), false);
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+        PickerPurpose::FolderRemoveStrategy => {
+            let Some(row) = state.org.selected_row().cloned() else {
+                return;
+            };
+            let strategy_label = match value {
+                "parent" => "move contents to parent",
+                "root" => "move contents to vault root",
+                "recursive" => "recursively archive all contents",
+                _ => "remove only when empty",
+            };
+            value.clone_into(&mut state.org.pending);
+            open_confirm(
+                state,
+                "Remove folder",
+                vec![
+                    format!("Remove folder '{}'?", row.path),
+                    format!("Strategy: {strategy_label}."),
+                    "Removal is archived/tombstoned inside the encrypted vault.".to_owned(),
+                ],
+                ConfirmAction::RemoveFolder,
+            );
+        }
+        PickerPurpose::AssignTag => {
+            if state.org.pending == "rename" {
+                if let Some(tag) = state.org.tags.iter().find(|tag| tag.name == value).cloned() {
+                    state.org.pending.clone_from(&tag.id);
+                    state.org.pending_revision = tag.revision;
+                    open_text_dialog(
+                        state,
+                        format!("New name for tag '{}'", tag.name),
+                        false,
+                        MAX_NAME_CHARS,
+                        TextAction::RenameTag,
+                    );
+                }
+                return;
+            }
+            if let Some(reference) = selected_reference(state) {
+                match org.tags.assign(None, &reference, None, &[value.to_owned()]) {
+                    Ok(_) => {
+                        refresh_details(service, state);
+                        refresh_org(org, state);
+                        state.set_status(format!("Tag '{value}' assigned."), false);
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+        PickerPurpose::UnassignTag => {
+            if state.org.pending == "remove" {
+                if let Some(tag) = state.org.tags.iter().find(|tag| tag.name == value).cloned() {
+                    state.org.pending.clone_from(&tag.name);
+                    state.org.pending_revision = tag.revision;
+                    open_confirm(
+                        state,
+                        "Remove tag",
+                        vec![
+                            format!("Remove tag '{}' everywhere?", tag.name),
+                            format!(
+                                "Used by {} credential(s) and {} note(s).",
+                                tag.usage_count, tag.note_usage_count
+                            ),
+                            "Associations are removed; credentials and notes are preserved."
+                                .to_owned(),
+                        ],
+                        ConfirmAction::RemoveTag,
+                    );
+                }
+                return;
+            }
+            if let Some(reference) = selected_reference(state) {
+                match org
+                    .tags
+                    .unassign(None, &reference, None, &[value.to_owned()])
+                {
+                    Ok(_) => {
+                        refresh_details(service, state);
+                        refresh_org(org, state);
+                        state.set_status(format!("Tag '{value}' unassigned."), false);
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+        PickerPurpose::AddTagFilter => {
+            if !state.org.tag_filter.iter().any(|tag| tag == value) {
+                state.org.tag_filter.push(value.to_owned());
+            }
+            state.offset = 0;
+            refresh_list(service, state);
+            refresh_details(service, state);
+            state.set_status(
+                format!("Filtering by tags: {}", state.org.tag_filter.join(", ")),
+                false,
+            );
+        }
+        PickerPurpose::MergeTagSource => {
+            if let Some(tag) = state.org.tags.iter().find(|tag| tag.name == value).cloned() {
+                state.org.pending.clone_from(&tag.name);
+                state.org.pending_revision = tag.revision;
+                let rows = tag_picker_rows(state)
+                    .into_iter()
+                    .filter(|(name, _)| name != value)
+                    .collect();
+                open_list_picker(
+                    state,
+                    "Merge INTO which tag?".to_owned(),
+                    rows,
+                    PickerPurpose::MergeTagTarget,
+                );
+            }
+        }
+        PickerPurpose::MergeTagTarget => {
+            let source = state.org.pending.clone();
+            let revision = state.org.pending_revision;
+            match org.tags.merge(None, &source, value, revision) {
+                Ok(_) => {
+                    refresh_org(org, state);
+                    refresh_details(service, state);
+                    state.set_status(format!("Tag '{source}' merged into '{value}'."), false);
+                }
+                Err(error) => state.set_status(error.to_string(), true),
+            }
+        }
+        PickerPurpose::NoteFolder => {
+            if let Some(note) = state.org.selected_note().cloned() {
+                let reference = note_reference(&note);
+                let folder = if value.is_empty() {
+                    MaskedUpdate::Clear
+                } else {
+                    MaskedUpdate::Replace(value.to_owned())
+                };
+                match org.notes.update(UpdateNoteRequest {
+                    vault_id: None,
+                    reference,
+                    expected_revision: note.revision,
+                    title: MaskedUpdate::Keep,
+                    content: MaskedUpdate::Keep,
+                    format: MaskedUpdate::Keep,
+                    sensitivity: MaskedUpdate::Keep,
+                    folder,
+                    tags: MaskedUpdate::Keep,
+                    pinned: MaskedUpdate::Keep,
+                    confirm_sensitivity_downgrade: false,
+                }) {
+                    Ok(_) => {
+                        refresh_notes(org, state);
+                        state.set_status("Note folder updated.".to_owned(), false);
+                    }
+                    Err(error) => state.set_status(error.to_string(), true),
+                }
+            }
+        }
+    }
+}
+
+/// Persists the note editor buffer through the shared note service.
+#[allow(clippy::needless_pass_by_value)] // Owning the editor moves the zeroizing content buffer into this scope so it is scrubbed on drop.
+fn finish_note_edit(org: &OrgServices, state: &mut AppState, editor: NoteEditor) {
+    state.mode = editor.return_mode;
+    if editor.buffer.trim().is_empty() {
+        state.set_status("Note content is empty; not saved.".to_owned(), true);
+        return;
+    }
+    if let Some(note_id) = editor.note_id.clone() {
+        let reference = NoteReference {
+            reference: note_id,
+            credential: None,
+        };
+        match org.notes.update(UpdateNoteRequest {
+            vault_id: None,
+            reference,
+            expected_revision: editor.expected_revision,
+            title: MaskedUpdate::Keep,
+            content: MaskedUpdate::Replace(SecretString::new(editor.buffer.as_str().to_owned())),
+            format: MaskedUpdate::Keep,
+            sensitivity: MaskedUpdate::Keep,
+            folder: MaskedUpdate::Keep,
+            tags: MaskedUpdate::Keep,
+            pinned: MaskedUpdate::Keep,
+            confirm_sensitivity_downgrade: false,
+        }) {
+            Ok(_) => {
+                refresh_notes(org, state);
+                state.set_status("Note updated.".to_owned(), false);
+            }
+            Err(error) => state.set_status(error.to_string(), true),
+        }
+    } else {
+        match org.notes.create(CreateNoteRequest {
+            vault_id: None,
+            title: editor.note_title.clone(),
+            content: SecretString::new(editor.buffer.as_str().to_owned()),
+            format: NoteFormat::Plain,
+            sensitivity: NoteSensitivity::Sensitive,
+            credential: editor.credential_id.clone().map(CredentialReference::Id),
+            folder: None,
+            tags: vec![],
+            pinned: false,
+        }) {
+            Ok(_) => {
+                refresh_notes(org, state);
+                state.set_status("Secure note created.".to_owned(), false);
+            }
+            Err(error) => state.set_status(error.to_string(), true),
+        }
     }
 }
 
@@ -1833,6 +3146,9 @@ mod tests {
                 reachable.push(action);
             }
             if let Some(action) = super::details_action_for_key(code) {
+                reachable.push(action);
+            }
+            if let Some(action) = super::notes_action_for_key(code) {
                 reachable.push(action);
             }
         }

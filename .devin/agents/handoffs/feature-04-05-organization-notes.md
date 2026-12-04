@@ -63,6 +63,76 @@ Rust tests:
 7. **Performance/benchmark evidence is absent.** No synthetic large-tree/tag/note benchmarks exist.
 8. **Security review is not complete.** In particular, review plaintext lifetime in IPC reveal responses, JS editor state, clipboard behavior, Tauri command capability granularity, audit behavior, legacy payload migration, and whether attached-note inheritance rules are consistently enforced.
 
+
+
+## TUI implementation progress (newest first — read this section first)
+
+A substantial Ratatui organization/notes implementation was added in the latest
+session (uncommitted at time of writing or in the newest commit on the branch):
+
+- `src/presentation/tui/state.rs`: `OrgState` (flattened folder tree rows,
+  expand/collapse set, tree cursor, pane focus, folder/tag filters, tag list,
+  notes projection, marks for bulk operations, pending scratch fields for
+  staged picker flows), `View` (Credentials/Notes), `Pane` (Tree/List/Details),
+  `ListPicker` generic picker dialog with `PickerPurpose` (move credentials,
+  move folder, folder-remove strategy, assign/unassign/filter tags, merge
+  source/target, note folder), `NoteEditor` multiline editor state
+  (zeroizing buffer), ~33 new `TuiAction` variants, new `TextAction`/
+  `ConfirmAction` variants, palette entries for every new action with real
+  keybinding hints.
+- `src/presentation/tui/app.rs`: `OrgServices` bundle (FolderService/
+  TagService/NoteService constructed over the same `Arc<CredentialService>` in
+  `src/commands/tui/command.rs`); `refresh_org`/`refresh_notes` loaders; tree
+  navigation keys (j/k/h/l/Enter); notes-view keys; `dispatch` arms for all
+  new actions; `submit_picker`/`finish_note_edit`; note create flow is
+  title-dialog then multiline editor (Enter=newline, Ctrl+S/Ctrl+Enter=save,
+  Esc=cancel); note edit of sensitive notes passes through an explicit
+  authorization confirmation before content is loaded into the editor;
+  credential list filtering now applies folder/tag/unfiled filters in
+  `fetch_page`; bulk moves use marked credentials or the selected row with
+  `expected_revision: None` (engine-side unchecked revisions — deliberate,
+  since details are not loaded for marked rows; atomicity is still enforced
+  by the single mutate transaction).
+- Keybindings: normal mode gained b/N/v/V/f/U/u/F/w/g/G/X/M/O/C/W/x/A/z/T/a/y;
+  details mode Y (create attached note) / Z (view credential notes); notes
+  view has its own `notes_action_for_key` mapping (n/e/m/r/c/p/D/o/t/u).
+  The architectural test `every_palette_action_is_reachable_from_a_keybinding`
+  was extended (strengthened, not weakened) to also scan `notes_action_for_key`.
+- `src/presentation/tui/screens/mod.rs`: three-pane credentials layout
+  (tree/list/details) when width >= 140 columns, two-pane fallback below that
+  (documented small-terminal adaptation); notes view two-pane layout; folder
+  tree rendering with expand markers; note list/details rendering (content
+  never rendered in details — only the reveal overlay); multiline note editor
+  overlay; generic picker rendering.
+- Verification at this point: `cargo clippy --locked --all-targets --
+  -D warnings` clean, `cargo fmt --check` clean, TUI tests 38/38 pass. Full
+  `cargo test --locked` was in progress when the session checkpointed — verify.
+
+### Known TUI gaps / quality caveats (honest)
+
+- The note editor is append/end-of-buffer style editing: no cursor movement,
+  no mid-buffer insertion. Multiline entry works (Enter inserts newline,
+  Backspace deletes) but it is basic. Improving cursor navigation is polish.
+- No interactive TUI test harness exists for the new flows (state/palette
+  unit tests only); service-level behavior is covered by engine integration
+  tests, but key-dispatch-path tests for org actions are thin.
+- Note format is always created as Plain; there is no TUI markdown toggle yet.
+- Sensitive-state clearing on lock: `clear_reveal` exists for field reveals;
+  note reveals use the same overlay so they clear identically, but verify
+  lock/idle paths drop editor buffers (they do by zeroizing Drop, but no test).
+- The tree is hidden below 140 columns; folder operations remain available
+  through palette/pickers but tree navigation does not — acceptable
+  documented adaptation, but consider a modal tree overlay for narrow widths.
+
+## Remaining scope priority order (unchanged)
+
+1. Verify full test suite + commit TUI milestone.
+2. Legacy migration tooling (nothing started).
+3. Desktop context menus (nothing started).
+4. Raw Tauri IPC probes (nothing started).
+5. Cross-interface parity matrix + verification.
+6. Feature/architecture/contract/security/migration documentation.
+
 ## Technical cautions for the next agent
 
 - Preserve `MaskedUpdate` keep/replace/clear semantics. Do not send untouched secrets back to the engine.
