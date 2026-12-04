@@ -38,6 +38,12 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "value-stdin-base64",
                 "Read one base64-encoded field value frame from protected stdin.",
             ),
+            crate::commands::support::value(
+                "label",
+                "label",
+                "label",
+                "New field label for a metadata-only relabel.",
+            ),
             crate::commands::support::required_value(
                 "type",
                 "type",

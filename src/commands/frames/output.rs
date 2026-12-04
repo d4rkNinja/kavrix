@@ -3,29 +3,131 @@
 pub(crate) const CONTRACTS: &[(&str, &str)] = &[
     (
         "init",
-        "passphrase, passphrase-confirm[, recovery-passphrase, recovery-passphrase-confirm when --recovery-file]",
-    ),
-    (
-        "init --legacy",
-        "[mongodb-url,] passphrase, passphrase-confirm",
+        "[mongodb-url only with --datastore mongodb --database-url-stdin,] passphrase, passphrase-confirm, recovery-passphrase, recovery-passphrase-confirm (modern database-container init; recovery frames are mandatory and --legacy is unsupported)",
     ),
     (
         "add",
-        "[mongodb-url with --database-url-stdin,] passphrase, value",
+        "passphrase, [mongodb-url with --database-url-stdin,] then at most one command frame: value (--value-stdin/--value-stdin-base64), values-json (--values-stdin), or definition-json (--definition-stdin)",
     ),
-    ("get", "[mongodb-url with --database-url-stdin,] passphrase"),
-    ("ls", "[mongodb-url with --database-url-stdin,] passphrase"),
+    ("get", "passphrase, [mongodb-url with --database-url-stdin]"),
+    ("ls", "passphrase, [mongodb-url with --database-url-stdin]"),
+    (
+        "list",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "edit",
+        "passphrase, [mongodb-url with --database-url-stdin,] values-json patch (only with --values-stdin)",
+    ),
+    (
+        "remove",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
     (
         "view",
-        "[mongodb-url with --database-url-stdin,] passphrase",
+        "passphrase, [mongodb-url with --database-url-stdin]",
     ),
     (
         "stats",
         "[mongodb-url with --database-url-stdin,] passphrase",
     ),
-    ("has", "[mongodb-url with --database-url-stdin,] passphrase"),
-    ("rm", "[mongodb-url with --database-url-stdin,] passphrase"),
-    ("mv", "[mongodb-url with --database-url-stdin,] passphrase"),
+    ("has", "passphrase, [mongodb-url with --database-url-stdin]"),
+    ("rm", "passphrase, [mongodb-url with --database-url-stdin]"),
+    ("mv", "passphrase, [mongodb-url with --database-url-stdin]"),
+    (
+        "credential create",
+        "passphrase, [mongodb-url with --database-url-stdin,] then at most one command frame: value (--value-stdin), values-json (--values-stdin), or definition-json (--definition-stdin)",
+    ),
+    (
+        "credential list",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "credential show",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "credential edit",
+        "passphrase, [mongodb-url with --database-url-stdin,] values-json patch (only with --values-stdin)",
+    ),
+    (
+        "credential rename",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "credential duplicate",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "credential remove",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "credential field add",
+        "passphrase, [mongodb-url with --database-url-stdin,] value (only with --value-stdin)",
+    ),
+    (
+        "credential field list",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "credential field get",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "credential field edit",
+        "passphrase, [mongodb-url with --database-url-stdin,] value (--value-stdin) or values-json patch (--values-stdin)",
+    ),
+    (
+        "credential field remove",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    ("template list", "(none; reads no secrets)"),
+    ("template show", "(none; reads no secrets)"),
+    (
+        "template validate",
+        "definition-json draft (one frame with --definition-stdin; no unlock frames)",
+    ),
+    (
+        "vault list",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "vault status",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "item create",
+        "passphrase, [mongodb-url with --database-url-stdin,] then at most one command frame: value (--value-stdin), values-json (--values-stdin), or definition-json (--definition-stdin)",
+    ),
+    (
+        "item list",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "item show",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "item rename",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "item remove",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "field list",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "field get",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
+    (
+        "field remove",
+        "passphrase, [mongodb-url with --database-url-stdin]",
+    ),
     (
         "doctor",
         "[mongodb-url with --database-url-stdin,] passphrase",
@@ -84,7 +186,10 @@ pub(crate) const CONTRACTS: &[(&str, &str)] = &[
         "db recovery use",
         "routing frames, then recovery-passphrase, new-passphrase, new-passphrase-confirm",
     ),
-    ("field set", "[mongodb-url,] passphrase, value"),
+    (
+        "field set",
+        "passphrase, [mongodb-url with --database-url-stdin,] value (--value-stdin or --value-stdin-base64)",
+    ),
     ("note add", "[mongodb-url,] passphrase, note-content"),
     ("policy mode", "[mongodb-url,] passphrase"),
     ("grant create", "[mongodb-url,] passphrase"),
@@ -137,4 +242,28 @@ pub(crate) fn render_one(command: &str) -> Option<String> {
         .iter()
         .find(|(candidate, _)| *candidate == command)
         .map(|(candidate, frames)| format!("kavrix {candidate}\n  Frames: {frames}\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{render_all, render_one};
+
+    #[test]
+    fn init_contract_is_modern_and_recovery_is_mandatory() {
+        let rendered = render_one("init").expect("init frame contract");
+        assert!(rendered.contains(
+            "passphrase, passphrase-confirm, recovery-passphrase, recovery-passphrase-confirm"
+        ));
+        assert!(rendered.contains("modern database-container init"));
+        assert!(rendered.contains("--database-url-stdin"));
+        assert!(!rendered.contains("when --recovery-file"));
+        assert!(!rendered.contains("init --legacy"));
+    }
+
+    #[test]
+    fn all_contract_output_includes_modern_init_entry() {
+        let rendered = render_all();
+        assert!(rendered.contains("  kavrix init\n"));
+        assert!(rendered.contains("recovery frames are mandatory"));
+    }
 }

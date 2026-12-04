@@ -8,16 +8,7 @@ make. It is not evidence that the controls are implemented.
 
 ## Implementation reality
 
-The current repository contains a Rust Phase 1 modular-monolith foundation:
-one executable, centralized command parsing/dispatch, typed error envelopes,
-composition, service boundaries, redaction/validation primitives, module
-boundary checks, and tests. Almost all security workflows deliberately fail
-closed as unimplemented. There is still no real vault format implementation,
-key hierarchy, cryptographic envelope engine, storage adapter, policy engine,
-grant mechanism, audit log, agent broker, child runner, keychain integration,
-backup, recovery, migration, interactive TUI, desktop application, or release
-artifact. Therefore the controls described here remain **required design
-controls**, not delivered protection.
+The current repository contains a Rust Phase 1 modular-monolith foundation with a real onboarding-scoped cryptographic/container implementation, protected filesystem/locking adapters, file/MongoDB storage adapters, CLI onboarding, and a development-context desktop onboarding shell. Most other security workflows deliberately fail closed as unimplemented, and there is still no policy engine, grant mechanism, audit log, agent broker, child runner, keychain integration, backup/restore workflow, migration workflow, interactive TUI, production desktop package, or release artifact. Onboarding evidence remains macOS/local/development-context bound. Therefore the controls described here remain **required design controls**, not delivered production protection.
 
 Do not use this workspace for real secrets. Do not copy forward claims from the
 removed Node.js/TypeScript implementation: its documentation is useful historical
@@ -41,7 +32,7 @@ The design protects or handles these asset classes:
 9. child-process environment contents after explicit release; and
 10. the integrity and availability of protected local files and backups.
 
-Only foundational representations exist for some types; most of these assets have no real Rust workflow representation yet.
+Onboarding-scope assets (passphrases, owner/recovery keys, protected initialization artifacts, registry) now have real Rust workflow representation; most other asset types still have no real Rust workflow representation.
 
 ## Trust roles and adversaries
 
@@ -221,14 +212,9 @@ or equivalent descriptor-based design and proves it on that platform, executable
 pinning must be documented as a narrowing/hygiene control, not a complete binding
 of the reviewed bytes to the executed process.
 
-### 7. No current cryptographic assurance
+### 7. No verified cryptographic assurance
 
-The workspace currently contains only foundation secret/redaction primitives plus the `zeroize` dependency, not a complete
-cryptographic suite or verified OS secure-randomness integration. No AEAD algorithm, password KDF, HKDF/HMAC construction,
-envelope format, key hierarchy, or authenticated audit/state envelope is
-implemented. Reviewed libraries and versioned authenticated envelopes are
-mandatory before any encryption claim. Passing unit tests later will still not
-be a substitute for independent cryptographic review.
+The workspace now contains a real onboarding-scoped cryptographic implementation — reviewed XChaCha20-Poly1305/Argon2id/HKDF/HMAC/SHA-256 constructions, versioned authenticated envelopes, owner/database/vault key hierarchy, and revision anchors — with legacy-format known-answer fixture evidence for the onboarding artifact family. It is not independently reviewed or security-verified, the latest remediation wave has no post-change gate evidence, and no cryptographic workflow exists outside onboarding initialization. No authenticated audit/state envelope exists. Passing unit tests are not a substitute for independent cryptographic review.
 
 ### 8. No storage availability or metadata invisibility
 

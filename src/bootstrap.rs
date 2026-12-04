@@ -1,9 +1,22 @@
 //! Explicit application composition root.
 
+use std::io::IsTerminal;
 use std::sync::Arc;
 
 use crate::core::context::AppContext;
 use crate::core::contracts::{FeatureArea, ServiceRegistry};
+use crate::core::types::RuntimeEnvironment;
+use crate::core::types::time::SystemClock;
+use crate::infrastructure::clipboard::LocalClipboard;
+use crate::infrastructure::crypto::RustCryptoPrimitives;
+use crate::infrastructure::filesystem::LocalProtectedFileSystem;
+use crate::infrastructure::ipc::tauri::TauriDesktopLauncher;
+use crate::infrastructure::locking::LocalLocking;
+use crate::infrastructure::storage::LocalDatabaseStoreFactory;
+use crate::modules::credential::folders::FolderService;
+use crate::modules::credential::tags::TagService;
+use crate::modules::note::NoteService;
+use crate::modules::onboarding::application::OnboardingService;
 use crate::modules::{
     agent::AgentService, audit::AuditService, backup::BackupService, credential::CredentialService,
     database::DatabaseService, execution::ExecutionService, grant::GrantService,
@@ -11,11 +24,36 @@ use crate::modules::{
     session::SessionService, transfer::TransferService, utility::UtilityService,
     vault::VaultService,
 };
+use crate::presentation::terminal::ColorPolicy;
 
 macro_rules! composed_service {
     ($registry:expr, $area:expr, $service:ty) => {
         $registry.with_service($area, Arc::new(<$service>::new()))
     };
+}
+
+/// Captures the immutable terminal/process environment snapshot for one
+/// invocation.
+///
+/// Detection happens exactly once at the composition root so interfaces share
+/// one consistent view. Color is permitted only on a terminal stdout and is
+/// disabled by the presence of `NO_COLOR` (matching the legacy normalization,
+/// which treated any defined value as disabling) or by `TERM=dumb`.
+/// Non-interactive invocations always yield the conservative no-color result.
+fn detect_environment() -> RuntimeEnvironment {
+    let stdin_is_terminal = std::io::stdin().is_terminal();
+    let stdout_is_terminal = std::io::stdout().is_terminal();
+    let stderr_is_terminal = std::io::stderr().is_terminal();
+    let no_color = std::env::var_os("NO_COLOR").is_some();
+    let term_dumb = std::env::var("TERM").is_ok_and(|term| term == "dumb");
+    let color_permitted =
+        ColorPolicy::detect(stdout_is_terminal, no_color, term_dumb) == ColorPolicy::Enabled;
+    RuntimeEnvironment::new(
+        stdin_is_terminal,
+        stdout_is_terminal,
+        stderr_is_terminal,
+        color_permitted,
+    )
 }
 
 /// Builds the invocation-scoped application context.
@@ -28,7 +66,6 @@ macro_rules! composed_service {
 pub fn bootstrap() -> AppContext {
     let registry = ServiceRegistry::phase_one_deferred();
     let registry = composed_service!(registry, FeatureArea::Vault, VaultService);
-    let registry = composed_service!(registry, FeatureArea::Credential, CredentialService);
     let registry = composed_service!(registry, FeatureArea::Profile, ProfileService);
     let registry = composed_service!(registry, FeatureArea::Policy, PolicyService);
     let registry = composed_service!(registry, FeatureArea::Grant, GrantService);
@@ -41,5 +78,46 @@ pub fn bootstrap() -> AppContext {
     let registry = composed_service!(registry, FeatureArea::Database, DatabaseService);
     let registry = composed_service!(registry, FeatureArea::Transfer, TransferService);
     let registry = composed_service!(registry, FeatureArea::Utility, UtilityService);
-    AppContext::builder().with_services(registry).build()
+
+    let clock = Arc::new(SystemClock);
+    let crypto = Arc::new(RustCryptoPrimitives::new());
+    let filesystem = Arc::new(LocalProtectedFileSystem::new());
+    let locking = Arc::new(LocalLocking::new());
+    let stores = Arc::new(LocalDatabaseStoreFactory::new());
+    let mut credential_service = CredentialService::new(
+        crypto.clone(),
+        filesystem.clone(),
+        stores.clone(),
+        clock.clone(),
+    );
+    credential_service.set_clipboard_port(Arc::new(LocalClipboard::new()));
+    let credential = Arc::new(credential_service);
+    let folders = Arc::new(FolderService::new(credential.clone()));
+    let tags = Arc::new(TagService::new(credential.clone()));
+    let notes = Arc::new(NoteService::new(credential.clone()));
+    let registry = registry
+        .with_service(FeatureArea::Credential, credential.clone())
+        .with_credential_service(credential.clone())
+        .with_folder_service(folders)
+        .with_tag_service(tags)
+        .with_note_service(notes);
+    let onboarding = Arc::new(OnboardingService::new(
+        crypto,
+        filesystem,
+        locking,
+        stores,
+        clock.clone(),
+    ));
+    let registry = registry
+        .with_onboarding_service(onboarding.clone())
+        .with_desktop_launcher(Arc::new(TauriDesktopLauncher::new(
+            onboarding,
+            credential.clone(),
+        )));
+
+    AppContext::builder()
+        .with_clock(clock)
+        .with_services(registry)
+        .with_environment(detect_environment())
+        .build()
 }

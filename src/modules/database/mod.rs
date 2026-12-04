@@ -1,5 +1,12 @@
-//! Database feature module.
+//! Database feature module: legacy-compatible encrypted database formats,
+//! cryptography orchestration, and the storage port boundary.
 
 mod service;
+
+pub mod crypto;
+pub mod documents;
+pub mod factory;
+pub mod keyfile;
+pub mod store;
 
 pub(crate) use service::DatabaseService;

@@ -6,14 +6,26 @@ use thiserror::Error;
 use crate::core::types::CommandPath;
 
 fn machine_message(value: &str) -> String {
+    use std::fmt::Write as _;
+
     const MAXIMUM_CHARS: usize = 1024;
     let flattened = value.replace(['\n', '\r'], " ");
     let mut chars = flattened.chars();
     let prefix: String = chars.by_ref().take(MAXIMUM_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{prefix}...")
+    let truncated = chars.next().is_some();
+    let mut escaped = String::with_capacity(prefix.len());
+    for character in prefix.chars() {
+        let code = u32::from(character);
+        if code < 0x20 || (0x7f..=0x9f).contains(&code) {
+            let _ = write!(escaped, "\\u{code:04x}");
+        } else {
+            escaped.push(character);
+        }
+    }
+    if truncated {
+        format!("{escaped}...")
     } else {
-        prefix
+        escaped
     }
 }
 
@@ -227,5 +239,15 @@ mod tests {
         let envelope = error.envelope();
         assert_eq!(envelope.error.exit_code, EXIT_USAGE_ERROR);
         assert!(!envelope.error.message.contains('\n'));
+    }
+
+    #[test]
+    fn machine_message_escapes_del_c1_and_c0_controls() {
+        let error = AppError::usage("bad\u{7f}\u{85}\u{1b}input");
+        let message = error.envelope().error.message;
+        assert_eq!(message, "bad\\u007f\\u0085\\u001binput");
+        assert!(!message.contains('\u{7f}'));
+        assert!(!message.contains('\u{85}'));
+        assert!(!message.contains('\u{1b}'));
     }
 }

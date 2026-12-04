@@ -33,6 +33,15 @@ impl SecretString {
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()
     }
+
+    /// Creates an explicit independently zeroized copy. This exists only for
+    /// controlled trust-boundary adaptations that must borrow the original
+    /// while validating through an owning request type; prefer moving secrets
+    /// instead of cloning them.
+    #[must_use]
+    pub fn clone_secret(&self) -> Self {
+        Self::new(self.expose_secret().to_owned())
+    }
 }
 
 impl Zeroize for SecretString {

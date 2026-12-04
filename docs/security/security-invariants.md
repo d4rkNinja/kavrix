@@ -4,10 +4,17 @@
 
 **Status:** Phase 1 normative invariants, updated for the current Rust foundation.
 These rules are binding for every implementation change. The repository now
-contains a single-package Rust command/service foundation, but no production
-vault, cryptographic, storage, authorization, execution, agent, recovery,
-backup, keychain, TUI, or desktop workflow. Therefore most security invariants
-remain **unimplemented or unverified** even where foundation primitives exist.
+contains a single-package Rust command/service foundation plus an implemented —
+but **not security-verified and not production-ready** — KAV-ONB-001 onboarding
+workflow that exercises real cryptography, protected-file/storage persistence,
+owner-key and recovery-kit creation, CLI secret input, and desktop typed IPC.
+There is still no production vault operation, authorization, execution, agent,
+backup, keychain, session, audit, migration, recovery-use/revocation, TUI, or
+packaged desktop workflow.
+Therefore most security invariants remain **unimplemented or unverified** outside
+the onboarding scope, and even onboarding-scope evidence is macOS-bound,
+partially raw-probe, and pending final gates after the latest remediation wave
+(see `docs/engineering/validation-evidence.md`).
 
 The words **MUST**, **MUST NOT**, and **SHOULD** are normative. A feature that
 cannot satisfy an invariant must fail closed as unsupported/unavailable rather
@@ -17,21 +24,21 @@ than weaken the invariant.
 
 | ID | Invariant | Primary owner | Verification status now |
 | --- | --- | --- | --- |
-| INV-001 | Plaintext secret material never crosses persistence, network, logs, audit, argv, or terminal output by default | all modules | Unverified; redaction/secret-container primitives exist but no secret workflow evidence |
-| INV-002 | Secret input uses only masked prompts, protected key files, real keychain integrations, or documented bounded stdin flows | `commands`, `presentation`, feature modules | Partially scaffolded; frame contract/introspection exists, real protected input workflows unverified |
-| INV-003 | Cryptography uses reviewed primitives and versioned authenticated envelopes; no fake or placeholder cryptography | crypto infrastructure | Unimplemented/unverified |
-| INV-004 | Storage is zero knowledge and structurally unable to decrypt vault records | storage infrastructure, crypto infrastructure | Unimplemented/unverified |
-| INV-005 | Authentication, validation, corruption, permission, ambiguity, conflict, and unsupported behavior fail closed | all modules | Foundation partial; broad security behavior unverified |
+| INV-001 | Plaintext secret material never crosses persistence, network, logs, audit, argv, or terminal output by default | all modules | Partially evidenced for onboarding: black-box CLI canary scans of stdout/stderr/artifacts passed in the pre-remediation sweep; zeroizing secret types and redacted `Debug` in use; broad workflow coverage and post-remediation-wave gates unverified |
+| INV-002 | Secret input uses only masked prompts, protected key files, real keychain integrations, or documented bounded stdin flows | `commands`, `presentation`, feature modules | Implemented for onboarding channels: masked interactive prompts, bounded stdin frames with black-box evidence, typed zeroizing desktop IPC secret fields; keychain integration absent; other workflows unimplemented |
+| INV-003 | Cryptography uses reviewed primitives and versioned authenticated envelopes; no fake or placeholder cryptography | crypto infrastructure | Implemented for onboarding initialization with legacy-fixture known-answer evidence; not security-verified; no other workflow exists |
+| INV-004 | Storage is zero knowledge and structurally unable to decrypt vault records | storage infrastructure, crypto infrastructure | Implemented for onboarding file/MongoDB storage with live loopback replica-set evidence; exhaustive server-side zero-knowledge scanning incomplete |
+| INV-005 | Authentication, validation, corruption, permission, ambiguity, conflict, and unsupported behavior fail closed | all modules | Partially evidenced for onboarding failure/cancellation/conflict/inspection paths; broad feature coverage unverified |
 | INV-006 | Authorization is evaluated before decryption, reveal, or child spawn; there is no fake/permissive authorization | policy/grant/execution/application services | Scaffolded/unimplemented |
 | INV-007 | Child execution is shell-free, argv-secret-free, bounded, accurately terminated, and never described as sandboxing | process infrastructure, execution module | Scaffolded/unimplemented |
 | INV-008 | Audit contains redacted metadata only and honestly exposes bounded retention/incompleteness | activity/audit module | Unimplemented/unverified |
-| INV-009 | Terminal-rendered external content is sanitized and machine output is ANSI-free/redacted | `presentation`, `cli` | Foundation primitives implemented/unit-tested; workflow coverage unverified |
-| INV-010 | Protected files use owner-only creation, strict validation, bounded reads, locking/conflict handling, and atomic publication | filesystem/storage/platform infrastructure | Unimplemented/unverified |
-| INV-011 | Resource use has explicit input, output, count, depth, size, time, and concurrency bounds | owning feature modules | Foundation partial; broad feature evidence unverified |
+| INV-009 | Terminal-rendered external content is sanitized and machine output is ANSI-free/redacted | `presentation`, `cli` | Foundation primitives implemented/unit-tested; onboarding machine-mode output shape/sanitization covered by black-box tests; broader workflow coverage unverified |
+| INV-010 | Protected files use owner-only creation, strict validation, bounded reads, locking/conflict handling, and atomic publication | filesystem/storage/platform infrastructure | Implemented for Unix onboarding artifacts with owner-only modes, flock-based locking, strict destination validation, and atomic publication; non-Unix fails closed; post-remediation-wave gates pending |
+| INV-011 | Resource use has explicit input, output, count, depth, size, time, and concurrency bounds | owning feature modules | Foundation partial; onboarding frames/scans/payloads bounded; broad feature evidence unverified |
 | INV-012 | Dependencies are explicit, inward, acyclic, and never exposed through a global service locator | architecture/bootstrap | Verified for current module graph by `scripts/check-module-boundaries.py`; ongoing review required |
-| INV-013 | Phase 1 code is synchronous-first; no async runtime or hidden executor is introduced without an ADR | architecture/bootstrap | Currently satisfied by package/dependency evidence; ongoing rule |
+| INV-013 | Phase 1 code is synchronous-first; no async runtime or hidden executor is introduced without an ADR | architecture/bootstrap | Satisfied under the ADR 0008 narrow exception: business logic stays synchronous, MongoDB uses the official sync facade, Tauri owns its internal runtime at the desktop boundary; ongoing rule |
 | INV-014 | Unsupported security behavior returns typed unsupported/unavailable failure rather than success or a bypass | all modules | Implemented for Phase 1 deferred services/routes; future workflow coverage unverified |
-| INV-015 | Claims of implementation/verification require observable tests at the real boundary being claimed | verification/engineering process | Process established; only foundation-level evidence exists |
+| INV-015 | Claims of implementation/verification require observable tests at the real boundary being claimed | verification/engineering process | Process established; onboarding-scope real-boundary evidence exists (macOS-bound, partly raw-probe, pending post-remediation gates); all other evidence remains foundation-level |
 
 ## INV-001: secret-material containment
 
@@ -80,8 +87,11 @@ Production cryptography MUST:
 
 Production cryptography MUST NOT be represented by XOR, base64, hashing alone,
 no-op encryption, hard-coded keys, deterministic “randomness,” or a verification
-function that always succeeds. The current presence of `getrandom` and `zeroize`
-is not a complete crypto suite.
+function that always succeeds. The onboarding implementation uses reviewed
+XChaCha20-Poly1305/Argon2id/HKDF/HMAC/SHA-256 crates behind narrow ports with
+legacy-format known-answer fixture evidence, but that evidence is scoped to
+onboarding initialization only and does not make the wider suite complete or
+security-verified.
 
 ## INV-004: zero-knowledge storage
 
@@ -248,7 +258,10 @@ Implementation status MUST be tied to observable evidence:
 Before a production-readiness claim, the workspace needs reproducible artifacts,
 real upgrade/rollback behavior, platform-matrix evidence, supply-chain review,
 real integration tests, threat-model reconciliation, and user migration
-documentation. None of that release evidence exists now; only foundation-level compile/test/boundary evidence exists.
+documentation. None of that release evidence exists now. Onboarding-scope
+real-boundary evidence exists but is macOS-bound, partly raw-probe, and pending
+final gates after the latest remediation wave; every other area has only
+foundation-level compile/test/boundary evidence.
 
 ## Required evidence matrix for future implementation
 

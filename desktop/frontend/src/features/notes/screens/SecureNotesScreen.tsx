@@ -1,0 +1,248 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Copy, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react"
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
+import { cn } from "@/lib/utils"
+import { createTauriOrganizationService } from "@/features/organization"
+import { FolderPicker } from "@/features/organization/components/FolderPicker"
+import { TagPicker } from "@/features/organization/components/TagPicker"
+import type { NoteMetadata, NoteService } from "../contracts"
+import { MarkdownPreview } from "../components/MarkdownPreview"
+import { NoteEditorDialog } from "../components/NoteEditorDialog"
+
+type ConfirmAction =
+  | { kind: "reveal"; note: NoteMetadata }
+  | { kind: "copy"; note: NoteMetadata }
+  | { kind: "remove"; note: NoteMetadata }
+  | null
+
+export function SecureNotesScreen({ service }: { service: NoteService }) {
+  const [notes, setNotes] = useState<NoteMetadata[] | null>(null)
+  const [selected, setSelected] = useState<NoteMetadata | null>(null)
+  const [query, setQuery] = useState("")
+  const [submittedQuery, setSubmittedQuery] = useState("")
+  const organizationService = useMemo(() => createTauriOrganizationService(), [])
+  const [pinnedOnly, setPinnedOnly] = useState(false)
+  const [folderFilter, setFolderFilter] = useState("")
+  const [tagFilter, setTagFilter] = useState<string[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editing, setEditing] = useState<NoteMetadata | null>(null)
+  const [editingContent, setEditingContent] = useState("")
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null)
+  const [revealed, setRevealed] = useState<{ noteId: string; content: string } | null>(null)
+  const request = useRef(0)
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setSubmittedQuery(query.trim()), 250)
+    return () => window.clearTimeout(timeout)
+  }, [query])
+
+  const refresh = useCallback(async () => {
+    const id = ++request.current
+    setLoading(true)
+    try {
+      const rows = await service.list({
+        ...(submittedQuery ? { query: submittedQuery } : {}),
+        ...(folderFilter ? { folder: folderFilter } : {}),
+        ...(tagFilter.length > 0 ? { tags: tagFilter } : {}),
+        pinnedOnly,
+        limit: 100,
+      })
+      if (id !== request.current) return
+      setNotes(rows)
+      setError(null)
+      if (selected) {
+        const current = rows.find((note) => note.id === selected.id)
+        setSelected(current ?? null)
+        if (!current) setRevealed(null)
+      }
+    } catch (cause) {
+      if (id === request.current) setError(cause instanceof Error ? cause.message : "Secure notes could not be loaded.")
+    } finally {
+      if (id === request.current) setLoading(false)
+    }
+  }, [service, submittedQuery, pinnedOnly, folderFilter, tagFilter, selected])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  useEffect(() => {
+    if (!revealed) return
+    const timeout = window.setTimeout(() => setRevealed(null), 60_000)
+    return () => window.clearTimeout(timeout)
+  }, [revealed])
+
+  async function reveal(note: NoteMetadata) {
+    const content = await service.reveal({ reference: note.id, confirmed: true })
+    setRevealed({ noteId: note.id, content })
+  }
+
+  async function performConfirmed() {
+    if (!confirmAction) return
+    const action = confirmAction
+    setConfirmAction(null)
+    setError(null)
+    try {
+      if (action.kind === "reveal") {
+        await reveal(action.note)
+      } else if (action.kind === "copy") {
+        await service.copy({ reference: action.note.id, confirmed: true, autoClearSeconds: 45 })
+      } else {
+        await service.remove({ reference: action.note.id, expectedRevision: action.note.revision, confirmed: true })
+        if (selected?.id === action.note.id) {
+          setSelected(null)
+          setRevealed(null)
+        }
+        await refresh()
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The secure-note action failed.")
+    }
+  }
+
+  async function togglePin(note: NoteMetadata) {
+    try {
+      if (note.pinned) await service.unpin({ reference: note.id })
+      else await service.pin({ reference: note.id })
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The pin state could not be changed.")
+    }
+  }
+
+  async function edit(note: NoteMetadata) {
+    setError(null)
+    try {
+      let content = ""
+      if (revealed?.noteId === note.id) content = revealed.content
+      else content = await service.reveal({ reference: note.id, confirmed: true })
+      setEditing(note)
+      setEditingContent(content)
+      setEditorOpen(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Note content could not be authorized for editing.")
+    }
+  }
+
+  const shownContent = selected && revealed?.noteId === selected.id ? revealed.content : null
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+        <div className="relative min-w-48 flex-1">
+          <Search className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search note titles" className="pl-8" />
+        </div>
+        <Button type="button" variant={pinnedOnly ? "secondary" : "outline"} size="sm" onClick={() => setPinnedOnly((value) => !value)}>
+          <Pin className="size-4" /> Pinned
+        </Button>
+        <div className="w-44">
+          <FolderPicker service={organizationService} value={folderFilter} onChange={setFolderFilter} />
+        </div>
+        <div className="w-56">
+          <TagPicker service={organizationService} selected={tagFilter} onChange={setTagFilter} />
+        </div>
+        <Button type="button" size="sm" onClick={() => { setEditing(null); setEditingContent(""); setEditorOpen(true) }}>
+          <Plus className="size-4" /> New Note
+        </Button>
+      </div>
+      {error ? <Alert variant="destructive" className="m-3 mb-0"><AlertDescription>{error}</AlertDescription></Alert> : null}
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(240px,340px)_1fr]">
+        <div className="min-h-0 border-b lg:border-b-0 lg:border-r">
+          <ScrollArea className="max-h-64 lg:max-h-none lg:h-full">
+            {loading && notes === null ? <div className="grid gap-2 p-2">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-12" />)}</div> : null}
+            {!loading && (!notes || notes.length === 0) ? (
+              <Empty className="m-3"><EmptyHeader><EmptyTitle>No secure notes</EmptyTitle><EmptyDescription>Create a note for recovery instructions, operational documentation, or other sensitive text.</EmptyDescription></EmptyHeader></Empty>
+            ) : null}
+            <div className="grid gap-1 p-2">
+              {(notes ?? []).map((note) => (
+                <button key={note.id} type="button" onClick={() => { setSelected(note); if (revealed?.noteId !== note.id) setRevealed(null) }} className={cn("flex items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-accent", selected?.id === note.id && "bg-accent")}>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1 text-sm font-medium">{note.pinned ? <Pin className="size-3" /> : null}<span className="truncate">{note.title}</span></span>
+                    <span className="block truncate text-xs text-muted-foreground">{note.updatedAt}</span>
+                  </span>
+                  {note.credentialId ? <Badge variant="secondary">credential</Badge> : null}
+                </button>
+              ))}
+            </div>
+          </ScrollArea>
+        </div>
+        <ScrollArea className="min-h-0">
+          {selected ? (
+            <div className="grid gap-4 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-semibold">{selected.title}</h2>
+                  <p className="text-xs text-muted-foreground">Updated {selected.updatedAt} · revision {selected.revision}</p>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <Button type="button" variant="outline" size="sm" onClick={() => void togglePin(selected)}>{selected.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />} {selected.pinned ? "Unpin" : "Pin"}</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void edit(selected)}>Edit</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setConfirmAction({ kind: "copy", note: selected })}><Copy className="size-4" /> Copy</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setConfirmAction({ kind: "remove", note: selected })}><Trash2 className="size-4" /> Remove</Button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <Badge variant={selected.sensitivity === "sensitive" ? "destructive" : "secondary"}>{selected.sensitivity}</Badge>
+                <Badge variant="outline">{selected.format}</Badge>
+                {selected.tags.map((tag) => <Badge key={tag} variant="secondary">{tag}</Badge>)}
+              </div>
+              {shownContent === null ? (
+                <div className="rounded-lg border border-dashed p-6 text-center">
+                  <p className="mb-3 text-sm text-muted-foreground">Sensitive note content is hidden. Reveal it only when needed.</p>
+                  <Button type="button" onClick={() => setConfirmAction({ kind: "reveal", note: selected })}>Reveal content</Button>
+                </div>
+              ) : selected.format === "markdown" ? (
+                <div className="rounded-lg border p-4"><MarkdownPreview content={shownContent} /></div>
+              ) : (
+                <pre className="whitespace-pre-wrap rounded-lg border p-4 text-sm leading-6">{shownContent}</pre>
+              )}
+            </div>
+          ) : (
+            <div className="flex h-full items-center justify-center p-8 text-sm text-muted-foreground">Select a note to view its metadata and authorized content.</div>
+          )}
+        </ScrollArea>
+      </div>
+      <NoteEditorDialog open={editorOpen} service={service} existing={editing} initialContent={editingContent} onClose={() => setEditorOpen(false)} onSaved={() => void refresh()} />
+      <AlertDialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) setConfirmAction(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmAction?.kind === "reveal" ? "Reveal secure note?" : confirmAction?.kind === "copy" ? "Copy secure note?" : "Remove secure note?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmAction?.kind === "reveal"
+                ? "Plaintext will be shown in this window and cleared from view after a short interval. Clipboard and screen privacy remain your responsibility."
+                : confirmAction?.kind === "copy"
+                  ? "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."
+                  : "The note will be archived inside the encrypted vault. This destructive action requires explicit confirmation."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void performConfirmed()}>Continue</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}

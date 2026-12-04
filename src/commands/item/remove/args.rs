@@ -22,6 +22,16 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "name",
                 "Service/group name.",
             ),
+            crate::commands::support::flag(
+                "yes",
+                "yes",
+                "Confirm removal without an interactive prompt.",
+            ),
+            crate::commands::support::flag(
+                "confirm",
+                "confirm",
+                "Confirm removal without an interactive prompt.",
+            ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
         ],
         trailing: None,

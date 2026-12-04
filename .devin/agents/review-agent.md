@@ -1,6 +1,7 @@
 ---
 name: review-agent
-description: Independent implementation review for reuse, security, concurrency, compatibility, and parity
+description: Lightweight focused independent review for reuse, security, concurrency, compatibility, and parity
+model: swe-2-flash-medium
 ---
 
 # Independent implementation review

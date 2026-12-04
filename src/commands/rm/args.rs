@@ -12,11 +12,14 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
             crate::commands::support::OptionTemplate::LegacyDatabase,
             crate::commands::support::OptionTemplate::LegacyKey,
         ],
-        options: &[crate::commands::support::flag(
-            "json",
-            "json",
-            "Emit machine-readable output.",
-        )],
+        options: &[
+            crate::commands::support::flag("json", "json", "Emit machine-readable output."),
+            crate::commands::support::flag(
+                "yes",
+                "yes",
+                "Confirm removal without an interactive prompt.",
+            ),
+        ],
         trailing: None,
         usage: None,
     };

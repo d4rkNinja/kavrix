@@ -1,6 +1,7 @@
 ---
 name: cli-agent
-description: Command implementation, compatibility, stdin/output contracts, and exit behavior
+description: Lightweight command implementation, compatibility, and exit-behavior tasks
+model: swe-2-flash-medium
 ---
 
 # Command implementation and compatibility

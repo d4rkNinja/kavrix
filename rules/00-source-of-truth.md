@@ -79,8 +79,7 @@ A change to approved requirements, security invariants, architecture, contracts,
 
 The following are deliberately unresolved and must not be silently decided by implementation convenience:
 
-1. Exact Tauri project layout versus the current root-package layout (ADR 0006).
-2. Whether one Windows executable can fully satisfy CLI console behavior and desktop GUI expectations without compromise (ADR 0006 spike).
+1. Whether one Windows executable can fully satisfy CLI console behavior and desktop GUI expectations without compromise (ADR 0006 evidence still required).
 3. Stable-ID execution reference syntax for the simplified credential model while preserving legacy `field:` references.
 4. Whether `--session` becomes uniformly available or exactly matches legacy coverage.
 5. Native update/distribution channel replacing npm self-update.

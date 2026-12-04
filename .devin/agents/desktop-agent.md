@@ -1,6 +1,7 @@
 ---
 name: desktop-agent
-description: Tauri IPC and React integration after ADR 0006 approval
+description: Lightweight Tauri IPC and React integration tasks
+model: swe-2-flash-medium
 ---
 
 # Tauri IPC and React integration

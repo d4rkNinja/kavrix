@@ -28,6 +28,16 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "title",
                 "Credential item title.",
             ),
+            crate::commands::support::flag(
+                "yes",
+                "yes",
+                "Confirm field removal without an interactive prompt.",
+            ),
+            crate::commands::support::flag(
+                "confirm",
+                "confirm",
+                "Confirm field removal without an interactive prompt.",
+            ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
         ],
         trailing: None,

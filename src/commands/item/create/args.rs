@@ -23,6 +23,16 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "Service/group name.",
             ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
+            crate::commands::support::flag(
+                "value-stdin",
+                "value-stdin",
+                "Read the single required template value as one protected stdin frame.",
+            ),
+            crate::commands::support::flag(
+                "values-stdin",
+                "values-stdin",
+                "Read a JSON field-value object as one protected stdin frame.",
+            ),
         ],
         trailing: None,
         usage: None,

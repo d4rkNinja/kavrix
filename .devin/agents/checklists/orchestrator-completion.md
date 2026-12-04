@@ -11,4 +11,6 @@
 - [ ] Migration/compatibility matrix updated
 - [ ] Documentation/status/evidence updated
 - [ ] Unresolved decisions explicitly recorded
+- [ ] Delegated tasks classified lightweight/heavyweight and model-routed correctly
+- [ ] No more than three concurrently active subagents were used
 - [ ] Final integration owned by orchestrator

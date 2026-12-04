@@ -5,11 +5,15 @@ pub(crate) mod agent;
 pub(crate) mod audit;
 pub(crate) mod backup;
 pub(crate) mod context;
+pub(crate) mod credential;
 pub(crate) mod db;
+pub(crate) mod desktop;
 pub(crate) mod destroy;
 pub(crate) mod doctor;
+pub(crate) mod edit;
 pub(crate) mod export;
 pub(crate) mod field;
+pub(crate) mod folder;
 pub(crate) mod frames;
 pub(crate) mod generate;
 pub(crate) mod get;
@@ -19,11 +23,13 @@ pub(crate) mod import;
 pub(crate) mod init;
 pub(crate) mod item;
 pub(crate) mod key;
+pub(crate) mod list;
 pub(crate) mod ls;
 pub(crate) mod mv;
 pub(crate) mod note;
 pub(crate) mod policy;
 pub(crate) mod recovery;
+pub(crate) mod remove;
 pub(crate) mod rm;
 pub(crate) mod run;
 pub(crate) mod service;
@@ -31,6 +37,8 @@ pub(crate) mod session;
 pub(crate) mod stats;
 pub(crate) mod status;
 pub(crate) mod support;
+pub(crate) mod tag;
+pub(crate) mod template;
 pub(crate) mod tui;
 pub(crate) mod update;
 pub(crate) mod vault;
@@ -55,6 +63,13 @@ pub(crate) fn root_command() -> clap::Command {
         .subcommand(add::command())
         .subcommand(get::command())
         .subcommand(ls::command())
+        .subcommand(list::command())
+        .subcommand(edit::command())
+        .subcommand(remove::command())
+        .subcommand(credential::command())
+        .subcommand(folder::command())
+        .subcommand(tag::command())
+        .subcommand(template::command())
         .subcommand(view::command())
         .subcommand(stats::command())
         .subcommand(rm::command())
@@ -70,6 +85,7 @@ pub(crate) fn root_command() -> clap::Command {
         .subcommand(audit::command())
         .subcommand(agent::command())
         .subcommand(tui::command())
+        .subcommand(desktop::command())
         .subcommand(status::command())
         .subcommand(doctor::command())
         .subcommand(session::command())
@@ -109,6 +125,50 @@ pub(crate) enum CommandRoute {
     Has,
     /// `kavrix mv`.
     Mv,
+    /// `kavrix list`.
+    List,
+    /// `kavrix edit`.
+    Edit,
+    /// `kavrix remove`.
+    Remove,
+    /// `kavrix credential create`.
+    CredentialCreate,
+    /// `kavrix credential list`.
+    CredentialList,
+    /// `kavrix credential show`.
+    CredentialShow,
+    /// `kavrix credential edit`.
+    CredentialEdit,
+    /// `kavrix credential rename`.
+    CredentialRename,
+    /// `kavrix credential duplicate`.
+    CredentialDuplicate,
+    /// `kavrix credential remove`.
+    CredentialRemove,
+    /// `kavrix credential field add`.
+    CredentialFieldAdd,
+    /// `kavrix credential field list`.
+    CredentialFieldList,
+    /// `kavrix credential field get`.
+    CredentialFieldGet,
+    /// `kavrix credential field edit`.
+    CredentialFieldEdit,
+    /// `kavrix credential field remove`.
+    CredentialFieldRemove,
+    /// `kavrix template list`.
+    TemplateList,
+    /// `kavrix template show`.
+    TemplateShow,
+    /// `kavrix template validate`.
+    TemplateValidate,
+    /// `kavrix template create`.
+    TemplateCreate,
+    /// `kavrix template edit`.
+    TemplateEdit,
+    /// `kavrix template duplicate`.
+    TemplateDuplicate,
+    /// `kavrix template remove`.
+    TemplateRemove,
     /// `kavrix recovery create`.
     RecoveryCreate,
     /// `kavrix recovery verify`.
@@ -187,6 +247,52 @@ pub(crate) enum CommandRoute {
     FieldGet,
     /// `kavrix field remove`.
     FieldRemove,
+    /// `kavrix folder create`.
+    FolderCreate,
+    /// `kavrix folder list`.
+    FolderList,
+    /// `kavrix folder tree`.
+    FolderTree,
+    /// `kavrix folder show`.
+    FolderShow,
+    /// `kavrix folder rename`.
+    FolderRename,
+    /// `kavrix folder edit`.
+    FolderEdit,
+    /// `kavrix folder move`.
+    FolderMove,
+    /// `kavrix folder remove`.
+    FolderRemove,
+    /// `kavrix tag create`.
+    TagCreate,
+    /// `kavrix tag list`.
+    TagList,
+    /// `kavrix tag show`.
+    TagShow,
+    /// `kavrix tag rename`.
+    TagRename,
+    /// `kavrix tag edit`.
+    TagEdit,
+    /// `kavrix tag assign`.
+    TagAssign,
+    /// `kavrix tag unassign`.
+    TagUnassign,
+    /// `kavrix tag merge`.
+    TagMerge,
+    /// `kavrix tag remove`.
+    TagRemove,
+    /// `kavrix credential move`.
+    CredentialMove,
+    /// `kavrix note create`.
+    NoteCreate,
+    /// `kavrix note edit`.
+    NoteEdit,
+    /// `kavrix note rename`.
+    NoteRename,
+    /// `kavrix note pin`.
+    NotePin,
+    /// `kavrix note unpin`.
+    NoteUnpin,
     /// `kavrix note list`.
     NoteList,
     /// `kavrix note add`.
@@ -245,6 +351,8 @@ pub(crate) enum CommandRoute {
     SessionRevoke,
     /// `kavrix tui`.
     Tui,
+    /// `kavrix desktop`.
+    Desktop,
     /// `kavrix status`.
     Status,
     /// `kavrix doctor`.
@@ -319,6 +427,46 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::Rm, &["rm"]),
     (CommandRoute::Has, &["has"]),
     (CommandRoute::Mv, &["mv"]),
+    (CommandRoute::List, &["list"]),
+    (CommandRoute::Edit, &["edit"]),
+    (CommandRoute::Remove, &["remove"]),
+    (CommandRoute::CredentialCreate, &["credential", "create"]),
+    (CommandRoute::CredentialList, &["credential", "list"]),
+    (CommandRoute::CredentialShow, &["credential", "show"]),
+    (CommandRoute::CredentialEdit, &["credential", "edit"]),
+    (CommandRoute::CredentialRename, &["credential", "rename"]),
+    (
+        CommandRoute::CredentialDuplicate,
+        &["credential", "duplicate"],
+    ),
+    (CommandRoute::CredentialRemove, &["credential", "remove"]),
+    (
+        CommandRoute::CredentialFieldAdd,
+        &["credential", "field", "add"],
+    ),
+    (
+        CommandRoute::CredentialFieldList,
+        &["credential", "field", "list"],
+    ),
+    (
+        CommandRoute::CredentialFieldGet,
+        &["credential", "field", "get"],
+    ),
+    (
+        CommandRoute::CredentialFieldEdit,
+        &["credential", "field", "edit"],
+    ),
+    (
+        CommandRoute::CredentialFieldRemove,
+        &["credential", "field", "remove"],
+    ),
+    (CommandRoute::TemplateList, &["template", "list"]),
+    (CommandRoute::TemplateShow, &["template", "show"]),
+    (CommandRoute::TemplateValidate, &["template", "validate"]),
+    (CommandRoute::TemplateCreate, &["template", "create"]),
+    (CommandRoute::TemplateEdit, &["template", "edit"]),
+    (CommandRoute::TemplateDuplicate, &["template", "duplicate"]),
+    (CommandRoute::TemplateRemove, &["template", "remove"]),
     (CommandRoute::RecoveryCreate, &["recovery", "create"]),
     (CommandRoute::RecoveryVerify, &["recovery", "verify"]),
     (CommandRoute::RecoveryRevoke, &["recovery", "revoke"]),
@@ -364,6 +512,29 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::FieldList, &["field", "list"]),
     (CommandRoute::FieldGet, &["field", "get"]),
     (CommandRoute::FieldRemove, &["field", "remove"]),
+    (CommandRoute::FolderCreate, &["folder", "create"]),
+    (CommandRoute::FolderList, &["folder", "list"]),
+    (CommandRoute::FolderTree, &["folder", "tree"]),
+    (CommandRoute::FolderShow, &["folder", "show"]),
+    (CommandRoute::FolderRename, &["folder", "rename"]),
+    (CommandRoute::FolderEdit, &["folder", "edit"]),
+    (CommandRoute::FolderMove, &["folder", "move"]),
+    (CommandRoute::FolderRemove, &["folder", "remove"]),
+    (CommandRoute::TagCreate, &["tag", "create"]),
+    (CommandRoute::TagList, &["tag", "list"]),
+    (CommandRoute::TagShow, &["tag", "show"]),
+    (CommandRoute::TagRename, &["tag", "rename"]),
+    (CommandRoute::TagEdit, &["tag", "edit"]),
+    (CommandRoute::TagAssign, &["tag", "assign"]),
+    (CommandRoute::TagUnassign, &["tag", "unassign"]),
+    (CommandRoute::TagMerge, &["tag", "merge"]),
+    (CommandRoute::TagRemove, &["tag", "remove"]),
+    (CommandRoute::CredentialMove, &["credential", "move"]),
+    (CommandRoute::NoteCreate, &["note", "create"]),
+    (CommandRoute::NoteEdit, &["note", "edit"]),
+    (CommandRoute::NoteRename, &["note", "rename"]),
+    (CommandRoute::NotePin, &["note", "pin"]),
+    (CommandRoute::NoteUnpin, &["note", "unpin"]),
     (CommandRoute::NoteList, &["note", "list"]),
     (CommandRoute::NoteAdd, &["note", "add"]),
     (CommandRoute::NoteShow, &["note", "show"]),
@@ -393,6 +564,7 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::SessionStatus, &["session", "status"]),
     (CommandRoute::SessionRevoke, &["session", "revoke"]),
     (CommandRoute::Tui, &["tui"]),
+    (CommandRoute::Desktop, &["desktop"]),
     (CommandRoute::Status, &["status"]),
     (CommandRoute::Doctor, &["doctor"]),
     (CommandRoute::DoctorHealth, &["doctor", "health"]),
@@ -471,6 +643,66 @@ pub(crate) fn execute_route(
         CommandRoute::Rm => crate::commands::rm::execute(matches, invocation, context),
         CommandRoute::Has => crate::commands::has::execute(matches, invocation, context),
         CommandRoute::Mv => crate::commands::mv::execute(matches, invocation, context),
+        CommandRoute::List => crate::commands::list::execute(matches, invocation, context),
+        CommandRoute::Edit => crate::commands::edit::execute(matches, invocation, context),
+        CommandRoute::Remove => crate::commands::remove::execute(matches, invocation, context),
+        CommandRoute::CredentialCreate => {
+            crate::commands::credential::create::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialList => {
+            crate::commands::credential::list::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialShow => {
+            crate::commands::credential::show::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialEdit => {
+            crate::commands::credential::edit::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialRename => {
+            crate::commands::credential::rename::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialDuplicate => {
+            crate::commands::credential::duplicate::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialRemove => {
+            crate::commands::credential::remove::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialFieldAdd => {
+            crate::commands::credential::field::add::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialFieldList => {
+            crate::commands::credential::field::list::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialFieldGet => {
+            crate::commands::credential::field::get::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialFieldEdit => {
+            crate::commands::credential::field::edit::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialFieldRemove => {
+            crate::commands::credential::field::remove::execute(matches, invocation, context)
+        }
+        CommandRoute::TemplateList => {
+            crate::commands::template::list::execute(matches, invocation, context)
+        }
+        CommandRoute::TemplateShow => {
+            crate::commands::template::show::execute(matches, invocation, context)
+        }
+        CommandRoute::TemplateValidate => {
+            crate::commands::template::validate::execute(matches, invocation, context)
+        }
+        CommandRoute::TemplateCreate => {
+            crate::commands::template::create::execute(matches, invocation, context)
+        }
+        CommandRoute::TemplateEdit => {
+            crate::commands::template::edit::execute(matches, invocation, context)
+        }
+        CommandRoute::TemplateDuplicate => {
+            crate::commands::template::duplicate::execute(matches, invocation, context)
+        }
+        CommandRoute::TemplateRemove => {
+            crate::commands::template::remove::execute(matches, invocation, context)
+        }
         CommandRoute::RecoveryCreate => {
             crate::commands::recovery::create::execute(matches, invocation, context)
         }
@@ -582,6 +814,67 @@ pub(crate) fn execute_route(
         CommandRoute::FieldRemove => {
             crate::commands::field::remove::execute(matches, invocation, context)
         }
+        CommandRoute::FolderCreate => {
+            crate::commands::folder::create::execute(matches, invocation, context)
+        }
+        CommandRoute::FolderList => {
+            crate::commands::folder::list::execute(matches, invocation, context)
+        }
+        CommandRoute::FolderTree => {
+            crate::commands::folder::tree::execute(matches, invocation, context)
+        }
+        CommandRoute::FolderShow => {
+            crate::commands::folder::show::execute(matches, invocation, context)
+        }
+        CommandRoute::FolderRename => {
+            crate::commands::folder::rename::execute(matches, invocation, context)
+        }
+        CommandRoute::FolderEdit => {
+            crate::commands::folder::edit::execute(matches, invocation, context)
+        }
+        CommandRoute::FolderMove => {
+            crate::commands::folder::r#move::execute(matches, invocation, context)
+        }
+        CommandRoute::FolderRemove => {
+            crate::commands::folder::remove::execute(matches, invocation, context)
+        }
+        CommandRoute::TagCreate => {
+            crate::commands::tag::create::execute(matches, invocation, context)
+        }
+        CommandRoute::TagList => crate::commands::tag::list::execute(matches, invocation, context),
+        CommandRoute::TagShow => crate::commands::tag::show::execute(matches, invocation, context),
+        CommandRoute::TagRename => {
+            crate::commands::tag::rename::execute(matches, invocation, context)
+        }
+        CommandRoute::TagEdit => crate::commands::tag::edit::execute(matches, invocation, context),
+        CommandRoute::TagAssign => {
+            crate::commands::tag::assign::execute(matches, invocation, context)
+        }
+        CommandRoute::TagUnassign => {
+            crate::commands::tag::unassign::execute(matches, invocation, context)
+        }
+        CommandRoute::TagMerge => {
+            crate::commands::tag::merge::execute(matches, invocation, context)
+        }
+        CommandRoute::TagRemove => {
+            crate::commands::tag::remove::execute(matches, invocation, context)
+        }
+        CommandRoute::CredentialMove => {
+            crate::commands::credential::r#move::execute(matches, invocation, context)
+        }
+        CommandRoute::NoteCreate => {
+            crate::commands::note::create::execute(matches, invocation, context)
+        }
+        CommandRoute::NoteEdit => {
+            crate::commands::note::edit::execute(matches, invocation, context)
+        }
+        CommandRoute::NoteRename => {
+            crate::commands::note::rename::execute(matches, invocation, context)
+        }
+        CommandRoute::NotePin => crate::commands::note::pin::execute(matches, invocation, context),
+        CommandRoute::NoteUnpin => {
+            crate::commands::note::unpin::execute(matches, invocation, context)
+        }
         CommandRoute::NoteList => {
             crate::commands::note::list::execute(matches, invocation, context)
         }
@@ -661,6 +954,7 @@ pub(crate) fn execute_route(
             crate::commands::session::revoke::execute(matches, invocation, context)
         }
         CommandRoute::Tui => crate::commands::tui::execute(matches, invocation, context),
+        CommandRoute::Desktop => crate::commands::desktop::execute(matches, invocation, context),
         CommandRoute::Status => crate::commands::status::execute(matches, invocation, context),
         CommandRoute::Doctor => crate::commands::doctor::execute(matches, invocation, context),
         CommandRoute::DoctorHealth => {
@@ -741,8 +1035,11 @@ mod tests {
     use super::{CommandRoute, EXECUTABLE_ROUTE_CATALOG};
 
     #[test]
-    fn catalog_contains_exactly_the_legacy_executable_surface() {
-        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 106);
+    fn catalog_contains_exactly_the_approved_executable_surface() {
+        // 107 legacy-compatible routes + 45 additive credential, template, vault,
+        // folder, tag, and secure-note routes recorded in the compatibility
+        // and organization contracts.
+        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 152);
     }
 
     #[test]

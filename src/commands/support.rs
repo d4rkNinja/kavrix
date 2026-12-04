@@ -4,6 +4,10 @@
 //! the documented cross-command contract. Command-specific flags remain in
 //! each command folder's `args.rs`.
 
+pub(crate) mod credential;
+pub(crate) mod credential_ops;
+pub(crate) mod organization_ops;
+
 use clap::{Arg, ArgAction, Command};
 
 use crate::core::context::AppContext;

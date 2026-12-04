@@ -7,6 +7,7 @@
 
 use thiserror::Error;
 
+pub mod clipboard;
 pub mod crypto;
 pub mod filesystem;
 pub mod ipc;
@@ -15,6 +16,14 @@ pub mod locking;
 pub mod platform;
 pub mod process;
 pub mod storage;
+
+#[cfg(test)]
+mod credential_integration_test;
+mod database_format_tests;
+#[cfg(test)]
+mod legacy_format_fixture_tests;
+#[cfg(test)]
+mod onboarding_integration_test;
 
 /// Fail-closed infrastructure error boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

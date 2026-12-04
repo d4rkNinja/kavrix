@@ -9,7 +9,9 @@ Users need one clear credential model for simple secrets and rich multi-field cr
 
 ## Existing implementation status
 
-Legacy 0.3.4 ships flat v2 credentials and structured context/service/item records with typed fields, notes, tags schema support, expiry/rotation metadata, bounded snapshots, and canonical references. It does not provide the simplified user-facing credential/folder model. The Rust scaffold has command/service boundaries but no real credential workflow.
+Legacy 0.3.4 ships flat v2 credentials and structured context/service/item records with typed fields, notes, tags schema support, expiry/rotation metadata, bounded snapshots, and canonical references. It does not provide the simplified user-facing credential/folder model.
+
+Rust: `CredentialService` (`src/modules/credential/`) implements the credential workflow end to end — create/list/show/reveal/copy/update/rename/duplicate/remove, field add/list/get/edit/remove/reorder, the 16-template built-in registry with draft validation, masked-update semantics, reveal/copy policy enforcement, and structured `context/service/item` reference resolution. All three interfaces are wired: CLI leaf adapters (`src/commands/support/credential_ops.rs`, including legacy `item`/`field`/`context`/`service`-flag compatibility), a Ratatui TUI (`src/presentation/tui/`, `kavrix tui`), and the desktop credentials workspace (`credential_*` IPC + `desktop/frontend/src/features/credentials/`). Deferred within this family: notes (`KAV-CRED-010`), history/restore (`KAV-CRED-012`), `context *`/`service *` management routes, `stats`, optional folders (`KAV-CRED-008`), and user-defined template persistence (typed `TEMPLATE_UNSUPPORTED`). Verification is macOS-engine integration plus full gate sweep only; see the feature catalog for evidence scope.
 
 ## Proposed improvements
 

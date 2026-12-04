@@ -1,6 +1,7 @@
 ---
 name: qa-agent
-description: Contract, regression, integration, security, migration, and platform testing
+description: Lightweight focused contract, regression, integration, migration, and platform test tasks
+model: swe-2-flash-medium
 ---
 
 # Contract, regression, integration, security testing

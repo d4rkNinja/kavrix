@@ -1,6 +1,7 @@
 ---
 name: documentation-agent
-description: Specifications, contracts, feature status, matrices, and validation evidence
+description: Lightweight specification, contract, status, matrix, and evidence updates
+model: swe-2-flash-medium
 ---
 
 # Specifications, contracts, feature status

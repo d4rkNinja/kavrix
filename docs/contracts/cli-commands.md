@@ -42,6 +42,8 @@ kavrix desktop
 
 These are proposals, not implemented contracts. Each must map to a legacy-compatible operation or be recorded as a deliberate enhancement. Advanced legacy namespaces remain available.
 
+Current implementation note (2026-12-04): the credential-surface subset of this proposal is now implemented — `kavrix add|get|ls|list|edit|remove|rm|mv|has|view`, `kavrix credential create|list|show|edit|rename|duplicate|remove` plus `credential field add|list|get|edit|remove`, `kavrix template list|show|validate` with typed-unsupported `create|edit|duplicate|remove`, hidden `kavrix vault list|status`, and structured `item`/`field` adapters all dispatch to `CredentialService` via the stdin-frame contract. `kavrix init`, `frames`, `tui`, and `desktop` are implemented; `folder`, `policy`, `grant`, `run`, `agent`, `session`, `activity`, `backup`, `import`, `export`, `doctor`, `status`, `key`, `recovery`, `context`, `service`, `note`, `db`, `generate`, `stats`, and credential history/snapshot/generate-into routes still delegate to the fail-closed `UNIMPLEMENTED` path. Evidence is compile/unit-level; no interactive PTY or cross-interface parity evidence exists yet.
+
 ## Input/output contract
 
 - Secrets never appear in argv.

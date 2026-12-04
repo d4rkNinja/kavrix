@@ -5,22 +5,26 @@ use clap::Command;
 pub(crate) const SPEC: crate::commands::support::CommandSpec =
     crate::commands::support::CommandSpec {
         name: "list",
-        about: "List the notes on one item, without their content.",
+        about: "List secure-note metadata.",
         hidden: false,
-        positionals: &[crate::commands::support::PositionalSpec::required("item")],
+        positionals: &[],
         templates: &[crate::commands::support::OptionTemplate::StructuredDatabase],
         options: &[
-            crate::commands::support::required_value(
-                "context",
-                "context",
-                "name",
-                "Project context name.",
+            crate::commands::support::value(
+                "credential",
+                "credential",
+                "credential",
+                "List notes attached to this credential.",
             ),
-            crate::commands::support::required_value(
-                "service",
-                "service",
-                "name",
-                "Service/group name.",
+            crate::commands::support::value("folder", "folder", "folder", "Filter by folder."),
+            crate::commands::support::repeated_value("tag", "tag", "tag", "Repeatable tag filter."),
+            crate::commands::support::flag("pinned", "pinned", "Show pinned notes only."),
+            crate::commands::support::value("query", "query", "text", "Search note titles."),
+            crate::commands::support::value("limit", "limit", "count", "Maximum notes to display."),
+            crate::commands::support::flag(
+                "include-archived",
+                "include-archived",
+                "Include archived notes.",
             ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
         ],

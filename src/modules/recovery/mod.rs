@@ -2,4 +2,6 @@
 
 mod service;
 
+pub mod kit;
+
 pub(crate) use service::RecoveryService;

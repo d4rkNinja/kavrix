@@ -51,6 +51,7 @@ def require_files() -> None:
                 "testing-rules",
                 "documentation-rules",
                 "release-rules",
+                "agent-orchestration-rules",
             ]
         )
     ]
@@ -170,6 +171,7 @@ def require_files() -> None:
     expected += [f".devin/skills/{name}/SKILL.md" for name in skill_names]
     role_names = [
         "orchestrator",
+        "heavy-task-agent",
         "product-agent",
         "architecture-agent",
         "rust-agent",

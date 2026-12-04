@@ -1,6 +1,7 @@
 ---
 name: architecture-agent
-description: Module boundaries, contracts, architectural decisions, and dependency direction
+description: Lightweight module-boundary, contract, and dependency-direction tasks
+model: swe-2-flash-medium
 ---
 
 # Module boundaries, contracts, architectural decisions

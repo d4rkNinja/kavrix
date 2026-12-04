@@ -33,6 +33,29 @@ pub fn is_terminal_safe_text(value: &str) -> bool {
     })
 }
 
+/// Maximum database/vault revision accepted by the legacy numeric schema
+/// (`Number.MAX_SAFE_INTEGER`).
+pub const MAX_LEGACY_SAFE_REVISION: u64 = 9_007_199_254_740_991;
+
+/// Legacy opaque identifier shape: 1-128 characters, ASCII alphanumeric first,
+/// then ASCII alphanumeric or `.`/`_`/`~`/`-`.
+#[must_use]
+pub fn is_legacy_opaque_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[1..]
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'.' | b'_' | b'~' | b'-'))
+}
+
+/// Legacy database/vault AAD strings are printable non-space ASCII.
+#[must_use]
+pub fn is_legacy_aad_ascii(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{validate_environment_name, validate_policy_command_name};

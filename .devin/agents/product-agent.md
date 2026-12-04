@@ -1,6 +1,7 @@
 ---
 name: product-agent
-description: Feature specifications, terminology, user workflows, and progressive disclosure
+description: Lightweight feature specification, terminology, workflow, and progressive-disclosure tasks
+model: swe-2-flash-medium
 ---
 
 # Feature specifications, terminology, user workflows

@@ -1,0 +1,263 @@
+import { useCallback, useEffect, useState } from "react"
+import { Copy, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react"
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import type { CredentialDetails } from "@/features/credentials/contracts"
+import type { NoteMetadata, NoteService } from "../contracts"
+import { MarkdownPreview } from "./MarkdownPreview"
+import { NoteEditorDialog } from "./NoteEditorDialog"
+
+type PendingAction =
+  | { kind: "reveal" | "copy" | "remove"; note: NoteMetadata }
+  | null
+
+/**
+ * Credential-attached notes section. Uses the same shared note service and
+ * editor as standalone notes; attached notes inherit the credential's
+ * organization, so folder/tag controls stay inside the shared engine.
+ */
+export function AttachedNotes({
+  credential,
+  service,
+}: {
+  credential: CredentialDetails
+  service: NoteService
+}) {
+  const [notes, setNotes] = useState<NoteMetadata[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [viewing, setViewing] = useState<NoteMetadata | null>(null)
+  const [editing, setEditing] = useState<NoteMetadata | null>(null)
+  const [editingContent, setEditingContent] = useState("")
+  const [revealed, setRevealed] = useState<{ noteId: string; content: string } | null>(null)
+  const [pending, setPending] = useState<PendingAction>(null)
+  const credentialRef = { id: credential.id }
+
+  const refresh = useCallback(async () => {
+    try {
+      const rows = await service.listForCredential(credentialRef)
+      setNotes(rows)
+      setError(null)
+      if (viewing) {
+        const current = rows.find((note) => note.id === viewing.id)
+        if (!current) {
+          setViewing(null)
+          setRevealed(null)
+        } else {
+          setViewing(current)
+        }
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Attached notes could not be loaded.")
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [credential.id, service])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  useEffect(() => {
+    if (!revealed) return
+    const timeout = window.setTimeout(() => setRevealed(null), 60_000)
+    return () => window.clearTimeout(timeout)
+  }, [revealed])
+
+  async function performPending() {
+    if (!pending) return
+    const action = pending
+    setPending(null)
+    setError(null)
+    try {
+      if (action.kind === "reveal") {
+        const content = await service.reveal({
+          reference: action.note.id,
+          credential: credentialRef,
+          confirmed: true,
+        })
+        setRevealed({ noteId: action.note.id, content })
+      } else if (action.kind === "copy") {
+        await service.copy({
+          reference: action.note.id,
+          credential: credentialRef,
+          confirmed: true,
+          autoClearSeconds: 45,
+        })
+      } else {
+        await service.remove({
+          reference: action.note.id,
+          credential: credentialRef,
+          expectedRevision: action.note.revision,
+          confirmed: true,
+        })
+        if (viewing?.id === action.note.id) {
+          setViewing(null)
+          setRevealed(null)
+        }
+        await refresh()
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The note action failed.")
+    }
+  }
+
+  async function togglePin(note: NoteMetadata) {
+    setError(null)
+    try {
+      if (note.pinned) await service.unpin({ reference: note.id, credential: credentialRef })
+      else await service.pin({ reference: note.id, credential: credentialRef })
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The pin state could not be changed.")
+    }
+  }
+
+  async function openEditor(note: NoteMetadata) {
+    setError(null)
+    try {
+      const content =
+        revealed?.noteId === note.id
+          ? revealed.content
+          : await service.reveal({ reference: note.id, credential: credentialRef, confirmed: true })
+      setEditing(note)
+      setEditingContent(content)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Note content could not be authorized for editing.")
+    }
+  }
+
+  const shownContent = viewing && revealed?.noteId === viewing.id ? revealed.content : null
+
+  return (
+    <section className="border-t px-4 py-3">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="text-sm font-medium">Notes <span className="text-muted-foreground">{notes.length}</span></h3>
+        <Button type="button" variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
+          <Plus className="size-4" /> Add Note
+        </Button>
+      </div>
+      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {notes.length === 0 && !error ? <p className="text-sm text-muted-foreground">No notes are attached to this credential.</p> : null}
+      <div className="grid gap-1">
+        {notes.map((note) => (
+          <div key={note.id} className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
+            {note.pinned ? <Pin className="size-3.5 shrink-0" /> : null}
+            <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => { setViewing(note); if (revealed?.noteId !== note.id) setRevealed(null) }}>
+              {note.title}
+            </button>
+            {note.sensitivity === "sensitive" ? <Badge variant="destructive">sensitive</Badge> : null}
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setViewing(note); if (revealed?.noteId !== note.id) setRevealed(null) }}>Open</Button>
+          </div>
+        ))}
+      </div>
+
+      <NoteEditorDialog
+        open={createOpen}
+        service={service}
+        credential={credentialRef}
+        onClose={() => setCreateOpen(false)}
+        onSaved={() => void refresh()}
+      />
+      <NoteEditorDialog
+        open={editing !== null}
+        service={service}
+        existing={editing}
+        initialContent={editingContent}
+        credential={credentialRef}
+        onClose={() => setEditing(null)}
+        onSaved={() => void refresh()}
+      />
+
+      <Dialog open={viewing !== null && editing === null} onOpenChange={(next) => { if (!next) { setViewing(null); setRevealed(null) } }}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{viewing?.title}</DialogTitle>
+            <DialogDescription>
+              Attached to this credential · updated {viewing?.updatedAt} · revision {viewing?.revision}
+            </DialogDescription>
+          </DialogHeader>
+          {viewing ? (
+            <div className="grid max-h-[60vh] gap-3 overflow-y-auto">
+              <div className="flex flex-wrap gap-1">
+                <Badge variant={viewing.sensitivity === "sensitive" ? "destructive" : "secondary"}>{viewing.sensitivity}</Badge>
+                <Badge variant="outline">{viewing.format}</Badge>
+                {viewing.pinned ? <Badge variant="secondary">pinned</Badge> : null}
+              </div>
+              {shownContent === null ? (
+                <div className="rounded-lg border border-dashed p-6 text-center">
+                  <p className="mb-3 text-sm text-muted-foreground">
+                    Note content is hidden. Reveal it only when needed.
+                  </p>
+                  <Button type="button" onClick={() => setPending({ kind: "reveal", note: viewing })}>Reveal content</Button>
+                </div>
+              ) : viewing.format === "markdown" ? (
+                <div className="rounded-lg border p-3"><MarkdownPreview content={shownContent} /></div>
+              ) : (
+                <pre className="whitespace-pre-wrap rounded-lg border p-3 text-sm leading-6">{shownContent}</pre>
+              )}
+            </div>
+          ) : null}
+          <DialogFooter className="flex-wrap">
+            {viewing ? (
+              <>
+                <Button type="button" variant="outline" size="sm" onClick={() => void togglePin(viewing)}>
+                  {viewing.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+                  {viewing.pinned ? "Unpin" : "Pin"}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => void openEditor(viewing)}>
+                  <Pencil className="size-4" /> Edit
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => setPending({ kind: "copy", note: viewing })}>
+                  <Copy className="size-4" /> Copy
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => setPending({ kind: "remove", note: viewing })}>
+                  <Trash2 className="size-4" /> Remove
+                </Button>
+              </>
+            ) : null}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={pending !== null} onOpenChange={(next) => { if (!next) setPending(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {pending?.kind === "reveal" ? "Reveal secure note?" : pending?.kind === "copy" ? "Copy secure note?" : "Remove secure note?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pending?.kind === "reveal"
+                ? "Plaintext will be shown in this window and cleared from view after a short interval."
+                : pending?.kind === "copy"
+                  ? "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."
+                  : "The note will be archived inside the encrypted vault. This destructive action requires explicit confirmation."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void performPending()}>Continue</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
+  )
+}

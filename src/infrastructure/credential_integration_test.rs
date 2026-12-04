@@ -1,0 +1,1468 @@
+//! End-to-end credential-engine tests over the concrete protected file store.
+//! Test secrets are synthetic and all artifacts stay under
+//! `target/kavrix-test-tmp/` and are removed at test end.
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::infrastructure::crypto::RustCryptoPrimitives;
+    use crate::infrastructure::filesystem::LocalProtectedFileSystem;
+    use crate::infrastructure::storage::LocalDatabaseStoreFactory;
+    use crate::modules::credential::domain::CredentialError;
+    use crate::modules::credential::domain::{
+        CredentialFieldType, CredentialSort, FieldValueInput, MaskedUpdate, SortDirection,
+        TagMatch, ValidationConstraints,
+    };
+    use crate::modules::credential::service::{
+        AddFieldRequest, CreateCredentialRequest, CredentialReference, CredentialService,
+        DuplicateCredentialRequest, FieldValueUpdate, ListCredentialsRequest,
+        RemoveCredentialRequest, RemoveFieldRequest, RenameCredentialRequest, ReorderFieldsRequest,
+        RevealFieldRequest, RevealedFieldValue, TemplateValueInput, UnlockRequest,
+        UpdateCredentialRequest, UpdateCustomFieldLabelRequest, UpdateFieldRequest,
+    };
+    use crate::modules::credential::templates::validate_builtin_templates;
+    use crate::modules::onboarding::service::{
+        InitializationRequest, NeverCancelled, OnboardingEngine, StorageSelection,
+    };
+    use crate::security::secrets::SecretString;
+
+    fn test_dir() -> std::path::PathBuf {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let unique = format!(
+            "cred-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos()),
+            NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("kavrix-test-tmp")
+            .join(unique);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        dir
+    }
+
+    struct Fixture {
+        dir: std::path::PathBuf,
+        service: Arc<CredentialService>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = test_dir();
+            let crypto = Arc::new(RustCryptoPrimitives::new());
+            let fs = Arc::new(LocalProtectedFileSystem::new());
+            let stores = Arc::new(LocalDatabaseStoreFactory::new());
+            let clock = Arc::new(crate::core::types::time::SystemClock);
+            let locking = crate::infrastructure::locking::LocalLocking::new();
+            let engine = OnboardingEngine {
+                crypto: crypto.as_ref(),
+                fs: fs.as_ref(),
+                locking: &locking,
+                stores: stores.as_ref(),
+                clock: clock.as_ref(),
+            };
+            let request = InitializationRequest {
+                profile_id: None,
+                storage: StorageSelection::File {
+                    data_file: dir.join("kavrix.vault").to_string_lossy().into_owned(),
+                },
+                key_file: dir.join("kavrix.key").to_string_lossy().into_owned(),
+                recovery_file: dir.join("kavrix.recovery").to_string_lossy().into_owned(),
+                vault_name: "Personal".into(),
+                master_passphrase: SecretString::new("owner-passphrase-16+".to_string()),
+                master_passphrase_confirmation: SecretString::new(
+                    "owner-passphrase-16+".to_string(),
+                ),
+                recovery_passphrase: SecretString::new("recovery-passphrase-16+".to_string()),
+                recovery_passphrase_confirmation: SecretString::new(
+                    "recovery-passphrase-16+".to_string(),
+                ),
+                mongo_uri: None,
+                config_dir: Some(dir.join("config").to_string_lossy().into_owned()),
+            };
+            engine
+                .onboarding_initialize(&request, &NeverCancelled, None)
+                .expect("initialization must succeed");
+            let service = Arc::new(CredentialService::new(crypto, fs, stores, clock));
+            service
+                .unlock(&UnlockRequest {
+                    passphrase: SecretString::new("owner-passphrase-16+".to_string()),
+                    profile_id: None,
+                    config_dir: Some(dir.join("config").to_string_lossy().into_owned()),
+                    vault_id: None,
+                    mongo_uri: None,
+                    allow_insecure_transport: false,
+                })
+                .expect("unlock must succeed");
+            Self { dir, service }
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = self
+                .dir
+                .exists()
+                .then(|| std::fs::remove_dir_all(&self.dir));
+        }
+    }
+
+    fn login_create(name: &str, password: &str) -> CreateCredentialRequest {
+        CreateCredentialRequest {
+            vault_id: None,
+            template_id: "login".into(),
+            name: name.into(),
+            description: Some("synthetic test login".into()),
+            folder: None,
+            tags: vec!["test".into()],
+            expires_at: None,
+            rotation_interval_days: None,
+            template_values: vec![
+                TemplateValueInput {
+                    key: "username".into(),
+                    value: FieldValueInput::Text("alice@example.test".into()),
+                },
+                TemplateValueInput {
+                    key: "password".into(),
+                    value: FieldValueInput::Secret(SecretString::new(password.to_owned())),
+                },
+            ],
+            custom_fields: vec![],
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn file_store_credential_crud_reveal_and_revision_guards() {
+        validate_builtin_templates().expect("template registry");
+        let fixture = Fixture::new();
+        assert!(!fixture.service.status().expect("status").locked);
+
+        let created = fixture
+            .service
+            .create_credential(login_create("example-login", "synthetic-password"))
+            .expect("create credential");
+        assert_eq!(created.credential_revision, 0);
+        assert!(created.vault_revision > 0);
+
+        let reference = CredentialReference::Id(created.credential_id.clone());
+        let details = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("details");
+        assert_eq!(details.name, "example-login");
+        assert_eq!(details.template_id.as_str(), "login");
+        assert!(details.fields.iter().all(|field| !matches!(field.value_state, crate::modules::credential::domain::FieldValueState::Present { redacted: false, .. } if field.sensitive)));
+        let debug = format!("{details:?}");
+        assert!(!debug.contains("synthetic-password"));
+
+        let duplicate = fixture
+            .service
+            .create_credential(login_create("example-login", "other"));
+        assert!(matches!(duplicate, Err(CredentialError::DuplicateName)));
+
+        let page = fixture
+            .service
+            .list_credentials(&ListCredentialsRequest {
+                vault_id: None,
+                query: Some("example".into()),
+                template_id: Some("login".into()),
+                tags: vec!["test".into()],
+                tag_match: TagMatch::All,
+                without_tags: false,
+                folder: None,
+                unfiled: false,
+                include_descendants: false,
+                include_removed: false,
+                sort: CredentialSort::Name,
+                direction: SortDirection::Ascending,
+                offset: 0,
+                limit: 10,
+            })
+            .expect("list");
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].name, "example-login");
+
+        let denied = fixture.service.reveal_field(&RevealFieldRequest {
+            vault_id: None,
+            reference: reference.clone(),
+            field_key: "password".into(),
+            confirmed: false,
+        });
+        assert!(matches!(denied, Err(CredentialError::ConfirmationRequired)));
+        let revealed = fixture
+            .service
+            .reveal_field(&RevealFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                field_key: "password".into(),
+                confirmed: true,
+            })
+            .expect("confirmed reveal");
+        match revealed {
+            RevealedFieldValue::Secret(secret) => {
+                assert_eq!(secret.expose_secret(), "synthetic-password");
+            }
+            _ => panic!("password must reveal as a secret scalar"),
+        }
+
+        let stale = fixture.service.update_credential(UpdateCredentialRequest {
+            vault_id: None,
+            reference: reference.clone(),
+            expected_revision: 99,
+            name: MaskedUpdate::Keep,
+            description: MaskedUpdate::Keep,
+            tags: MaskedUpdate::Keep,
+            expires_at: MaskedUpdate::Keep,
+            rotation_interval_days: MaskedUpdate::Keep,
+            field_updates: vec![],
+        });
+        assert!(matches!(stale, Err(CredentialError::Conflict)));
+
+        let updated = fixture
+            .service
+            .update_credential(UpdateCredentialRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 0,
+                name: MaskedUpdate::Keep,
+                description: MaskedUpdate::Clear,
+                tags: MaskedUpdate::Keep,
+                expires_at: MaskedUpdate::Keep,
+                rotation_interval_days: MaskedUpdate::Keep,
+                field_updates: vec![FieldValueUpdate {
+                    key: "password".into(),
+                    value: MaskedUpdate::Replace(FieldValueInput::Secret(SecretString::new(
+                        "replacement-password".to_owned(),
+                    ))),
+                }],
+            })
+            .expect("masked replace update");
+        assert_eq!(updated.credential_revision, 1);
+        let revealed = fixture
+            .service
+            .reveal_field(&RevealFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                field_key: "password".into(),
+                confirmed: true,
+            })
+            .expect("replacement reveal");
+        match revealed {
+            RevealedFieldValue::Secret(secret) => {
+                assert_eq!(secret.expose_secret(), "replacement-password");
+            }
+            _ => panic!("password must remain a secret scalar"),
+        }
+
+        let renamed = fixture
+            .service
+            .rename_credential(RenameCredentialRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 1,
+                new_name: "renamed-login".into(),
+            })
+            .expect("rename");
+        assert_eq!(renamed.credential_revision, 2);
+
+        let unauthorized_duplicate =
+            fixture
+                .service
+                .duplicate_credential(&DuplicateCredentialRequest {
+                    vault_id: None,
+                    reference: reference.clone(),
+                    new_name: "copied-login".into(),
+                    explicitly_authorized: false,
+                });
+        assert!(matches!(
+            unauthorized_duplicate,
+            Err(CredentialError::AuthorizationDenied)
+        ));
+        let copy = fixture
+            .service
+            .duplicate_credential(&DuplicateCredentialRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                new_name: "copied-login".into(),
+                explicitly_authorized: true,
+            })
+            .expect("authorized duplicate");
+        assert_ne!(copy.credential_id, created.credential_id);
+
+        let remove_without_confirmation =
+            fixture.service.remove_credential(&RemoveCredentialRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 2,
+                confirmation_name: "wrong-name".into(),
+            });
+        assert!(matches!(
+            remove_without_confirmation,
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        let removed = fixture
+            .service
+            .remove_credential(&RemoveCredentialRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 2,
+                confirmation_name: "renamed-login".into(),
+            })
+            .expect("confirmed remove");
+        assert_eq!(removed.credential_revision, 3);
+        assert!(matches!(
+            fixture.service.get_credential_metadata(None, &reference),
+            Err(CredentialError::NotFound)
+        ));
+
+        fixture.service.lock().expect("lock");
+        assert!(fixture.service.status().expect("locked status").locked);
+        assert!(matches!(
+            fixture.service.list_credentials(&ListCredentialsRequest {
+                vault_id: None,
+                query: None,
+                template_id: None,
+                tags: vec![],
+                tag_match: TagMatch::All,
+                without_tags: false,
+                folder: None,
+                unfiled: false,
+                include_descendants: false,
+                include_removed: false,
+                sort: CredentialSort::Name,
+                direction: SortDirection::Ascending,
+                offset: 0,
+                limit: 10,
+            }),
+            Err(CredentialError::Locked)
+        ));
+    }
+
+    #[test]
+    fn collection_field_types_and_custom_fields_round_trip_redacted() {
+        let fixture = Fixture::new();
+        let created = fixture
+            .service
+            .create_credential(CreateCredentialRequest {
+                vault_id: None,
+                template_id: "environment-variables".into(),
+                name: "application-env".into(),
+                description: None,
+                folder: None,
+                tags: vec![],
+                expires_at: None,
+                rotation_interval_days: None,
+                template_values: vec![TemplateValueInput {
+                    key: "variables".into(),
+                    value: FieldValueInput::EnvironmentMap(vec![
+                        crate::modules::credential::domain::EnvironmentMapEntryInput {
+                            key: "APP_TOKEN".into(),
+                            value: crate::modules::credential::domain::EnvironmentMapValueInput::Secret(
+                                SecretString::new("synthetic-token".to_owned()),
+                            ),
+                        },
+                    ]),
+                }],
+                custom_fields: vec![crate::modules::credential::service::CustomFieldInput {
+                    key: "notes".into(),
+                    label: "Notes".into(),
+                    description: None,
+                    field_type: CredentialFieldType::MultilineText,
+                    required: false,
+                    repeatable: false,
+                    sensitive: Some(false),
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::Text("line one\nline two".into())),
+                }],
+            })
+            .expect("create env credential");
+        let reference = CredentialReference::Id(created.credential_id);
+        let details = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("details");
+        assert!(
+            details
+                .fields
+                .iter()
+                .any(|field| field.key.as_str() == "notes")
+        );
+        let revealed = fixture
+            .service
+            .reveal_field(&RevealFieldRequest {
+                vault_id: None,
+                reference,
+                field_key: "variables".into(),
+                confirmed: true,
+            })
+            .expect("reveal environment map");
+        match revealed {
+            RevealedFieldValue::EnvironmentMap(entries) => {
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].key, "APP_TOKEN");
+            }
+            _ => panic!("environment map must retain its typed shape"),
+        }
+    }
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn field_lifecycle_reorder_cross_vault_and_corruption_fail_closed() {
+        let fixture = Fixture::new();
+        let created = fixture
+            .service
+            .create_credential(CreateCredentialRequest {
+                vault_id: None,
+                template_id: "generic-secret".into(),
+                name: "field-lifecycle".into(),
+                description: None,
+                folder: None,
+                tags: vec![],
+                expires_at: None,
+                rotation_interval_days: None,
+                template_values: vec![TemplateValueInput {
+                    key: "value".into(),
+                    value: FieldValueInput::Secret(SecretString::new(
+                        "synthetic-secret".to_owned(),
+                    )),
+                }],
+                custom_fields: vec![],
+            })
+            .expect("create");
+        let reference = CredentialReference::Id(created.credential_id.clone());
+
+        let added = fixture
+            .service
+            .add_field(AddFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 0,
+                field: crate::modules::credential::service::CustomFieldInput {
+                    key: "api_token".into(),
+                    label: "API token".into(),
+                    description: None,
+                    field_type: CredentialFieldType::ApiKey,
+                    required: false,
+                    repeatable: false,
+                    sensitive: None,
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::Secret(SecretString::new(
+                        "synthetic-api-token".to_owned(),
+                    ))),
+                },
+            })
+            .expect("add custom field");
+        assert_eq!(added.credential_revision, 1);
+        let before_relabel = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("details before relabel");
+        let original_field_id = before_relabel
+            .fields
+            .iter()
+            .find(|field| field.key.as_str() == "api_token")
+            .expect("custom field before relabel")
+            .id
+            .clone();
+
+        let relabeled = fixture
+            .service
+            .update_custom_field_label(&UpdateCustomFieldLabelRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 1,
+                field_key: "api_token".into(),
+                new_label: "Secondary API token".into(),
+            })
+            .expect("relabel custom field");
+        assert_eq!(relabeled.credential_revision, 2);
+        let relabeled_details = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("details after relabel");
+        let relabeled_field = relabeled_details
+            .fields
+            .iter()
+            .find(|field| field.key.as_str() == "api_token")
+            .expect("custom field after relabel");
+        assert_eq!(relabeled_field.id, original_field_id);
+        assert_eq!(relabeled_field.label, "Secondary API token");
+        assert!(matches!(
+            fixture
+                .service
+                .update_custom_field_label(&UpdateCustomFieldLabelRequest {
+                    vault_id: None,
+                    reference: reference.clone(),
+                    expected_revision: 2,
+                    field_key: "value".into(),
+                    new_label: "Template relabel".into(),
+                }),
+            Err(CredentialError::Unsupported)
+        ));
+
+        let cleared = fixture
+            .service
+            .update_field(UpdateFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 2,
+                field_key: "api_token".into(),
+                value: MaskedUpdate::Clear,
+            })
+            .expect("clear optional custom field");
+        assert_eq!(cleared.credential_revision, 3);
+        let details = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("details after clear");
+        let field = details
+            .fields
+            .iter()
+            .find(|field| field.key.as_str() == "api_token")
+            .expect("field remains after clear");
+        assert_eq!(
+            field.value_state,
+            crate::modules::credential::domain::FieldValueState::Empty
+        );
+        let empty_reveal = fixture
+            .service
+            .reveal_field(&RevealFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                field_key: "api_token".into(),
+                confirmed: true,
+            })
+            .expect("explicit empty state remains revealable as empty");
+        assert!(matches!(empty_reveal, RevealedFieldValue::Empty));
+
+        let removed = fixture
+            .service
+            .remove_field(&RemoveFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 3,
+                field_key: "api_token".into(),
+                confirmed: true,
+            })
+            .expect("remove custom field");
+        assert_eq!(removed.credential_revision, 4);
+        let details = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("details after remove");
+        assert!(
+            !details
+                .fields
+                .iter()
+                .any(|field| field.key.as_str() == "api_token")
+        );
+
+        let reordered = fixture
+            .service
+            .reorder_fields(&ReorderFieldsRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 4,
+                ordered_keys: vec!["notes".into(), "value".into()],
+            })
+            .expect("reorder active fields");
+        assert_eq!(reordered.credential_revision, 5);
+        let details = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("details after reorder");
+        let keys = details
+            .fields
+            .iter()
+            .map(|field| field.key.as_str().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, vec!["notes", "value"]);
+
+        let foreign_vault = "vault_00000000-0000-4000-8000-000000000000";
+        assert!(matches!(
+            fixture
+                .service
+                .get_credential_details(Some(foreign_vault), &reference),
+            Err(CredentialError::CrossVault)
+        ));
+        assert!(matches!(
+            fixture.service.create_template(),
+            Err(CredentialError::UnsupportedTemplatePersistence)
+        ));
+        assert!(matches!(
+            fixture.service.update_template(),
+            Err(CredentialError::UnsupportedTemplatePersistence)
+        ));
+        assert!(matches!(
+            fixture.service.remove_template(),
+            Err(CredentialError::UnsupportedTemplatePersistence)
+        ));
+
+        let mut invalid_create = login_create("invalid-expiration", "synthetic-password");
+        invalid_create.expires_at = Some("not-a-timestamp".into());
+        assert!(matches!(
+            fixture.service.create_credential(invalid_create),
+            Err(CredentialError::Validation(_))
+        ));
+
+        // Corrupt the protected container after unlocking. Every subsequent
+        // operation must fail closed; no error may carry plaintext and no
+        // partial credential projection may be returned.
+        let data_file = fixture.dir.join("kavrix.vault");
+        let mut bytes = std::fs::read(&data_file).expect("read container");
+        let midpoint = bytes.len() / 2;
+        bytes[midpoint] ^= 0x01;
+        std::fs::write(&data_file, bytes).expect("write corrupted container");
+        assert!(
+            fixture
+                .service
+                .get_credential_details(None, &reference)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn create_rejects_active_field_count_bound_before_write() {
+        let fixture = Fixture::new();
+        let custom_fields = (0..99)
+            .map(
+                |index| crate::modules::credential::service::CustomFieldInput {
+                    key: format!("field_{index}"),
+                    label: format!("Field {index}"),
+                    description: None,
+                    field_type: CredentialFieldType::Text,
+                    required: false,
+                    repeatable: false,
+                    sensitive: Some(false),
+                    validation: ValidationConstraints::default(),
+                    value: None,
+                },
+            )
+            .collect::<Vec<_>>();
+        let result = fixture.service.create_credential(CreateCredentialRequest {
+            vault_id: None,
+            template_id: "generic-secret".into(),
+            name: "too-many-fields".into(),
+            description: None,
+            folder: None,
+            tags: vec![],
+            expires_at: None,
+            rotation_interval_days: None,
+            template_values: vec![TemplateValueInput {
+                key: "value".into(),
+                value: FieldValueInput::Secret(SecretString::new("synthetic-secret".to_owned())),
+            }],
+            custom_fields,
+        });
+        assert!(matches!(result, Err(CredentialError::Validation(_))));
+        let page = fixture
+            .service
+            .list_credentials(&ListCredentialsRequest {
+                vault_id: None,
+                query: None,
+                template_id: None,
+                tags: vec![],
+                tag_match: TagMatch::All,
+                without_tags: false,
+                folder: None,
+                unfiled: false,
+                include_descendants: false,
+                include_removed: false,
+                sort: CredentialSort::Name,
+                direction: SortDirection::Ascending,
+                offset: 0,
+                limit: 10,
+            })
+            .expect("list after rejected create");
+        assert_eq!(page.total, 0);
+    }
+
+    struct RecordingClipboard {
+        copied: std::sync::Mutex<Option<SecretString>>,
+    }
+
+    impl crate::modules::credential::clipboard::ClipboardPort for RecordingClipboard {
+        fn copy_text(
+            &self,
+            text: &SecretString,
+            clear_after_seconds: Option<u64>,
+        ) -> Result<(), CredentialError> {
+            let _ = clear_after_seconds;
+            *self.copied.lock().expect("clipboard lock") = Some(text.clone_secret());
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn template_detail_draft_check_vaults_copy_and_structured_paths() {
+        let fixture = Fixture::new();
+
+        // Built-in template detail is secret-free schema for dynamic forms.
+        let detail = fixture
+            .service
+            .template_details("login")
+            .expect("login template detail");
+        assert_eq!(detail.id, "login");
+        assert_ne!(detail.fields, []);
+        assert!(
+            detail
+                .fields
+                .iter()
+                .any(|field| field.key == "password" && field.required && field.sensitive)
+        );
+        assert!(matches!(
+            fixture.service.template_details("does-not-exist"),
+            Err(CredentialError::NotFound)
+        ));
+        let database_detail = fixture
+            .service
+            .template_details("database")
+            .expect("database template detail");
+        let port_schema = database_detail
+            .fields
+            .iter()
+            .find(|field| field.key == "port")
+            .expect("database port schema");
+        assert_eq!(port_schema.validation.minimum, Some(1.0));
+        assert_eq!(port_schema.validation.maximum, Some(65_535.0));
+        let invalid_port_draft = fixture.service.validate_template_draft(
+            crate::modules::credential::service::TemplateDraftRequest {
+                template_id: "database".into(),
+                name: Some("invalid-port".into()),
+                values: vec![
+                    TemplateValueInput {
+                        key: "host".into(),
+                        value: FieldValueInput::Text("db.internal".into()),
+                    },
+                    TemplateValueInput {
+                        key: "port".into(),
+                        value: FieldValueInput::Number(70_000.0),
+                    },
+                ],
+                custom_fields: vec![],
+            },
+        );
+        assert!(!invalid_port_draft.valid);
+        assert!(
+            invalid_port_draft
+                .issues
+                .iter()
+                .any(|issue| issue.field == "port" && issue.code == "INVALID_VALUE")
+        );
+
+        // Side-effect-free draft validation aggregates sanitized findings.
+        let invalid_draft = fixture.service.validate_template_draft(
+            crate::modules::credential::service::TemplateDraftRequest {
+                template_id: "login".into(),
+                name: Some("  ".into()),
+                values: vec![
+                    TemplateValueInput {
+                        key: "username".into(),
+                        value: FieldValueInput::Text("alice@example.test".into()),
+                    },
+                    TemplateValueInput {
+                        key: "not-a-field".into(),
+                        value: FieldValueInput::Text("x".into()),
+                    },
+                ],
+                custom_fields: vec![],
+            },
+        );
+        assert!(!invalid_draft.valid);
+        assert!(
+            invalid_draft
+                .issues
+                .iter()
+                .any(|issue| issue.code == "INVALID_NAME")
+        );
+        assert!(
+            invalid_draft
+                .issues
+                .iter()
+                .any(|issue| issue.code == "UNKNOWN_TEMPLATE_FIELD")
+        );
+        assert!(
+            invalid_draft
+                .issues
+                .iter()
+                .any(|issue| issue.code == "REQUIRED_FIELD_MISSING")
+        );
+        let debug = format!("{invalid_draft:?}");
+        assert!(!debug.contains("alice@example.test"));
+
+        let valid_draft = fixture.service.validate_template_draft(
+            crate::modules::credential::service::TemplateDraftRequest {
+                template_id: "login".into(),
+                name: Some("draft-login".into()),
+                values: vec![
+                    TemplateValueInput {
+                        key: "username".into(),
+                        value: FieldValueInput::Text("alice@example.test".into()),
+                    },
+                    TemplateValueInput {
+                        key: "password".into(),
+                        value: FieldValueInput::Secret(SecretString::new(
+                            "synthetic-password".to_owned(),
+                        )),
+                    },
+                ],
+                custom_fields: vec![],
+            },
+        );
+        assert!(valid_draft.valid);
+        let empty_custom_draft = fixture.service.validate_template_draft(
+            crate::modules::credential::service::TemplateDraftRequest {
+                template_id: "custom".into(),
+                name: Some("custom-draft".into()),
+                values: vec![],
+                custom_fields: vec![],
+            },
+        );
+        assert!(!empty_custom_draft.valid);
+        assert!(
+            empty_custom_draft
+                .issues
+                .iter()
+                .any(|issue| issue.code == "REQUIRED_FIELD_MISSING")
+        );
+
+        // Vault selector metadata is secret-free and reflects the profile vault.
+        let vaults = fixture.service.list_vaults().expect("list vaults");
+        assert_eq!(vaults.len(), 1);
+        assert!(vaults[0].id.starts_with("vault_"));
+
+        // Duplicate-name reporting backs the pre-create duplicate check.
+        assert_eq!(
+            fixture
+                .service
+                .duplicate_name_report(None, "dup-check")
+                .expect("empty report"),
+            []
+        );
+        let created = fixture
+            .service
+            .create_credential(login_create("dup-check", "synthetic-password"))
+            .expect("create");
+        let report = fixture
+            .service
+            .duplicate_name_report(None, "dup-check")
+            .expect("report");
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].id.as_str(), created.credential_id);
+
+        // Legacy structured addressing resolves through context/group names.
+        let structured = CredentialReference::Structured {
+            context: "Default project".into(),
+            service: "Login".into(),
+            item: "dup-check".into(),
+        };
+        let details = fixture
+            .service
+            .get_credential_details(None, &structured)
+            .expect("structured resolution");
+        assert_eq!(details.name, "dup-check");
+        assert!(matches!(
+            fixture.service.get_credential_details(
+                None,
+                &CredentialReference::Structured {
+                    context: "missing".into(),
+                    service: "Login".into(),
+                    item: "dup-check".into(),
+                },
+            ),
+            Err(CredentialError::NotFound)
+        ));
+
+        // Clipboard copy enforces policy without returning plaintext.
+        assert!(matches!(
+            fixture
+                .service
+                .copy_field(&crate::modules::credential::service::CopyFieldRequest {
+                    vault_id: None,
+                    reference: structured.clone(),
+                    field_key: "password".into(),
+                    confirmed: true,
+                    auto_clear_seconds: None,
+                },),
+            Err(CredentialError::Unsupported)
+        ));
+        let mut service = CredentialService::new(
+            Arc::new(RustCryptoPrimitives::new()),
+            Arc::new(LocalProtectedFileSystem::new()),
+            Arc::new(LocalDatabaseStoreFactory::new()),
+            Arc::new(crate::core::types::time::SystemClock),
+        );
+        service
+            .unlock(&UnlockRequest {
+                passphrase: SecretString::new("owner-passphrase-16+".to_string()),
+                profile_id: None,
+                config_dir: Some(fixture.dir.join("config").to_string_lossy().into_owned()),
+                vault_id: None,
+                mongo_uri: None,
+                allow_insecure_transport: false,
+            })
+            .expect("unlock second service");
+        let clipboard = Arc::new(RecordingClipboard {
+            copied: std::sync::Mutex::new(None),
+        });
+        service.set_clipboard_port(clipboard.clone());
+        let unconfirmed =
+            service.copy_field(&crate::modules::credential::service::CopyFieldRequest {
+                vault_id: None,
+                reference: structured.clone(),
+                field_key: "password".into(),
+                confirmed: false,
+                auto_clear_seconds: None,
+            });
+        assert!(matches!(
+            unconfirmed,
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        service
+            .copy_field(&crate::modules::credential::service::CopyFieldRequest {
+                vault_id: None,
+                reference: structured,
+                field_key: "password".into(),
+                confirmed: true,
+                auto_clear_seconds: None,
+            })
+            .expect("confirmed copy");
+        let copied = clipboard.copied.lock().expect("copied");
+        assert_eq!(
+            copied
+                .as_ref()
+                .map(|value| value.expose_secret().to_owned()),
+            Some("synthetic-password".to_owned())
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn folder_hierarchy_movement_filtering_and_removal_are_atomic() {
+        use crate::modules::credential::folders::{
+            CreateFolderRequest, FolderRemoveStrategy, FolderService, MoveCredentialsRequest,
+            RemoveFolderRequest, UpdateFolderRequest,
+        };
+
+        let fixture = Fixture::new();
+        let folders = FolderService::new(fixture.service.clone());
+        let development = folders
+            .create(CreateFolderRequest {
+                vault_id: None,
+                parent: None,
+                name: "Development".into(),
+                description: Some("synthetic folder".into()),
+                icon: Some("folder".into()),
+                color: Some("blue".into()),
+                sort_order: 0,
+            })
+            .expect("create root folder");
+        assert_eq!(development.folder_revision, 0);
+        let production = folders
+            .create(CreateFolderRequest {
+                vault_id: None,
+                parent: Some("Development".into()),
+                name: "Production".into(),
+                description: None,
+                icon: None,
+                color: None,
+                sort_order: 0,
+            })
+            .expect("create nested folder");
+        assert_eq!(
+            folders
+                .get(None, "Development/Production")
+                .expect("path resolution")
+                .id,
+            production.folder_id
+        );
+        assert!(
+            folders
+                .create(CreateFolderRequest {
+                    vault_id: None,
+                    parent: None,
+                    name: "development".into(),
+                    description: None,
+                    icon: None,
+                    color: None,
+                    sort_order: 0,
+                })
+                .is_err()
+        );
+        assert!(
+            folders
+                .move_folder(None, "Development", 0, Some("Development/Production"))
+                .is_err()
+        );
+
+        let mut create = login_create("foldered-login", "synthetic-password");
+        create.tags.clear();
+        create.folder = Some("Development/Production".into());
+        let credential = fixture
+            .service
+            .create_credential(create)
+            .expect("create foldered credential");
+        let page = fixture
+            .service
+            .list_credentials(&ListCredentialsRequest {
+                vault_id: None,
+                query: None,
+                template_id: None,
+                tags: vec![],
+                tag_match: TagMatch::All,
+                without_tags: false,
+                folder: Some("Development".into()),
+                unfiled: false,
+                include_descendants: true,
+                include_removed: false,
+                sort: CredentialSort::Name,
+                direction: SortDirection::Ascending,
+                offset: 0,
+                limit: 10,
+            })
+            .expect("folder-filtered list");
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].id.as_str(), credential.credential_id);
+
+        let moved = folders
+            .move_credentials(MoveCredentialsRequest {
+                vault_id: None,
+                references: vec![CredentialReference::Id(credential.credential_id.clone())],
+                expected_revisions: vec![None],
+                target_folder: None,
+            })
+            .expect("move credential to root");
+        assert_eq!(moved.credential_ids, vec![credential.credential_id.clone()]);
+        let unfiled = fixture
+            .service
+            .list_credentials(&ListCredentialsRequest {
+                vault_id: None,
+                query: None,
+                template_id: None,
+                tags: vec![],
+                tag_match: TagMatch::All,
+                without_tags: false,
+                folder: None,
+                unfiled: true,
+                include_descendants: false,
+                include_removed: false,
+                sort: CredentialSort::Name,
+                direction: SortDirection::Ascending,
+                offset: 0,
+                limit: 10,
+            })
+            .expect("unfiled list");
+        assert_eq!(unfiled.items.len(), 1);
+
+        folders
+            .move_credentials(MoveCredentialsRequest {
+                vault_id: None,
+                references: vec![CredentialReference::Id(credential.credential_id.clone())],
+                expected_revisions: vec![None],
+                target_folder: Some("Development/Production".into()),
+            })
+            .expect("move credential back");
+        let renamed = folders
+            .update(UpdateFolderRequest {
+                vault_id: None,
+                reference: "Development".into(),
+                expected_revision: 0,
+                name: MaskedUpdate::Replace("Engineering".into()),
+                description: MaskedUpdate::Keep,
+                icon: MaskedUpdate::Keep,
+                color: MaskedUpdate::Keep,
+                sort_order: MaskedUpdate::Keep,
+            })
+            .expect("rename folder");
+        assert_eq!(renamed.folder_revision, 1);
+        assert_eq!(
+            folders
+                .get(None, "Engineering/Production")
+                .expect("moved path")
+                .id,
+            production.folder_id
+        );
+        assert!(
+            folders
+                .remove(RemoveFolderRequest {
+                    vault_id: None,
+                    reference: "Engineering/Production".into(),
+                    expected_revision: 0,
+                    strategy: FolderRemoveStrategy::Empty,
+                    confirmed: false,
+                })
+                .is_err()
+        );
+        let removed = folders
+            .remove(RemoveFolderRequest {
+                vault_id: None,
+                reference: "Engineering/Production".into(),
+                expected_revision: 0,
+                strategy: FolderRemoveStrategy::MoveContentsToParent,
+                confirmed: false,
+            })
+            .expect("non-destructive folder removal");
+        assert_eq!(removed.affected_credentials, 1);
+        let details = fixture
+            .service
+            .get_credential_metadata(
+                None,
+                &CredentialReference::Id(credential.credential_id.clone()),
+            )
+            .expect("credential survives folder removal");
+        assert_eq!(
+            details.folder_id.as_deref(),
+            Some(development.folder_id.as_str())
+        );
+        assert!(
+            folders
+                .remove(RemoveFolderRequest {
+                    vault_id: None,
+                    reference: "Engineering".into(),
+                    expected_revision: 1,
+                    strategy: FolderRemoveStrategy::Recursive,
+                    confirmed: false,
+                })
+                .is_err()
+        );
+        let recursive = folders
+            .remove(RemoveFolderRequest {
+                vault_id: None,
+                reference: "Engineering".into(),
+                expected_revision: 1,
+                strategy: FolderRemoveStrategy::Recursive,
+                confirmed: true,
+            })
+            .expect("confirmed recursive removal");
+        assert_eq!(recursive.affected_credentials, 1);
+        let tombstoned = fixture
+            .service
+            .get_credential_metadata(None, &CredentialReference::Id(credential.credential_id));
+        assert!(matches!(tombstoned, Err(CredentialError::NotFound)));
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn managed_tags_normalize_assign_filter_merge_and_preserve_credentials() {
+        use crate::modules::credential::tags::{CreateTagRequest, TagService, UpdateTagRequest};
+
+        let fixture = Fixture::new();
+        let tags = TagService::new(fixture.service.clone());
+        let production = tags
+            .create(CreateTagRequest {
+                vault_id: None,
+                name: "production".into(),
+                color: Some("red".into()),
+            })
+            .expect("create tag");
+        assert!(
+            tags.create(CreateTagRequest {
+                vault_id: None,
+                name: "Production".into(),
+                color: None,
+            })
+            .is_err()
+        );
+
+        let mut create = login_create("tagged-login", "synthetic-password");
+        create.tags = vec!["production".into(), "api-key".into()];
+        let credential = fixture
+            .service
+            .create_credential(create)
+            .expect("create tagged credential");
+        let reference = CredentialReference::Id(credential.credential_id.clone());
+        let details = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("tagged details");
+        assert!(details.tags.contains(&"production".to_owned()));
+        assert!(details.tags.contains(&"api-key".to_owned()));
+        assert_eq!(details.tag_ids.len(), 2);
+
+        tags.assign(None, &reference, None, &["rotation-required".into()])
+            .expect("assign creates missing tag");
+        let all = fixture
+            .service
+            .list_credentials(&ListCredentialsRequest {
+                vault_id: None,
+                query: None,
+                template_id: None,
+                tags: vec!["production".into(), "api-key".into()],
+                tag_match: TagMatch::All,
+                without_tags: false,
+                folder: None,
+                unfiled: false,
+                include_descendants: false,
+                include_removed: false,
+                sort: CredentialSort::Name,
+                direction: SortDirection::Ascending,
+                offset: 0,
+                limit: 10,
+            })
+            .expect("match-all list");
+        assert_eq!(all.items.len(), 1);
+        let any = fixture.service.list_credentials(&ListCredentialsRequest {
+            vault_id: None,
+            query: None,
+            template_id: None,
+            tags: vec!["production".into(), "missing-tag".into()],
+            tag_match: TagMatch::Any,
+            without_tags: false,
+            folder: None,
+            unfiled: false,
+            include_descendants: false,
+            include_removed: false,
+            sort: CredentialSort::Name,
+            direction: SortDirection::Ascending,
+            offset: 0,
+            limit: 10,
+        });
+        assert!(matches!(any, Err(CredentialError::NotFound)));
+        let renamed = tags
+            .update(UpdateTagRequest {
+                vault_id: None,
+                reference: "production".into(),
+                expected_revision: production.tag_revision,
+                name: MaskedUpdate::Replace("live".into()),
+                color: MaskedUpdate::Keep,
+            })
+            .expect("rename tag");
+        assert_eq!(renamed.tag_revision, 1);
+        tags.create(CreateTagRequest {
+            vault_id: None,
+            name: "prod".into(),
+            color: None,
+        })
+        .expect("create merge target");
+        tags.merge(None, "live", "prod", 1)
+            .expect("merge tags transactionally");
+        let details = fixture
+            .service
+            .get_credential_details(None, &reference)
+            .expect("details after merge");
+        assert_eq!(
+            details
+                .tag_ids
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            details.tag_ids.len(),
+            "merge must deduplicate tag associations"
+        );
+        let prod = tags.get(None, "prod").expect("merge target details");
+        assert!(prod.usage_count <= 1);
+        assert!(tags.remove(None, "prod", 0, true).is_err());
+        let current = tags.get(None, "prod").expect("current prod");
+        tags.remove(None, "prod", current.revision, true)
+            .expect("confirmed tag removal");
+        assert!(
+            fixture
+                .service
+                .get_credential_metadata(None, &reference)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn secure_notes_are_unified_masked_revisable_and_credential_scoped() {
+        use crate::modules::credential::folders::{CreateFolderRequest, FolderService};
+        use crate::modules::note::{
+            CreateNoteRequest, ListNotesRequest, NoteFormat, NoteReference, NoteSensitivity,
+            NoteService, UpdateNoteRequest,
+        };
+
+        let fixture = Fixture::new();
+        let notes = NoteService::new(fixture.service.clone());
+        let folders = FolderService::new(fixture.service.clone());
+        folders
+            .create(CreateFolderRequest {
+                vault_id: None,
+                parent: None,
+                name: "Runbooks".into(),
+                description: None,
+                icon: None,
+                color: None,
+                sort_order: 0,
+            })
+            .expect("note folder");
+        let reference = NoteReference {
+            reference: "Deployment instructions".into(),
+            credential: None,
+        };
+        let created = notes
+            .create(CreateNoteRequest {
+                vault_id: None,
+                title: "Deployment instructions".into(),
+                content: SecretString::new("# Deploy\nUse synthetic secret material"),
+                format: NoteFormat::Markdown,
+                sensitivity: NoteSensitivity::Sensitive,
+                credential: None,
+                folder: Some("Runbooks".into()),
+                tags: vec!["production".into()],
+                pinned: false,
+            })
+            .expect("create standalone note");
+        assert_eq!(created.note_revision, 0);
+        assert!(matches!(
+            notes.reveal_content(None, &reference, false),
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        let revealed = notes
+            .reveal_content(None, &reference, true)
+            .expect("confirmed reveal");
+        assert_eq!(
+            revealed.expose_secret(),
+            "# Deploy\nUse synthetic secret material"
+        );
+        let metadata = notes.get_metadata(None, &reference).expect("note metadata");
+        assert_eq!(metadata.format, "markdown");
+        assert_eq!(metadata.sensitivity, "sensitive");
+        assert!(metadata.folder_id.is_some());
+        assert_eq!(metadata.tags, vec!["production".to_owned()]);
+
+        let updated = notes.update(UpdateNoteRequest {
+            vault_id: None,
+            reference: reference.clone(),
+            expected_revision: metadata.revision,
+            title: MaskedUpdate::Replace("Deployment runbook".into()),
+            content: MaskedUpdate::Replace(SecretString::new("updated\ncontent")),
+            format: MaskedUpdate::Keep,
+            sensitivity: MaskedUpdate::Replace(NoteSensitivity::Standard),
+            folder: MaskedUpdate::Keep,
+            tags: MaskedUpdate::Keep,
+            pinned: MaskedUpdate::Keep,
+            confirm_sensitivity_downgrade: false,
+        });
+        assert!(matches!(
+            updated,
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        notes
+            .update(UpdateNoteRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: metadata.revision,
+                title: MaskedUpdate::Replace("Deployment runbook".into()),
+                content: MaskedUpdate::Replace(SecretString::new("updated\ncontent")),
+                format: MaskedUpdate::Keep,
+                sensitivity: MaskedUpdate::Replace(NoteSensitivity::Standard),
+                folder: MaskedUpdate::Keep,
+                tags: MaskedUpdate::Keep,
+                pinned: MaskedUpdate::Keep,
+                confirm_sensitivity_downgrade: true,
+            })
+            .expect("confirmed note edit");
+        let edited_reference = NoteReference {
+            reference: "Deployment runbook".into(),
+            credential: None,
+        };
+        assert_eq!(
+            notes
+                .reveal_content(None, &edited_reference, false)
+                .expect("standard notes do not require reveal confirmation")
+                .expose_secret(),
+            "updated\ncontent"
+        );
+        notes.pin(None, &edited_reference, true).expect("pin note");
+        let mut credential_create = login_create("note-owner", "synthetic-password");
+        credential_create.tags.clear();
+        let credential = fixture
+            .service
+            .create_credential(credential_create)
+            .expect("credential owner");
+        let credential_reference = CredentialReference::Id(credential.credential_id.clone());
+        notes
+            .create(CreateNoteRequest {
+                vault_id: None,
+                title: "Rotation instructions".into(),
+                content: SecretString::new("Rotate using the synthetic runbook"),
+                format: NoteFormat::Plain,
+                sensitivity: NoteSensitivity::Sensitive,
+                credential: Some(credential_reference.clone()),
+                folder: None,
+                tags: vec![],
+                pinned: false,
+            })
+            .expect("create attached note");
+        assert_eq!(
+            notes
+                .list_for_credential(None, &credential_reference)
+                .expect("attached list")
+                .len(),
+            1
+        );
+        let standalone = notes
+            .list(&ListNotesRequest {
+                vault_id: None,
+                credential: None,
+                folder: Some("Runbooks".into()),
+                tags: vec!["production".into()],
+                pinned_only: true,
+                query: None,
+                include_archived: false,
+                limit: 10,
+            })
+            .expect("filtered standalone list");
+        assert_eq!(standalone.len(), 1);
+        assert!(standalone[0].pinned);
+
+        let current = fixture
+            .service
+            .get_credential_metadata(None, &credential_reference)
+            .expect("owner metadata");
+        fixture
+            .service
+            .remove_credential(&RemoveCredentialRequest {
+                vault_id: None,
+                reference: credential_reference,
+                expected_revision: current.revision,
+                confirmation_name: "note-owner".into(),
+            })
+            .expect("remove owner");
+        assert!(matches!(
+            notes.list_for_credential(None, &CredentialReference::Id(credential.credential_id)),
+            Err(CredentialError::NotFound)
+        ));
+        assert_eq!(
+            notes
+                .list(&ListNotesRequest {
+                    vault_id: None,
+                    credential: None,
+                    folder: None,
+                    tags: vec![],
+                    pinned_only: false,
+                    query: Some("Rotation".into()),
+                    include_archived: false,
+                    limit: 10,
+                })
+                .expect("active note list after owner removal")
+                .len(),
+            0
+        );
+        notes
+            .remove(None, &edited_reference, 2, true)
+            .expect("confirmed note removal");
+        assert_eq!(
+            notes
+                .list(&ListNotesRequest {
+                    vault_id: None,
+                    credential: None,
+                    folder: None,
+                    tags: vec![],
+                    pinned_only: false,
+                    query: Some("Deployment".into()),
+                    include_archived: false,
+                    limit: 10,
+                })
+                .expect("post-removal list")
+                .len(),
+            0
+        );
+    }
+}

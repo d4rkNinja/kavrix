@@ -1,6 +1,7 @@
 ---
 name: rust-agent
-description: Shared Rust application services and business logic
+description: Lightweight shared Rust application service and business-logic tasks
+model: swe-2-flash-medium
 ---
 
 # Shared application services and business logic

@@ -35,9 +35,11 @@ process, socket, or prompt I/O. There is no global mutable singleton or hidden
 service locator. Services receive only the invocation and context exposed by
 their contract.
 
-Phase 1 services are honest deferred boundaries: they return typed
+Most Phase 1 services remain honest deferred boundaries: they return typed
 `UNIMPLEMENTED` failures rather than pretending that security workflows are
-operational. As workflows migrate, feature services gain narrowly injected
+operational. The exception is the KAV-ONB-001 onboarding service, which is a
+real implemented workflow composed in `bootstrap` and shared by the CLI and
+desktop adapters. As workflows migrate, feature services gain narrowly injected
 repositories, ports, and domain types.
 
 ## Command system
@@ -53,7 +55,7 @@ adapter, and renders either a successful outcome or the stable error envelope.
 
 ## Interface target
 
-The target interfaces are the Clap CLI, Ratatui TUI, and Tauri/React desktop. They are adapters over the same application services. Desktop integration is gated by ADR 0006 and the Phase 1 single-package spike; it must not introduce a second Rust package, backend, or business engine.
+The target interfaces are the Clap CLI, Ratatui TUI, and Tauri/React desktop. They are adapters over the same application services. Desktop integration is accepted by ADR 0006 for the single-package onboarding shell and remains evidence-bound per platform; it must not introduce a second Rust package, backend, or business engine.
 
 ## Security posture
 
@@ -61,16 +63,27 @@ Business logic must not print directly, read process environment opportunistical
 invoke shells, mutate global state, or bypass authorization. CLI, TUI, backup,
 recovery, and agent interfaces must reuse the same feature service operations.
 MongoDB remains zero-knowledge storage. Infrastructure implementations must use
-reviewed cryptography and fail closed; this phase contains ports, not real crypto.
+reviewed cryptography and fail closed. Real reviewed cryptography now exists for
+the onboarding workflow; it is not security-verified and no other workflow may
+claim cryptographic protection.
 
 ## Current implementation status
 
 Implemented and verified locally: package shape, module boundaries, 106-route
 registration, central parsing/dispatch, typed errors, redaction/validation/time/
 identifier primitives, deferred services, unit tests, release build, audit and
-dependency-policy gates.
+dependency-policy gates. These gates predate the latest onboarding remediation
+wave and must be re-established by a clean-worktree sweep.
 
-Not implemented: encrypted vault/database workflows, real cryptography, storage
-adapters, protected filesystem operations, locking, keychains, process execution,
-policies/grants/audit behavior, agent broker, backup/recovery, TUI, self-update,
-MongoDB connectivity, migration fixtures, and cross-platform evidence.
+Implemented for the KAV-ONB-001 onboarding scope only, with macOS-bound evidence
+and final gates pending after the latest remediation wave: the shared onboarding
+engine, real reviewed cryptography for initialization artifacts, protected
+filesystem operations and flock-based locking on Unix, local-file and zero-knowledge
+MongoDB storage adapters, CLI guided/non-interactive initialization, desktop typed
+IPC onboarding, legacy onboarding-format fixtures (`compat/fixtures/onb001`), and
+structural incomplete-artifact inspection.
+
+Not implemented: vault/credential operation workflows beyond initialization,
+policies/grants/audit behavior, agent broker, secure execution, backup/recovery-use,
+keychains, sessions, migration workflows beyond the onboarding fixture family, TUI,
+self-update, production desktop packaging, and cross-platform evidence.

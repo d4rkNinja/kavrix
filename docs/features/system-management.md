@@ -9,7 +9,7 @@ Users need guided setup, diagnostics, safe repair, preferences, versioning, nati
 
 ## Existing implementation status
 
-Legacy ships onboarding, storage setup, default-vault behavior, doctor/diagnostics/connectivity/permission/config checks, safe repair/dry-run previews, TUI theme/reduced-motion preferences, version, npm-only self-update, and partial shutdown cleanup. Rust has version output and scaffolding only.
+Legacy ships onboarding, storage setup, default-vault behavior, doctor/diagnostics/connectivity/permission/config checks, safe repair/dry-run previews, TUI theme/reduced-motion preferences, version, npm-only self-update, and partial shutdown cleanup. Rust has version output and scaffolding only for this family; the guided onboarding/default-vault capability itself is implemented under the dedicated `KAV-ONB-001` family (`docs/features/onboarding.md`) rather than under `KAV-SYS-001`, which remains a compatibility/index entry.
 
 ## Proposed improvements
 

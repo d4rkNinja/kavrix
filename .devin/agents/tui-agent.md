@@ -1,6 +1,7 @@
 ---
 name: tui-agent
-description: Ratatui terminal interaction and presentation-only state
+description: Lightweight Ratatui terminal interaction and presentation-only state tasks
+model: swe-2-flash-medium
 ---
 
 # Terminal interaction and presentation

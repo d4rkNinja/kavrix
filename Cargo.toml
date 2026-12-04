@@ -2,7 +2,7 @@
 name = "kavrix"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.92"
 license = "MIT"
 repository = "https://github.com/d4rkNinja/kavrix"
 authors = ["Kavrix contributors"]
@@ -17,7 +17,22 @@ path = "src/lib.rs"
 name = "kavrix"
 path = "src/main.rs"
 
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
+argon2 = "=0.5.3"
+base64 = "=0.22.1"
+chacha20poly1305 = "=0.10.1"
+dialoguer = "=0.12.0"
+getrandom = "=0.2.17"
+hkdf = "=0.12.4"
+hmac = "=0.12.1"
+mongodb = { version = "=3.10.2", features = ["sync"] }
+sha2 = "=0.10.9"
+time = { version = "=0.3.55", features = ["formatting", "parsing"] }
+tauri = "=2.13.0"
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 clap = { version = "=4.6.9", default-features = false, features = [
     "std",
     "help",
@@ -29,6 +44,17 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 thiserror = "=2.0.21"
 zeroize = "=1.9.2"
+libc = "=0.2.191"
+rustix = { version = "=1.1.6", features = ["process", "std"] }
+unicode-normalization = "=0.1.26"
+ratatui = "=0.29.0"
+arboard = { version = "=3.4.1", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "=0.3.18", default-features = false }
+
+[build-dependencies]
+tauri-build = { version = "=2.8.0", features = ["codegen"] }
 
 [lints.rust]
 unsafe_code = "deny"

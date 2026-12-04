@@ -1,16 +1,37 @@
-//! Terminal UI boundary types.
+//! Terminal UI boundary for the Ratatui credential manager.
 //!
-//! The TUI is deliberately not redesigned or implemented in Phase 1. These
-//! types define the seam through which a future implementation will consume
-//! application use cases.
+//! The TUI is a thin interface adapter over the shared `CredentialService`;
+//! all validation, authorization, and persistence rules remain in the service.
 
+pub mod app;
 pub mod components;
 pub mod screens;
+pub mod state;
 pub mod theme;
 
-/// Lifecycle state for the future TUI host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TuiLifecycle {
-    /// The TUI host has not been migrated and must not be presented as operational.
-    NotMigrated,
+use crate::core::errors::AppError;
+use crate::modules::credential::service::CredentialService;
+
+use theme::ThemeId;
+
+/// Presentation options resolved from the `kavrix tui` flags.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TuiOptions {
+    /// Resolved color theme.
+    pub(crate) theme: ThemeId,
+    /// Force printable ASCII borders and glyphs.
+    pub(crate) ascii: bool,
+    /// Whether ANSI color is permitted.
+    pub(crate) color: bool,
+}
+
+/// Runs the credential manager over an already-unlocked service.
+///
+/// Returns `Locked` when the operator or idle timeout requested a lock so the
+/// caller can lock the service and exit without printing secrets.
+pub(crate) fn run(
+    service: &CredentialService,
+    options: TuiOptions,
+) -> Result<app::ExitReason, AppError> {
+    app::run(service, options)
 }

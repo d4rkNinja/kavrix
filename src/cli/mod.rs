@@ -10,12 +10,11 @@ mod global_args;
 mod parser;
 
 use std::ffi::OsString;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 
 use crate::commands::root_command;
 use crate::core::context::AppContext;
 use crate::core::errors::{AppError, EXIT_USAGE_ERROR};
-use crate::core::types::CommandPath;
 use crate::presentation::terminal::sanitize_control_text;
 
 use dispatcher::{dispatch, json_requested, render_error};
@@ -33,6 +32,10 @@ pub fn run(
         return bare_invocation(context);
     }
 
+    let json_intent = process_args
+        .argv()
+        .iter()
+        .any(|argument| argument == "--json");
     match parse(process_args.argv()) {
         Ok(parsed) => {
             let json = json_requested(&parsed);
@@ -44,18 +47,31 @@ pub fn run(
                 }
             }
         }
-        Err(error) => render_parse_error(&error),
+        Err(error) => render_parse_error(&error, json_intent),
     }
 }
 
 fn bare_invocation(context: &AppContext) -> std::process::ExitCode {
-    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-        // Bare interactive invocations enter the interactive/TUI workflow. The
-        // workflow is registered but not yet migrated, so fail honestly.
-        let error = AppError::unimplemented_command(&CommandPath::from_segments(["tui"]));
-        let _ = context;
-        render_error(&error, false);
-        return process_exit(error.exit_code());
+    let environment = context.environment();
+    if environment.stdin_is_terminal() && environment.stdout_is_terminal() {
+        // Bare interactive invocations enter the interactive TUI default, the
+        // same route as explicit `kavrix tui`, so no interaction logic is
+        // duplicated here. Legacy additionally routed never-onboarded machines
+        // into the init onboarding wizard; detecting that state requires the
+        // profile-registry service boundary and is not yet exposed to adapters,
+        // so a fresh machine currently fails closed through the TUI unlock
+        // error instead of entering onboarding.
+        let tui_argv = [OsString::from("kavrix"), OsString::from("tui")];
+        return match parse(&tui_argv) {
+            Ok(parsed) => match dispatch(&parsed, context) {
+                Ok(code) => process_exit(code),
+                Err(error) => {
+                    render_error(&error, false);
+                    process_exit(error.exit_code())
+                }
+            },
+            Err(error) => render_parse_error(&error, false),
+        };
     }
     let mut stdout = std::io::stdout().lock();
     let help = root_command().render_help().to_string();
@@ -63,8 +79,13 @@ fn bare_invocation(context: &AppContext) -> std::process::ExitCode {
     process_exit(0)
 }
 
-fn render_parse_error(error: &clap::Error) -> std::process::ExitCode {
+fn render_parse_error(error: &clap::Error, json_intent: bool) -> std::process::ExitCode {
     let text = sanitize_control_text(&error.to_string());
+    if json_intent && error.use_stderr() {
+        let error = AppError::usage(error.to_string());
+        render_error(&error, true);
+        return process_exit(error.exit_code());
+    }
     if error.use_stderr() {
         let mut stderr = std::io::stderr().lock();
         let _ = write!(stderr, "{text}");

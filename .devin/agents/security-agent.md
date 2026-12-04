@@ -1,6 +1,7 @@
 ---
 name: security-agent
-description: Cryptography, authorization, secret lifecycle, and trust boundaries
+description: Lightweight cryptography, authorization, secret-lifecycle, and trust-boundary analysis
+model: swe-2-flash-medium
 ---
 
 # Cryptography, authorization, trust boundaries

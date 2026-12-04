@@ -1,5 +1,6 @@
 //! Service contracts crossing from CLI dispatch into feature modules.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -210,10 +211,27 @@ impl FeatureService for DeferredFeatureService {
     }
 }
 
+/// Launches the desktop presentation process in-process when explicitly
+/// requested. The trait is owned by core so command adapters remain independent
+/// of Tauri and other concrete infrastructure.
+pub trait DesktopLauncher: Send + Sync {
+    /// Launches the desktop application and blocks until it exits.
+    ///
+    /// # Errors
+    /// Returns a typed application error when the desktop runtime fails.
+    fn launch(&self) -> Result<(), AppError>;
+}
+
 /// Injectable immutable registry of feature services.
 #[derive(Clone)]
 pub struct ServiceRegistry {
     services: BTreeMap<FeatureArea, Arc<dyn FeatureService>>,
+    onboarding_service: Option<Arc<dyn Any + Send + Sync>>,
+    credential_service: Option<Arc<dyn Any + Send + Sync>>,
+    folder_service: Option<Arc<dyn Any + Send + Sync>>,
+    tag_service: Option<Arc<dyn Any + Send + Sync>>,
+    note_service: Option<Arc<dyn Any + Send + Sync>>,
+    desktop_launcher: Option<Arc<dyn DesktopLauncher>>,
 }
 
 impl ServiceRegistry {
@@ -228,7 +246,15 @@ impl ServiceRegistry {
                 Arc::new(DeferredFeatureService::new(area)) as Arc<dyn FeatureService>,
             );
         }
-        Self { services }
+        Self {
+            services,
+            onboarding_service: None,
+            credential_service: None,
+            folder_service: None,
+            tag_service: None,
+            note_service: None,
+            desktop_launcher: None,
+        }
     }
 
     /// Returns a registry with one service replaced. This is the injection
@@ -237,6 +263,153 @@ impl ServiceRegistry {
     pub fn with_service(mut self, area: FeatureArea, service: Arc<dyn FeatureService>) -> Self {
         self.services.insert(area, service);
         self
+    }
+
+    /// Injects the dedicated typed onboarding service. Onboarding is
+    /// secret-bearing and cannot use the intentionally secret-free generic
+    /// [`CommandInvocation`] boundary, so composition exposes it through this
+    /// narrow type-checked extension rather than through global state.
+    #[must_use]
+    pub fn with_onboarding_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.onboarding_service = Some(service);
+        self
+    }
+
+    /// Returns the typed onboarding service when the composition root supplied
+    /// the exact implementation type requested by an interface adapter.
+    ///
+    /// # Errors
+    /// Returns an internal application error when onboarding was not composed
+    /// or the interface requested the wrong service type.
+    pub fn onboarding_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.onboarding_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The onboarding service is not composed."))
+    }
+
+    /// Injects the dedicated typed credential service. Credential operations
+    /// are secret-bearing and therefore use the same narrow type-checked
+    /// composition pattern as onboarding rather than the secret-free generic
+    /// command invocation boundary.
+    #[must_use]
+    pub fn with_credential_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.credential_service = Some(service);
+        self
+    }
+
+    /// Returns the typed credential service when composition supplied the
+    /// exact implementation type requested by an interface adapter.
+    ///
+    /// # Errors
+    /// Returns an internal application error when credentials were not composed
+    /// or the interface requested the wrong service type.
+    pub fn credential_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.credential_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The credential service is not composed."))
+    }
+
+    /// Injects the typed folder service.
+    #[must_use]
+    pub fn with_folder_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.folder_service = Some(service);
+        self
+    }
+
+    /// Returns the typed folder service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn folder_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.folder_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The folder service is not composed."))
+    }
+
+    /// Injects the typed tag service.
+    #[must_use]
+    pub fn with_tag_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.tag_service = Some(service);
+        self
+    }
+
+    /// Returns the typed tag service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn tag_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.tag_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The tag service is not composed."))
+    }
+
+    /// Injects the typed note service.
+    #[must_use]
+    pub fn with_note_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.note_service = Some(service);
+        self
+    }
+
+    /// Returns the typed note service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn note_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.note_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The note service is not composed."))
+    }
+
+    /// Injects the desktop launcher implementation.
+    #[must_use]
+    pub fn with_desktop_launcher(mut self, launcher: Arc<dyn DesktopLauncher>) -> Self {
+        self.desktop_launcher = Some(launcher);
+        self
+    }
+
+    /// Returns the composed desktop launcher.
+    ///
+    /// # Errors
+    /// Returns an internal application error when desktop integration was not composed.
+    pub fn desktop_launcher(&self) -> Result<Arc<dyn DesktopLauncher>, AppError> {
+        self.desktop_launcher
+            .clone()
+            .ok_or_else(|| AppError::internal("The desktop launcher is not composed."))
     }
 
     /// Looks up a service. Missing registrations fail closed rather than
@@ -257,7 +430,13 @@ impl fmt::Debug for ServiceRegistry {
         formatter
             .debug_struct("ServiceRegistry")
             .field("areas", &self.services.keys().collect::<Vec<_>>())
-            .finish()
+            .field("onboarding_composed", &self.onboarding_service.is_some())
+            .field("credential_composed", &self.credential_service.is_some())
+            .field(
+                "desktop_launcher_composed",
+                &self.desktop_launcher.is_some(),
+            )
+            .finish_non_exhaustive()
     }
 }
 

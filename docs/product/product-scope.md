@@ -4,7 +4,7 @@
 
 - Native CLI using clap.
 - Interactive terminal interface using Ratatui.
-- Native desktop interface using Tauri, React, and TypeScript. ADR 0007 approves the `desktop/frontend/` presentation workspace; operational Tauri integration remains blocked until ADR 0006 validates single-package integration.
+- Native desktop interface using Tauri, React, and TypeScript. ADR 0007 approves the `desktop/frontend/` presentation workspace and ADR 0006 the single-package Tauri integration; the implemented onboarding shell remains evidence-bound per platform and is not a production desktop interface.
 - Windows, macOS, and Linux.
 - One Rust application engine, one Cargo package, one user-facing executable.
 - Encrypted local-file storage and direct zero-knowledge MongoDB storage.

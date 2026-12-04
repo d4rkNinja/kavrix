@@ -6,7 +6,6 @@
 
 use crate::core::types::ids::ProfileId;
 use crate::infrastructure::InfrastructureError;
-use crate::infrastructure::crypto::SealedEnvelope;
 
 /// Non-secret keychain item reference.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -53,7 +52,7 @@ pub trait KeychainPort: Send + Sync {
     fn store_sealed(
         &self,
         reference: &KeychainReference,
-        envelope: &SealedEnvelope,
+        sealed: &[u8],
     ) -> Result<(), InfrastructureError>;
 
     /// Reads a sealed envelope without decrypting it.
@@ -63,7 +62,7 @@ pub trait KeychainPort: Send + Sync {
     fn read_sealed(
         &self,
         reference: &KeychainReference,
-    ) -> Result<Option<SealedEnvelope>, InfrastructureError>;
+    ) -> Result<Option<Vec<u8>>, InfrastructureError>;
 
     /// Deletes the exact referenced item.
     ///

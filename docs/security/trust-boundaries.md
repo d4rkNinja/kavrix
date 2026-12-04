@@ -3,10 +3,14 @@
 # Trust boundaries
 
 **Status:** Phase 1 boundary model, updated for the current Rust foundation.
-These boundaries are binding for implementation. The foundation does enforce
-some command parsing, typed error, redaction, validation, and module-boundary
-behavior, but no real secret-bearing security workflow or external storage,
-keychain, process, broker, desktop, or datastore boundary is implemented yet.
+These boundaries are binding for implementation. The foundation enforces
+command parsing, typed error, redaction, validation, and module-boundary
+behavior, and the KAV-ONB-001 onboarding workflow now implements real
+secret-bearing crossings for terminal/webview input, protected local files,
+and the zero-knowledge MongoDB datastore — macOS-bound and not yet
+security-verified. No keychain, process execution, broker, session, audit, or
+packaged-desktop boundary is implemented, and no other secret-bearing workflow
+exists.
 
 ## Trust domains
 
@@ -16,7 +20,7 @@ TB-1  Kavrix process: CLI/TUI/application/domain/policy
 TB-2  Kavrix security capabilities: crypto/process/platform adapters
 TB-3  Local operating system, filesystem, keychain, clipboard, memory
 TB-4  Protected local persistence and backups
-TB-5  Optional remote/zero-knowledge datastore (future; absent now)
+TB-5  Optional remote/zero-knowledge datastore (implemented for onboarding MongoDB storage only)
 TB-6  Child processes and applications receiving authorized secrets
 TB-7  AI agents/automation clients (future broker clients)
 TB-8  Supply chain, build environment, package/distribution channel

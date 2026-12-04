@@ -1,0 +1,740 @@
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import { OnboardingScreen } from "./screens/OnboardingScreen"
+import type { OnboardingInitializationResult } from "./contracts"
+import {
+  completedInitializationResult,
+  createMockOnboardingService,
+  type MockOnboardingService,
+} from "@/test/mock-onboarding-service"
+
+const MASTER_SECRET = "master-secret-sentinel-9f27"
+const RECOVERY_SECRET = "recovery-secret-sentinel-b41c"
+
+function renderOnboarding(service: MockOnboardingService) {
+  const user = userEvent.setup()
+  render(<OnboardingScreen service={service} />)
+  return { user }
+}
+
+async function begin(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Begin setup" }))
+  await screen.findByLabelText("Encrypted container file")
+}
+
+async function completeStorageStep(
+  user: ReturnType<typeof userEvent.setup>,
+  path = "/tmp/kavrix/container.kvx",
+) {
+  const input = await screen.findByLabelText("Encrypted container file")
+  await waitFor(() => expect(input).toHaveValue("/tmp/kavrix/container.kvx"))
+  await user.clear(input)
+  await user.type(input, path)
+  await user.click(screen.getByRole("button", { name: "Continue" }))
+  await screen.findByLabelText("Owner key file")
+}
+
+async function completeSecurityStep(user: ReturnType<typeof userEvent.setup>) {
+  const keyFile = await screen.findByLabelText("Owner key file")
+  await user.clear(keyFile)
+  await user.type(keyFile, "/tmp/kavrix/owner.key")
+  await user.type(screen.getByLabelText("Master passphrase"), MASTER_SECRET)
+  await user.type(
+    screen.getByLabelText("Confirm master passphrase"),
+    MASTER_SECRET,
+  )
+  await user.click(screen.getByRole("button", { name: "Continue" }))
+  await screen.findByLabelText("Vault name")
+}
+
+async function completeVaultStep(user: ReturnType<typeof userEvent.setup>) {
+  const vaultName = await screen.findByLabelText("Vault name")
+  await waitFor(() => expect(vaultName).toHaveValue("Personal"))
+  await user.click(screen.getByRole("button", { name: "Continue" }))
+  await screen.findByLabelText("Recovery kit file")
+}
+
+async function completeRecoveryStep(user: ReturnType<typeof userEvent.setup>) {
+  const recoveryFile = await screen.findByLabelText("Recovery kit file")
+  await user.clear(recoveryFile)
+  await user.type(recoveryFile, "/tmp/kavrix/recovery.kvx")
+  await user.type(screen.getByLabelText("Recovery passphrase"), RECOVERY_SECRET)
+  await user.type(
+    screen.getByLabelText("Confirm recovery passphrase"),
+    RECOVERY_SECRET,
+  )
+  await user.click(
+    screen.getByRole("checkbox", {
+      name: /I understand that recovery material/i,
+    }),
+  )
+  await user.click(screen.getByRole("button", { name: "Continue" }))
+  await screen.findByText("Review the sanitized plan")
+}
+
+async function reachReview(
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  await begin(user)
+  await completeStorageStep(user)
+  await completeSecurityStep(user)
+  await completeVaultStep(user)
+  await completeRecoveryStep(user)
+}
+
+describe("onboarding flow", () => {
+  it("prevents future-step bypass, preserves backward state, supports stepper keys, and invalidates dependents", async () => {
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+    const completionStep = screen.getByRole("button", { name: /^Completion/ })
+    expect(completionStep).toBeDisabled()
+    await user.click(completionStep)
+    expect(screen.getByLabelText("Encrypted container file")).toBeInTheDocument()
+
+    const storageStep = screen.getByRole("button", { name: /^Storage/ })
+    storageStep.focus()
+    await user.keyboard("{ArrowRight}")
+    expect(screen.getByRole("button", { name: /^Welcome/ })).toHaveFocus()
+    expect(screen.getByRole("button", { name: /^Security/ })).not.toHaveFocus()
+    await user.keyboard("{ArrowRight}")
+    expect(screen.getByRole("button", { name: /^Storage/ })).toHaveFocus()
+    await user.keyboard("{Home}")
+    expect(screen.getByRole("button", { name: /^Welcome/ })).toHaveFocus()
+    await user.keyboard("{End}")
+    expect(screen.getByRole("button", { name: /^Storage/ })).toHaveFocus()
+
+    await completeStorageStep(user)
+    expect(screen.getByRole("button", { name: /^Vault/ })).toBeDisabled()
+
+    await completeSecurityStep(user)
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    const keyFile = await screen.findByLabelText("Owner key file")
+    expect(keyFile).toHaveValue("/tmp/kavrix/owner.key")
+
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    const storageInput = await screen.findByLabelText("Encrypted container file")
+    expect(storageInput).toHaveValue("/tmp/kavrix/container.kvx")
+    await user.clear(storageInput)
+    await user.type(storageInput, "/tmp/kavrix/changed-container.kvx")
+
+    expect(screen.getByRole("button", { name: /^Security/ })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Vault/ })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Recovery/ })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Review/ })).toBeDisabled()
+  })
+
+  it("maps authoritative validation feedback to the owning field and blocks advancement", async () => {
+    const service = createMockOnboardingService()
+    service.validatePassphrase = vi.fn(async () => ({
+      valid: false,
+      issues: [
+        {
+          field: "masterPassphrase",
+          code: "too-short",
+          message: "Master passphrase is too short.",
+        },
+      ],
+      strength: { score: 0 as const, label: "very-weak" as const, feedback: [] },
+    }))
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+    await completeStorageStep(user)
+    const keyFile = await screen.findByLabelText("Owner key file")
+    await user.clear(keyFile)
+    await user.type(keyFile, "/tmp/kavrix/owner.key")
+    await user.type(screen.getByLabelText("Master passphrase"), MASTER_SECRET)
+    await user.type(screen.getByLabelText("Confirm master passphrase"), MASTER_SECRET)
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    expect(await screen.findByText("Master passphrase is too short.")).toBeInTheDocument()
+    expect(screen.getByLabelText("Master passphrase")).toBeInTheDocument()
+    expect(screen.queryByLabelText("Vault name")).not.toBeInTheDocument()
+  })
+
+  it("prevents duplicate initialization, uses narrow progress, completes only on backend evidence, and never persists secrets", async () => {
+    const resolution: {
+      current: ((result: OnboardingInitializationResult) => void) | null
+    } = { current: null }
+    const initializationPromise = new Promise<OnboardingInitializationResult>(
+      (resolve) => {
+        resolution.current = resolve
+      },
+    )
+    const service = createMockOnboardingService({
+      initializeImplementation: () => initializationPromise,
+    })
+    const { user } = renderOnboarding(service)
+
+    await reachReview(user)
+    expect(document.body.innerHTML).not.toContain(MASTER_SECRET)
+    expect(document.body.innerHTML).not.toContain(RECOVERY_SECRET)
+
+    await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
+    await screen.findByText("Backend validated the setup plan")
+
+    const initializeButton = screen.getByRole("button", {
+      name: "Initialize encrypted vault",
+    })
+    await user.click(initializeButton)
+    await waitFor(() => expect(service.initialize).toHaveBeenCalledTimes(1))
+    expect(initializeButton).toBeDisabled()
+    await user.click(initializeButton)
+    expect(service.initialize).toHaveBeenCalledTimes(1)
+
+    const operationId = service.initializeRequests[0]?.operationId
+    expect(operationId).toMatch(/^[A-Za-z0-9_-]{8,128}$/)
+    service.emitProgress({
+      operationId: "00000000-0000-4000-8000-000000000000",
+      stage: "creating-vault",
+      index: 6,
+      total: 10,
+      message: "Foreign operation progress",
+    })
+    expect(screen.queryByText("Foreign operation progress")).not.toBeInTheDocument()
+    service.emitProgress({
+      operationId: operationId ?? "missing",
+      stage: "creating-vault",
+      index: 6,
+      total: 10,
+      message: "Creating vault",
+    })
+    expect(await screen.findByText("Creating vault")).toBeInTheDocument()
+
+    resolution.current?.(completedInitializationResult)
+    expect(await screen.findByText("Verified initialization")).toBeInTheDocument()
+    expect(screen.getByText("Owner key authenticated: verified")).toBeInTheDocument()
+
+    expect(service.initializeRequests).toHaveLength(1)
+    expect(service.initializeRequests[0]?.masterPassphrase).toBe(MASTER_SECRET)
+    expect(service.initializeRequests[0]?.recoveryPassphrase).toBe(RECOVERY_SECRET)
+    expect(document.body.innerHTML).not.toContain(MASTER_SECRET)
+    expect(document.body.innerHTML).not.toContain(RECOVERY_SECRET)
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+  })
+
+
+  it("sends the master passphrase to authoritative recovery validation for cross-passphrase comparison", async () => {
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+    await completeStorageStep(user)
+    await completeSecurityStep(user)
+    await completeVaultStep(user)
+    await completeRecoveryStep(user)
+
+    expect(service.validateRecovery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        masterPassphrase: MASTER_SECRET,
+        recoveryPassphrase: RECOVERY_SECRET,
+      }),
+    )
+  })
+
+  it("locks stepper navigation during initialization and preserves reduced-motion and disabled accessibility hooks", async () => {
+    const resolution: {
+      current: ((result: OnboardingInitializationResult) => void) | null
+    } = { current: null }
+    const initializationPromise = new Promise<OnboardingInitializationResult>(
+      (resolve) => {
+        resolution.current = resolve
+      },
+    )
+    const service = createMockOnboardingService({
+      initializeImplementation: () => initializationPromise,
+    })
+    const { user } = renderOnboarding(service)
+
+    await reachReview(user)
+    await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
+    await screen.findByText("Backend validated the setup plan")
+
+    const reviewStep = screen.getByRole("button", { name: /^Review/ })
+    expect(reviewStep).toHaveAttribute("aria-current", "step")
+    expect(reviewStep.className).toContain("motion-reduce:transition-none")
+    expect(
+      document.querySelector('[class*="motion-reduce:animate-none"]'),
+    ).not.toBeNull()
+
+    await user.click(
+      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+    )
+    await waitFor(() => expect(service.initialize).toHaveBeenCalledTimes(1))
+
+    const stepper = screen.getByRole("navigation", {
+      name: "Onboarding progress",
+    })
+    for (const button of stepper.querySelectorAll("button")) {
+      expect(button).toBeDisabled()
+    }
+
+    resolution.current?.(completedInitializationResult)
+    expect(await screen.findByText("Verified initialization")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^Completion/ })).toBeEnabled()
+    expect(screen.getByRole("button", { name: /^Completion/ })).toHaveAttribute(
+      "aria-current",
+      "step",
+    )
+    expect(screen.getByRole("button", { name: /^Welcome/ })).toBeDisabled()
+  })
+
+  it("requests backend cancellation without assuming cancellation until the authoritative initialization outcome", async () => {
+    const control: {
+      reject: ((reason?: unknown) => void) | null
+    } = { reject: null }
+    const initializationPromise = new Promise<OnboardingInitializationResult>(
+      (_resolve, reject) => {
+        control.reject = reject
+      },
+    )
+    const service = createMockOnboardingService({
+      initializeImplementation: () => initializationPromise,
+    })
+    const { user } = renderOnboarding(service)
+
+    await reachReview(user)
+    await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
+    await screen.findByText("Backend validated the setup plan")
+    await user.click(
+      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+    )
+
+    const cancelButton = await screen.findByRole("button", {
+      name: "Request cancellation",
+    })
+    await user.click(cancelButton)
+    await waitFor(() => expect(service.cancelInitialization).toHaveBeenCalledTimes(1))
+
+    const requestedButton = await screen.findByRole("button", {
+      name: "Cancellation requested",
+    })
+    expect(requestedButton).toBeDisabled()
+    await user.click(requestedButton)
+    expect(service.cancelInitialization).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByText(/cancellation is not confirmed until initialization finishes/i),
+    ).toBeInTheDocument()
+
+    control.reject?.({
+      category: "cancelled",
+      code: "CANCELLED",
+      message:
+        "initialization cancelled before datastore mutation; initialization-created files were removed",
+    })
+
+    expect(await screen.findByText("Initialization cancelled")).toBeInTheDocument()
+    expect(
+      screen.getByText(/final confirmed outcome/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText("Verified initialization")).not.toBeInTheDocument()
+    expect(document.body.innerHTML).not.toContain(MASTER_SECRET)
+    expect(document.body.innerHTML).not.toContain(RECOVERY_SECRET)
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+  })
+
+  it("sends MongoDB URI only to typed validation and does not render or browser-persist it", async () => {
+    const mongoSecret = "mongodb+srv://secret-sentinel-7ac9@example.invalid/kavrix"
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+    await user.click(
+      screen.getByRole("button", {
+        name: /Advanced storage: zero-knowledge MongoDB/i,
+      }),
+    )
+    await user.click(
+      await screen.findByRole("radio", { name: /Zero-knowledge MongoDB/i }),
+    )
+    await user.type(screen.getByLabelText("Database"), "kavrix")
+    await user.type(screen.getByLabelText("Database collection"), "databases")
+    await user.type(screen.getByLabelText("Vault collection"), "vaults")
+    await user.type(screen.getByLabelText("MongoDB connection URI"), mongoSecret)
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    await screen.findByLabelText("Owner key file")
+    expect(service.validateStorage).toHaveBeenCalledWith(
+      expect.objectContaining({ mongoUri: mongoSecret }),
+    )
+    expect(document.body.innerHTML).not.toContain(mongoSecret)
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+  })
+
+  it("surfaces backend unavailability honestly and never enables browser-only initialization", async () => {
+    const service = createMockOnboardingService({ available: false })
+    const { user } = renderOnboarding(service)
+
+    expect(screen.getByTestId("backend-foundation-warning")).toHaveTextContent(
+      "nothing entered in this window alone creates or approves a vault",
+    )
+    await begin(user)
+    await user.click(screen.getByRole("button", { name: "Choose file" }))
+    expect(await screen.findByText(/file picker is unavailable/i)).toBeInTheDocument()
+
+    const input = screen.getByLabelText("Encrypted container file")
+    await user.clear(input)
+    await user.type(input, "/tmp/kavrix/container.kvx")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(await screen.findByLabelText("Owner key file")).toBeInTheDocument()
+
+    await completeSecurityStep(user)
+    await completeVaultStep(user)
+    await completeRecoveryStep(user)
+    await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
+    expect(
+      await screen.findByText(/backend cannot check the setup plan right now/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+    ).toBeDisabled()
+    expect(screen.queryByText("Verified initialization")).not.toBeInTheDocument()
+  })
+
+  it("reflects the current step outcome in the stepper instead of masking it", async () => {
+    const service = createMockOnboardingService()
+    service.validatePassphrase = vi.fn(async () => ({
+      valid: false,
+      issues: [
+        {
+          field: "masterPassphrase",
+          code: "too-short",
+          message: "Master passphrase is too short.",
+        },
+      ],
+      strength: { score: 0 as const, label: "very-weak" as const, feedback: [] },
+    }))
+    const { user } = renderOnboarding(service)
+
+    const welcomeStep = screen.getByTestId("onboarding-step-welcome")
+    expect(welcomeStep).toHaveAttribute("aria-current", "step")
+    expect(welcomeStep).toHaveAttribute("data-status", "in-progress")
+
+    await begin(user)
+    const storageStep = screen.getByTestId("onboarding-step-storage")
+    expect(storageStep).toHaveAttribute("aria-current", "step")
+    expect(storageStep).toHaveAttribute("data-status", "in-progress")
+    expect(screen.getByTestId("onboarding-step-welcome")).not.toHaveAttribute(
+      "aria-current",
+    )
+
+    await completeStorageStep(user)
+    expect(screen.getByTestId("onboarding-step-storage")).toHaveAttribute(
+      "data-status",
+      "complete",
+    )
+
+    const keyFile = await screen.findByLabelText("Owner key file")
+    await user.clear(keyFile)
+    await user.type(keyFile, "/tmp/kavrix/owner.key")
+    await user.type(screen.getByLabelText("Master passphrase"), MASTER_SECRET)
+    await user.type(
+      screen.getByLabelText("Confirm master passphrase"),
+      MASTER_SECRET,
+    )
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      await screen.findByText("Master passphrase is too short."),
+    ).toBeInTheDocument()
+
+    const securityStep = screen.getByTestId("onboarding-step-security")
+    expect(securityStep).toHaveAttribute("aria-current", "step")
+    expect(securityStep).toHaveAttribute("data-status", "invalid")
+    expect(securityStep).toHaveTextContent(/needs attention/i)
+    expect(securityStep).not.toHaveTextContent(/current/i)
+
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    await screen.findByLabelText("Encrypted container file")
+    expect(screen.getByTestId("onboarding-step-security")).toHaveAttribute(
+      "data-status",
+      "invalid",
+    )
+    expect(screen.getByTestId("onboarding-step-security")).not.toHaveAttribute(
+      "aria-current",
+    )
+    expect(screen.getByTestId("onboarding-step-storage")).toHaveAttribute(
+      "aria-current",
+      "step",
+    )
+    expect(screen.getByTestId("onboarding-step-storage")).toHaveAttribute(
+      "data-status",
+      "complete",
+    )
+  })
+
+  it("resolves every aria-describedby reference to a rendered element across all steps", async () => {
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    function expectReferencesToResolve(): void {
+      const described = document.querySelectorAll("[aria-describedby]")
+      expect(described.length).toBeGreaterThan(0)
+      for (const element of described) {
+        const tokens = (element.getAttribute("aria-describedby") ?? "")
+          .split(/\s+/)
+          .filter(Boolean)
+        expect(
+          tokens.length,
+          `aria-describedby on #${element.id} must not be empty`,
+        ).toBeGreaterThan(0)
+        for (const id of tokens) {
+          expect(
+            document.getElementById(id),
+            `#${element.id || element.tagName} references missing element #${id}`,
+          ).not.toBeNull()
+        }
+      }
+    }
+
+    expectReferencesToResolve()
+    await begin(user)
+    expectReferencesToResolve()
+
+    await user.click(
+      screen.getByRole("button", {
+        name: /Advanced storage: zero-knowledge MongoDB/i,
+      }),
+    )
+    await user.click(
+      await screen.findByRole("radio", { name: /Zero-knowledge MongoDB/i }),
+    )
+    expectReferencesToResolve()
+    await user.click(
+      screen.getByRole("radio", { name: /local encrypted container/i }),
+    )
+    expectReferencesToResolve()
+
+    await completeStorageStep(user)
+    expectReferencesToResolve()
+    await completeSecurityStep(user)
+    expectReferencesToResolve()
+    await completeVaultStep(user)
+    expectReferencesToResolve()
+    await completeRecoveryStep(user)
+    expectReferencesToResolve()
+  })
+
+  it("associates validation errors with their owning fields through stable conditional ids", async () => {
+    const service = createMockOnboardingService()
+    service.validateVault = vi.fn(async () => ({
+      valid: false,
+      issues: [
+        {
+          field: "vault.name",
+          code: "invalid-characters",
+          message: "The vault name contains unsupported characters.",
+        },
+      ],
+    }))
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+
+    const dataFile = await screen.findByLabelText("Encrypted container file")
+    expect(dataFile).toHaveAttribute(
+      "aria-describedby",
+      "storage-data-file-help",
+    )
+    expect(document.getElementById("storage-data-file-help")).not.toBeNull()
+
+    await completeStorageStep(user)
+
+    const ownerKey = await screen.findByLabelText("Owner key file")
+    expect(ownerKey).toHaveAttribute("aria-describedby", "owner-key-file-help")
+    expect(document.getElementById("owner-key-file-help")).not.toBeNull()
+
+    await completeSecurityStep(user)
+
+    const vaultName = await screen.findByLabelText("Vault name")
+    expect(vaultName).toHaveAttribute("aria-describedby", "vault-name-help")
+
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      await screen.findByText("The vault name contains unsupported characters."),
+    ).toBeInTheDocument()
+
+    const describedByTokens = (
+      screen
+        .getByLabelText("Vault name")
+        .getAttribute("aria-describedby") ?? ""
+    ).split(/\s+/)
+    expect(describedByTokens).toContain("vault-name-help")
+    expect(describedByTokens).toContain("vault-name-error")
+    expect(document.getElementById("vault-name-error")).not.toBeNull()
+    expect(
+      screen.getByLabelText("Vault name"),
+    ).toHaveAttribute("aria-invalid", "true")
+  })
+
+  it("wires MongoDB field errors to their inputs with conditional ids", async () => {
+    const service = createMockOnboardingService()
+    service.validateStorage = vi.fn(async () => ({
+      valid: false,
+      issues: [
+        {
+          field: "storage.database",
+          code: "invalid-name",
+          message: "The MongoDB database name is not valid.",
+        },
+      ],
+    }))
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+    await user.click(
+      screen.getByRole("button", {
+        name: /Advanced storage: zero-knowledge MongoDB/i,
+      }),
+    )
+    await user.click(
+      await screen.findByRole("radio", { name: /Zero-knowledge MongoDB/i }),
+    )
+    await user.type(screen.getByLabelText("Database"), "kavrix")
+    await user.type(screen.getByLabelText("Database collection"), "databases")
+    await user.type(screen.getByLabelText("Vault collection"), "vaults")
+    await user.type(
+      screen.getByLabelText("MongoDB connection URI"),
+      "mongodb://localhost/kavrix",
+    )
+
+    const databaseInput = screen.getByLabelText("Database")
+    expect(databaseInput).not.toHaveAttribute("aria-describedby")
+
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      await screen.findByText("The MongoDB database name is not valid."),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText("Database")).toHaveAttribute(
+      "aria-describedby",
+      "mongo-database-error",
+    )
+    expect(document.getElementById("mongo-database-error")).not.toBeNull()
+  })
+
+  it("wires recovery kit file help and error to the input through stable ids", async () => {
+    const service = createMockOnboardingService()
+    service.validateRecovery = vi.fn(async () => ({
+      valid: false,
+      issues: [
+        {
+          field: "recoveryFile",
+          code: "unsafe-destination",
+          message: "The recovery kit destination is not safe.",
+        },
+      ],
+      strength: null,
+    }))
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+    await completeStorageStep(user)
+    await completeSecurityStep(user)
+    await completeVaultStep(user)
+
+    const recoveryFile = await screen.findByLabelText("Recovery kit file")
+    expect(recoveryFile).toHaveAttribute(
+      "aria-describedby",
+      "recovery-kit-file-help",
+    )
+    expect(document.getElementById("recovery-kit-file-help")).not.toBeNull()
+    expect(document.getElementById("recovery-kit-file-error")).toBeNull()
+
+    await user.clear(recoveryFile)
+    await user.type(recoveryFile, "/tmp/kavrix/recovery.kvx")
+    await user.type(screen.getByLabelText("Recovery passphrase"), RECOVERY_SECRET)
+    await user.type(
+      screen.getByLabelText("Confirm recovery passphrase"),
+      RECOVERY_SECRET,
+    )
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: /I understand that recovery material/i,
+      }),
+    )
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    expect(
+      await screen.findByText("The recovery kit destination is not safe."),
+    ).toBeInTheDocument()
+    const tokens = (
+      screen.getByLabelText("Recovery kit file").getAttribute("aria-describedby") ??
+      ""
+    ).split(/\s+/)
+    expect(tokens).toContain("recovery-kit-file-help")
+    expect(tokens).toContain("recovery-kit-file-error")
+    expect(document.getElementById("recovery-kit-file-error")).not.toBeNull()
+  })
+
+  it("presents truthful finish guidance on completion without a dead-end vault navigation button", async () => {
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    await reachReview(user)
+    await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
+    await screen.findByText("Backend validated the setup plan")
+    await user.click(
+      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+    )
+
+    expect(await screen.findByText("Verified initialization")).toBeInTheDocument()
+
+    expect(
+      screen.queryByRole("button", { name: /continue to vault/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/desktop vault and credential screens are not part of this application yet/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/no vault workspace is implied/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/move the recovery kit to separate secure storage/i),
+    ).toBeInTheDocument()
+
+    const statusButton = screen.getByRole("button", {
+      name: "Re-check installation status",
+    })
+    expect(statusButton).toBeEnabled()
+    const statusCallsBefore = vi.mocked(service.status).mock.calls.length
+    await user.click(statusButton)
+    await waitFor(() =>
+      expect(vi.mocked(service.status).mock.calls.length).toBeGreaterThan(
+        statusCallsBefore,
+      ),
+    )
+    expect(
+      await screen.findByText(/backend status: not-configured/i),
+    ).toBeInTheDocument()
+  })
+
+  it("keeps internal engineering references out of user-facing copy", async () => {
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    expect(document.body.textContent ?? "").not.toMatch(
+      /KAV-ONB|KAV-CRED|ADR 0006|ADR 0007|Tauri|React\b|webview|\bIPC\b/,
+    )
+
+    await reachReview(user)
+    expect(document.body.textContent ?? "").not.toMatch(
+      /KAV-ONB|KAV-CRED|ADR 0006|ADR 0007|Tauri|React\b|webview|\bIPC\b/,
+    )
+
+    await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
+    await screen.findByText("Backend validated the setup plan")
+    await user.click(
+      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+    )
+    await screen.findByText("Verified initialization")
+    expect(document.body.textContent ?? "").not.toMatch(
+      /KAV-ONB|KAV-CRED|ADR 0006|ADR 0007|Tauri|React\b|webview|\bIPC\b/,
+    )
+  })
+})

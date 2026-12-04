@@ -12,11 +12,14 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
             crate::commands::support::OptionTemplate::LegacyDatabaseOnly,
             crate::commands::support::OptionTemplate::ProfileSelection,
         ],
-        options: &[crate::commands::support::flag(
-            "json",
-            "json",
-            "Emit machine-readable output.",
-        )],
+        options: &[
+            crate::commands::support::flag("json", "json", "Emit machine-readable output."),
+            crate::commands::support::flag(
+                "passphrase-stdin",
+                "passphrase-stdin",
+                "Read the vault passphrase as the first protected stdin frame.",
+            ),
+        ],
         trailing: None,
         usage: None,
     };

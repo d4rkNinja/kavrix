@@ -1,98 +1,146 @@
-import { LockKeyhole, ShieldCheck, TerminalSquare } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { KeyRound, LayoutTemplate, Lock, NotebookText } from "lucide-react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
+  OnboardingScreen,
+  createTauriOnboardingService,
+} from "@/features/onboarding"
+import {
+  CredentialTemplatesScreen,
+  CredentialsScreen,
+  UnlockScreen,
+  createTauriCredentialService,
+  type CredentialAccessStatus,
+} from "@/features/credentials"
+import { SecureNotesScreen, createTauriNoteService } from "@/features/notes"
+import { cn } from "@/lib/utils"
 
-const foundations = [
-  {
-    icon: TerminalSquare,
-    title: "One Rust engine",
-    description:
-      "CLI, TUI, and desktop interfaces must call the same typed application services.",
-  },
-  {
-    icon: LockKeyhole,
-    title: "No frontend authority",
-    description:
-      "React renders typed outcomes only. Rust owns validation, authorization, cryptography, and storage.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Explicit secret handling",
-    description:
-      "Secret-bearing screens require narrow IPC contracts, redacted defaults, and documented webview memory limits.",
-  },
-]
+type Phase =
+  | { kind: "loading" }
+  | { kind: "onboarding" }
+  | { kind: "locked"; vaultId?: string }
+  | { kind: "unlocked"; status: CredentialAccessStatus }
 
 function App() {
+  const onboardingService = useMemo(() => createTauriOnboardingService(), [])
+  const credentialService = useMemo(() => createTauriCredentialService(), [])
+  const noteService = useMemo(() => createTauriNoteService(), [])
+  const [phase, setPhase] = useState<Phase>({ kind: "loading" })
+  const [view, setView] = useState<"credentials" | "notes" | "templates">("credentials")
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const status = await onboardingService.status()
+        if (cancelled) {
+          return
+        }
+        if (status.state !== "configured") {
+          setPhase({ kind: "onboarding" })
+          return
+        }
+        const access = await credentialService.status()
+        if (cancelled) {
+          return
+        }
+        setPhase(access.locked ? { kind: "locked" } : { kind: "unlocked", status: access })
+      } catch {
+        if (!cancelled) {
+          setPhase({ kind: "onboarding" })
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [onboardingService, credentialService])
+
+  if (phase.kind === "loading") {
+    return (
+      <div className="flex min-h-svh items-center justify-center">
+        <Skeleton className="h-10 w-48" aria-label="Loading" />
+      </div>
+    )
+  }
+  if (phase.kind === "onboarding") {
+    return <OnboardingScreen />
+  }
+  if (phase.kind === "locked") {
+    return (
+      <UnlockScreen
+        service={credentialService}
+        vaultId={phase.vaultId}
+        onUnlocked={(status) => setPhase({ kind: "unlocked", status })}
+      />
+    )
+  }
+
+  async function lock() {
+    try {
+      await credentialService.lock()
+    } finally {
+      setPhase({ kind: "locked" })
+    }
+  }
+
+  // Vault switching is a real re-unlock flow, not a filter change: the shared
+  // engine scopes every credential operation to the vault selected at unlock,
+  // so the current session is explicitly locked (zeroizing key material) and
+  // the user re-authenticates against the chosen vault.
+  async function switchVault(vaultId: string) {
+    try {
+      await credentialService.lock()
+    } finally {
+      setPhase({ kind: "locked", vaultId })
+    }
+  }
+
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <section className="mx-auto flex min-h-screen w-full max-w-6xl flex-col justify-center gap-8 px-6 py-10">
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">Kavrix desktop foundation</Badge>
-            <Badge variant="outline">React + TypeScript + shadcn/ui</Badge>
-          </div>
-          <div className="max-w-3xl space-y-3">
-            <h1 className="text-4xl font-semibold tracking-tight text-balance md:text-5xl">
-              A security-first desktop shell, before any privileged integration.
-            </h1>
-            <p className="text-base leading-7 text-muted-foreground md:text-lg">
-              This workspace is the approved presentation layer for the future
-              Tauri desktop interface. It is not yet connected to vault,
-              credential, policy, grant, agent, recovery, or execution services.
-            </p>
-          </div>
-        </div>
-
-        <Alert>
-          <ShieldCheck />
-          <AlertTitle>Integration boundary</AlertTitle>
-          <AlertDescription>
-            Tauri IPC remains governed by ADR 0006 and the single-package spike.
-            Until that evidence exists, this frontend must not imply operational
-            access to secrets or privileged workflows.
-          </AlertDescription>
-        </Alert>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          {foundations.map((item) => (
-            <Card key={item.title}>
-              <CardHeader>
-                <div className="mb-2 flex size-9 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
-                  <item.icon className="size-4" aria-hidden="true" />
-                </div>
-                <CardTitle>{item.title}</CardTitle>
-                <CardDescription>{item.description}</CardDescription>
-              </CardHeader>
-            </Card>
-          ))}
-        </div>
-
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle>Current implementation status</CardTitle>
-            <CardDescription>
-              Presentation scaffold only; no secret-bearing workflow is enabled.
-            </CardDescription>
-          </CardHeader>
-          <Separator />
-          <CardContent className="grid gap-3 pt-4 text-sm text-muted-foreground md:grid-cols-3">
-            <span>63 shadcn/ui component modules installed</span>
-            <span>Typecheck, lint, unit test, and production build gates configured</span>
-            <span>All business operations remain owned by Rust services</span>
-          </CardContent>
-        </Card>
-      </section>
-    </main>
+    <div className="flex min-h-svh flex-col">
+      <header className="flex flex-wrap items-center gap-1 border-b px-3 py-2">
+        <span className="mr-3 text-sm font-semibold">Kavrix</span>
+        {(
+          [
+            ["credentials", "Credentials", KeyRound],
+            ["notes", "Secure Notes", NotebookText],
+            ["templates", "Templates", LayoutTemplate],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <Button
+            key={id}
+            type="button"
+            variant={view === id ? "secondary" : "ghost"}
+            size="sm"
+            onClick={() => setView(id)}
+            aria-current={view === id ? "page" : undefined}
+            className={cn("gap-1.5")}
+          >
+            <Icon className="size-4" />
+            {label}
+          </Button>
+        ))}
+        <div className="flex-1" />
+        <Button type="button" variant="outline" size="sm" onClick={() => void lock()}>
+          <Lock className="size-4" /> Lock
+        </Button>
+      </header>
+      <main className="flex min-h-0 flex-1 flex-col">
+        {view === "credentials" ? (
+          <CredentialsScreen
+            service={credentialService}
+            activeVaultId={phase.status.vaultId}
+            onVaultSwitch={(vaultId) => void switchVault(vaultId)}
+          />
+        ) : view === "notes" ? (
+          <SecureNotesScreen service={noteService} />
+        ) : (
+          <CredentialTemplatesScreen service={credentialService} />
+        )}
+      </main>
+    </div>
   )
 }
 

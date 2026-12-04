@@ -22,6 +22,45 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "Maximum matches to display.",
                 "50",
             ),
+            crate::commands::support::value(
+                "sort",
+                "sort",
+                "key",
+                "Sort by name, template, created, or updated.",
+            ),
+            crate::commands::support::flag("desc", "desc", "Sort in descending order."),
+            crate::commands::support::value(
+                "folder",
+                "folder",
+                "folder",
+                "Filter by folder id, exact name, or validated path.",
+            ),
+            crate::commands::support::flag(
+                "include-descendants",
+                "include-descendants",
+                "Include credentials in descendant folders.",
+            ),
+            crate::commands::support::flag(
+                "unfiled",
+                "unfiled",
+                "Show only credentials without a folder.",
+            ),
+            crate::commands::support::repeated_value(
+                "tag",
+                "tag",
+                "tag",
+                "Repeatable managed tag filter.",
+            ),
+            crate::commands::support::flag(
+                "match-any",
+                "match-any",
+                "Match any selected tag instead of all tags.",
+            ),
+            crate::commands::support::flag(
+                "without-tags",
+                "without-tags",
+                "Show only credentials without tags.",
+            ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
             crate::commands::support::flag(
                 "ignore-case",

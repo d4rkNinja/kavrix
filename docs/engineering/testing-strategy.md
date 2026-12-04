@@ -5,3 +5,8 @@ The test pyramid starts with domain/service invariants and extends to real bound
 Minimum negative categories: malformed input, wrong key/passphrase, tamper/context swap, rollback/fork, ambiguity, overwrite conflict, expiry/revocation/exhaustion, concurrent final-use consumption, cancellation, output/input overflow, plaintext leakage, control injection, and interface-equivalence divergence.
 
 Record evidence limits. Mocks are design tests, not proof of external behavior.
+
+
+## Repository-local artifact isolation
+
+All temporary test data, generated fixtures, onboarding artifacts, lock files, protected files, and integration-test working directories must be created below the repository, normally under `target/kavrix-test-tmp/` with a unique subdirectory per test. Tests must clean those directories on success and make best-effort cleanup on failure. Tests must not write to the real user home directory, real platform configuration directories, arbitrary system temporary directories, or any other location outside the repository. Production default paths may be represented as path values in pure unit tests, but no test may touch those paths.

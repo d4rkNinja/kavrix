@@ -139,6 +139,11 @@ do not silently remove the gate. Cross-platform claims require evidence from
 the claimed platform. MongoDB claims require a real transaction-capable
 integration test. Windows ACL/process claims require native Windows evidence.
 
+All test artifacts must remain inside the repository, normally under
+`target/kavrix-test-tmp/`, and tests must clean up their generated data. Do
+not write test data to real home/config directories or arbitrary external
+temporary locations.
+
 Do not weaken validation, tests, cryptographic parameters, permissions,
 schemas, resource bounds, or assertions merely to make a gate pass.
 
@@ -163,9 +168,15 @@ This root guide is the entry point, not the complete operating system. Before mo
 
 Feature implementation follows `.devin/agents/pipelines/feature-development.md`. Use the feature identifiers in `docs/product/feature-catalog.md` in tasks, tests, implementation notes, and documentation updates. Do not invent alternate architecture patterns, duplicate application services, bypass authorization to make tests pass, expose incomplete security functionality as working, or mark a feature verified without evidence.
 
+### Subagent delegation policy
+
+Follow `rules/12-agent-orchestration-rules.md` whenever subagents are used. Use subagents deliberately, not as default fan-out. At most three subagents may be concurrently active in total, including foreground and background agents. Parallel write scopes must be disjoint.
+
+For lightweight bounded tasks, use project role profiles pinned to `swe-2-flash-medium` (SWE-2 Flash). Heavyweight tasks use `heavy-task-agent`, pinned to `swe-2-1-max` (SWE-2.1 Max), with the canonical role file named in the delegation prompt. Do not use `subagent_general` for write-capable project delegation because it inherits the parent model instead of this routing policy.
+
 ### Interface expansion decision boundary
 
-The product direction includes a future Ratatui TUI and a Tauri/React desktop interface over the same Rust engine. ADR 0007 approves Node/npm and TypeScript only inside `desktop/frontend/` as presentation assets. React remains frontend interface assets only and never a second business engine. Tauri runtime integration remains blocked until ADR 0006 and the single-package integration spike provide evidence.
+The product direction includes a future Ratatui TUI and a Tauri/React desktop interface over the same Rust engine. ADR 0007 approves Node/npm and TypeScript only inside `desktop/frontend/` as presentation assets. React remains frontend interface assets only and never a second business engine. ADR 0006 accepts the single-package Tauri desktop onboarding shell; desktop runtime, packaging, production embedded-frontend behavior, and platform support remain evidence-bound and must not be claimed beyond recorded verification.
 
 ### Completion criteria additions
 

@@ -9,14 +9,14 @@ CLI, Ratatui TUI, and Tauri/React desktop must expose the same applicable capabi
 
 ## Existing implementation status
 
-Legacy ships a CLI and Ink TUI with shared core ports but no desktop and no Ratatui. Rust has CLI route scaffolding only. ADR 0007 now approves a React/TypeScript presentation workspace in `desktop/frontend/`; that workspace is scaffolded with Vite, Tailwind CSS, shadcn/ui, lint/typecheck/test/build gates, and a non-privileged foundation shell. Tauri IPC integration and any operational desktop workflow remain blocked pending ADR 0006 spike evidence.
+Legacy ships a CLI and Ink TUI with shared core ports but no desktop and no Ratatui. In Rust, most feature routes beyond credentials remain parser/service scaffolding that fails closed. The KAV-ONB-001 onboarding workflow is implemented end-to-end through the shared engine for two interfaces (CLI `kavrix init` guided/non-interactive stdin-frame modes; the desktop onboarding shell over typed Tauri IPC consumed by the React presentation workspace in `desktop/frontend/`, approved by ADR 0007 and integrated under ADR 0006). The credential feature family (KAV-CRED-001 through KAV-CRED-007, KAV-CRED-013) is now implemented over the shared `CredentialService` on all three interfaces: CLI routes (`add`/`get`/`ls`/`mv`/`rm` plus `credential`, `field`, `template`, hidden `vault`/`has`/`view` namespaces), a Ratatui TUI (`src/presentation/tui/`, launched by `kavrix tui` behind a TTY gate with masked unlock, reveal overlay, clipboard copy via `ClipboardPort`, and five-minute idle lock), and the desktop credentials workspace (`credential_*` typed IPC in `src/infrastructure/ipc/credential.rs` plus the React `features/credentials/` screens). Desktop evidence remains macOS-only raw-IPC probe evidence plus jsdom frontend tests; it is not visual, accessibility, packaging, or non-macOS evidence. TUI evidence is macOS terminal unit/integration coverage, not full interactive session verification. CLI/desktop/TUI equivalence has not been verified by an automated parity matrix. Credential evidence is preliminary: targeted credential tests pass (5/5 including the active-field-count bound regression) and `cargo fmt`/`check` pass after recent core fixes, but the full verification gate sweep is pending rerun — see `docs/engineering/validation-evidence.md`.
 
 ## Proposed improvements
 
 - Define parity at workflow/service-contract level, not identical screens.
 - CLI uniquely owns process exit/stdin automation.
 - TUI/desktop expose guided interactions.
-- Keep TypeScript constrained to `desktop/frontend/` presentation assets under ADR 0007; resolve Tauri integration layout through ADR 0006 before IPC implementation.
+- Keep TypeScript constrained to `desktop/frontend/` presentation assets under ADR 0007; the Tauri integration layout is resolved by ADR 0006 and any interface expansion beyond the onboarding shell remains evidence-bound per platform.
 
 ## User journeys
 
@@ -88,3 +88,5 @@ Use synthetic secrets and isolated/disposable infrastructure. Include malformed 
 | Secret generation | Required | Required | Required | Explicit reveal/copy rules |
 | Stdin frames/exit codes | Required | Not applicable | Not applicable | Interface-specific exception |
 | Command palette | Optional compatibility behavior | Required | Required | Interaction parity, not business operation |
+
+**Live evidence:** the init/onboarding row is implemented on CLI and desktop; credential CRUD/reveal/copy/templates/custom-fields and the `vault list`/`status` subset are implemented on all three interfaces per the status paragraph above. Every other matrix row remains a target and fails closed (`UNIMPLEMENTED`) where scaffolded.

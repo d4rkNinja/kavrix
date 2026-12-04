@@ -1,6 +1,7 @@
 ---
 name: infrastructure-agent
-description: Storage, filesystem, platform, process, keychain, IPC, and locking adapters
+description: Lightweight storage, filesystem, platform, process, keychain, IPC, and locking tasks
+model: swe-2-flash-medium
 ---
 
 # Storage, filesystem, platform, process adapters

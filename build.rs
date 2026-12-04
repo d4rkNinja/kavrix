@@ -1,0 +1,81 @@
+const DESKTOP_COMMANDS: &[&str] = &[
+    "onboarding_status",
+    "onboarding_defaults",
+    "onboarding_validate_storage",
+    "onboarding_test_connection",
+    "onboarding_validate_passphrase",
+    "onboarding_validate_vault",
+    "onboarding_validate_recovery",
+    "onboarding_preview",
+    "onboarding_initialize",
+    "onboarding_cancel_initialization",
+    "onboarding_inspect_incomplete",
+    "onboarding_pick_directory",
+    "onboarding_pick_file",
+    "credential_unlock",
+    "credential_lock",
+    "credential_status",
+    "credential_list",
+    "credential_vaults",
+    "credential_get",
+    "credential_metadata",
+    "credential_duplicate_check",
+    "credential_create",
+    "credential_update",
+    "credential_rename",
+    "credential_remove",
+    "credential_duplicate",
+    "credential_reveal_field",
+    "credential_copy_field",
+    "credential_field_add",
+    "credential_field_update",
+    "credential_field_update_label",
+    "credential_field_remove",
+    "credential_field_reorder",
+    "template_list",
+    "template_get",
+    "template_validate",
+    "template_create",
+    "template_update",
+    "template_remove",
+    "folder_create",
+    "folder_list",
+    "folder_tree",
+    "folder_get",
+    "folder_update",
+    "folder_move",
+    "folder_remove",
+    "tag_create",
+    "tag_list",
+    "tag_get",
+    "tag_update",
+    "tag_assign",
+    "tag_unassign",
+    "tag_merge",
+    "tag_remove",
+    "credential_move",
+    "credential_bulk_move",
+    "note_create",
+    "note_list",
+    "note_get_metadata",
+    "note_update",
+    "note_reveal_content",
+    "note_copy_content",
+    "note_pin",
+    "note_unpin",
+    "note_remove",
+    "note_list_for_credential",
+];
+
+fn main() {
+    println!("cargo:rerun-if-changed=desktop/capabilities");
+    println!("cargo:rerun-if-changed=desktop/tauri.conf.json");
+
+    let attributes = tauri_build::Attributes::new()
+        .config_path("desktop/tauri.conf.json")
+        .capabilities_path_pattern("desktop/capabilities/**/*")
+        .app_manifest(tauri_build::AppManifest::new().commands(DESKTOP_COMMANDS))
+        .codegen(tauri_build::CodegenContext::new());
+
+    tauri_build::try_build(attributes).expect("failed to run tauri-build");
+}

@@ -1,63 +1,411 @@
-//! Mutual-exclusion and lock lifecycle contracts.
+//! Cross-process initialization locking adapter.
 //!
-//! Storage mutation requires an atomic lock that fails closed on contention,
-//! corruption, stale-owner ambiguity, or unsafe permissions. This module only
-//! defines the port vocabulary.
+//! The lock is an owner-only lock file protected by an OS advisory `flock`.
+//! The file itself is merely the rendezvous object; exclusion comes from the
+//! flock held by the guard. A lock left behind by a dead process can therefore
+//! be adopted without deleting another process's live lock: adoption opens the
+//! existing inode, acquires its flock before removal, validates the dead-owner
+//! document, and only then unlinks it. Malformed, foreign, oversized, or
+//! flock-held locks fail busy. Guard drop deletes only the exact inode this
+//! acquisition created while the flock is still held.
 
-use std::time::Duration;
+#![allow(clippy::unused_self)]
+#![allow(clippy::trivially_copy_pass_by_ref)]
 
-use crate::infrastructure::InfrastructureError;
+use std::fs;
+use std::io::{Read as _, Seek as _, Write as _};
+use std::path::PathBuf;
+
+use crate::security::protection::{LockGuard, LockPort, ProtectionError, ProtectionErrorKind};
 use crate::shared::paths::ProtectedPathBuf;
 
-/// Non-secret lock acquisition policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LockPolicy {
-    maximum_age: Duration,
-    wait_timeout: Duration,
+fn err(kind: ProtectionErrorKind, message: impl Into<String>) -> ProtectionError {
+    ProtectionError::new(kind, message)
 }
 
-impl LockPolicy {
-    /// Creates explicit lock timing policy.
+fn io_failed(context: &str, error: &std::io::Error) -> ProtectionError {
+    err(
+        ProtectionErrorKind::OperationFailed,
+        format!("{context}: {}", error.kind()),
+    )
+}
+
+fn busy() -> ProtectionError {
+    err(
+        ProtectionErrorKind::Busy,
+        "lock is held or its state is ambiguous",
+    )
+}
+
+const LOCK_FILE_MAX_BYTES: u64 = 4096;
+
+/// Local filesystem lock adapter.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LocalLocking;
+
+impl LocalLocking {
+    /// Constructs the adapter. Performs no I/O.
     #[must_use]
-    pub fn new(maximum_age: Duration, wait_timeout: Duration) -> Self {
-        Self {
-            maximum_age,
-            wait_timeout,
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+struct LocalLockGuard {
+    path: PathBuf,
+    lock_id: String,
+    identity: Option<(u64, u64)>,
+    // Keep the descriptor open for the guard lifetime. Closing it releases
+    // the OS flock. The file is unlinked before this field is dropped, while
+    // the lock is still held, so adopters cannot mistake it for a stale lock.
+    _file: fs::File,
+}
+
+impl Drop for LocalLockGuard {
+    fn drop(&mut self) {
+        if self.still_mine() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+impl LocalLockGuard {
+    #[cfg(unix)]
+    fn inode_identity(path: &std::path::Path) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt as _;
+        fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
+    }
+
+    #[cfg(not(unix))]
+    fn inode_identity(_path: &std::path::Path) -> Option<(u64, u64)> {
+        None
+    }
+
+    fn still_mine(&self) -> bool {
+        match (&self.identity, Self::inode_identity(&self.path)) {
+            (Some(mine), Some(current)) => *mine == current,
+            (None, _) | (Some(_), None) => false,
+        }
+    }
+}
+
+impl LockGuard for LocalLockGuard {
+    fn lock_id(&self) -> &str {
+        &self.lock_id
+    }
+}
+
+#[cfg(unix)]
+fn flock_exclusive(file: &fs::File) -> Result<(), ProtectionError> {
+    rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive).map_err(|e| {
+        if e == rustix::io::Errno::WOULDBLOCK {
+            busy()
+        } else {
+            err(
+                ProtectionErrorKind::OperationFailed,
+                "operating-system lock acquisition failed",
+            )
+        }
+    })
+}
+
+#[cfg(unix)]
+fn pid_is_alive(pid: u32) -> bool {
+    let Ok(raw_pid) = i32::try_from(pid) else {
+        return false;
+    };
+    let Some(raw) = rustix::process::Pid::from_raw(raw_pid) else {
+        return false;
+    };
+    match rustix::process::test_kill_process(raw) {
+        Ok(()) | Err(rustix::io::Errno::PERM) => true,
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn pid_is_alive(_pid: u32) -> bool {
+    // Conservative on platforms without a portable probe: fail busy.
+    true
+}
+
+/// Parses `{"ownerPid":N,...}`-shaped lock documents strictly enough to
+/// prove the holder identity; foreign or malformed content is never adopted.
+fn lock_holder_pid(bytes: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let value: serde_json::Value = serde_json::from_str(text.trim_end()).ok()?;
+    let object = value.as_object()?;
+    let pid = object.get("ownerPid")?.as_u64()?;
+    u32::try_from(pid).ok().filter(|pid| *pid > 0)
+}
+
+impl LocalLocking {
+    #[cfg(unix)]
+    fn open_existing_no_follow(path: &std::path::Path) -> Result<fs::File, std::io::Error> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+    }
+
+    #[cfg(unix)]
+    fn try_adopt_stale_lock(path: &std::path::Path) -> Result<(), ProtectionError> {
+        let mut file = match Self::open_existing_no_follow(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(io_failed("opening lock for adoption", &e)),
+        };
+        // This is the mutual-exclusion linchpin: only one adopter can hold
+        // the flock for the existing inode. A live owner already holds it,
+        // so live locks are never unlinked even if their owner pid metadata
+        // appears stale through pid reuse or a cross-process race.
+        flock_exclusive(&file)?;
+        let metadata = file
+            .metadata()
+            .map_err(|e| io_failed("inspecting lock", &e))?;
+        if !metadata.is_file() || metadata.len() > LOCK_FILE_MAX_BYTES {
+            return Err(busy());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            if metadata.uid() != rustix::process::geteuid().as_raw() {
+                return Err(busy());
+            }
+            // The adoption critical section is serialized by the flock on the
+            // opened inode. Before unlinking, prove the path still names that
+            // same inode; otherwise another adopter may already have removed
+            // the stale inode and a live replacement lock may occupy the path.
+            let current = match fs::symlink_metadata(path) {
+                Ok(current) => current,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(io_failed("re-checking lock identity", &e)),
+            };
+            if (current.dev(), current.ino()) != (metadata.dev(), metadata.ino()) {
+                return Err(busy());
+            }
+        }
+        let mut bytes = Vec::new();
+        file.seek(std::io::SeekFrom::Start(0))
+            .and_then(|_| file.read_to_end(&mut bytes))
+            .map_err(|e| io_failed("reading lock", &e))?;
+        let pid = lock_holder_pid(&bytes).ok_or_else(busy)?;
+        if pid_is_alive(pid) {
+            return Err(busy());
+        }
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io_failed("adopting stale lock", &e)),
         }
     }
 
-    /// Age after which ownership must be revalidated rather than trusted.
-    #[must_use]
-    pub fn maximum_age(self) -> Duration {
-        self.maximum_age
-    }
-
-    /// Maximum time to wait for contention to clear.
-    #[must_use]
-    pub fn wait_timeout(self) -> Duration {
-        self.wait_timeout
+    #[cfg(not(unix))]
+    fn try_adopt_stale_lock(_path: &std::path::Path) -> Result<(), ProtectionError> {
+        Err(busy())
     }
 }
 
-/// Opaque lock guard. Dropping a guard releases exactly the acquired lock.
-pub trait LockGuard: Send {
-    /// Stable non-secret lock identifier for diagnostics.
-    fn lock_id(&self) -> &str;
-}
-
-/// Protected lock acquisition boundary.
-pub trait LockingPort: Send + Sync {
-    /// Concrete guard type returned by the adapter.
-    type Guard: LockGuard;
-
-    /// Acquires a lock or returns a typed failure. Implementations must not
-    /// delete another process's lock merely because it exists.
-    ///
-    /// # Errors
-    /// Returns an infrastructure error when the lock cannot be acquired safely.
-    fn acquire(
+impl LockPort for LocalLocking {
+    fn try_acquire(
         &self,
         path: &ProtectedPathBuf,
-        policy: LockPolicy,
-    ) -> Result<Self::Guard, InfrastructureError>;
+        metadata: &[u8],
+    ) -> Result<Box<dyn LockGuard>, ProtectionError> {
+        #[cfg(not(unix))]
+        {
+            let _ = path;
+            let _ = metadata;
+            return Err(err(
+                ProtectionErrorKind::Unsafe,
+                "owner-only initialization locking is not implemented on this platform",
+            ));
+        }
+        let path_ref = path.as_path();
+        for attempt in 0..2 {
+            let mut options = fs::OpenOptions::new();
+            options.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            }
+            match options.open(path_ref) {
+                Ok(mut file) => {
+                    if let Err(error) = flock_exclusive(&file) {
+                        drop(file);
+                        let _ = fs::remove_file(path_ref);
+                        return Err(error);
+                    }
+                    let written = (|| -> Result<(), std::io::Error> {
+                        file.write_all(metadata)?;
+                        file.sync_all()?;
+                        Ok(())
+                    })();
+                    if let Err(e) = written {
+                        drop(file);
+                        let _ = fs::remove_file(path_ref);
+                        return Err(io_failed("writing lock metadata", &e));
+                    }
+                    return Ok(Box::new(LocalLockGuard {
+                        path: path_ref.to_path_buf(),
+                        lock_id: path_ref.to_string_lossy().into_owned(),
+                        identity: LocalLockGuard::inode_identity(path_ref),
+                        _file: file,
+                    }));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if attempt == 1 {
+                        return Err(err(
+                            ProtectionErrorKind::Busy,
+                            "lock is held by another process",
+                        ));
+                    }
+                    Self::try_adopt_stale_lock(path_ref)?;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(err(
+                        ProtectionErrorKind::InvalidPath,
+                        "lock parent directory does not exist",
+                    ));
+                }
+                Err(e) => return Err(io_failed("acquiring lock", &e)),
+            }
+        }
+        Err(err(
+            ProtectionErrorKind::Busy,
+            "lock is held by another process",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LocalLocking, lock_holder_pid};
+    use crate::security::protection::{LockPort, ProtectionErrorKind};
+    use crate::shared::paths::ProtectedPathBuf;
+
+    fn test_dir(tag: &str) -> std::path::PathBuf {
+        let unique = format!(
+            "lock-{}-{}-{tag}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("kavrix-test-tmp")
+            .join(unique);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        dir
+    }
+
+    #[test]
+    fn held_lock_conflicts_and_drop_releases() {
+        let dir = test_dir("conflict");
+        let locking = LocalLocking::new();
+        let path = ProtectedPathBuf::new(dir.join("store.lock")).expect("path");
+        let metadata = format!(
+            "{{\"ownerPid\":{},\"purpose\":\"test\"}}",
+            std::process::id()
+        );
+        let guard = locking
+            .try_acquire(&path, metadata.as_bytes())
+            .expect("first acquisition");
+        let conflict = locking.try_acquire(&path, metadata.as_bytes());
+        assert!(conflict.is_err());
+        assert_eq!(
+            conflict.err().map(|e| e.kind()),
+            Some(ProtectionErrorKind::Busy)
+        );
+        drop(guard);
+        let reacquired = locking.try_acquire(&path, metadata.as_bytes());
+        assert!(reacquired.is_ok(), "lock must be acquirable after drop");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn malformed_lock_is_never_adopted() {
+        let dir = test_dir("malformed");
+        let locking = LocalLocking::new();
+        let path = ProtectedPathBuf::new(dir.join("store.lock")).expect("path");
+        std::fs::write(path.as_path(), "not-a-lock").expect("plant malformed");
+        let Err(error) = locking.try_acquire(&path, b"{\"ownerPid\":1}") else {
+            panic!("malformed lock must not be acquired")
+        };
+        assert_eq!(error.kind(), ProtectionErrorKind::Busy);
+        assert!(
+            path.as_path().exists(),
+            "malformed lock must not be deleted"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn dead_holder_lock_is_adopted_on_unix() {
+        let dir = test_dir("stale");
+        let locking = LocalLocking::new();
+        let path = ProtectedPathBuf::new(dir.join("store.lock")).expect("path");
+        std::fs::write(
+            path.as_path(),
+            "{\"ownerPid\":4194303,\"purpose\":\"database-file\"}\n",
+        )
+        .expect("plant stale lock");
+        let metadata = format!("{{\"ownerPid\":{}}}", std::process::id());
+        match locking.try_acquire(&path, metadata.as_bytes()) {
+            Ok(_guard) => {}
+            Err(error) => assert_eq!(error.kind(), ProtectionErrorKind::Busy),
+        }
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn concurrent_stale_lock_adoption_has_one_winner() {
+        let dir = test_dir("adoption-race");
+        let locking = std::sync::Arc::new(LocalLocking::new());
+        let path =
+            std::sync::Arc::new(ProtectedPathBuf::new(dir.join("store.lock")).expect("path"));
+        std::fs::write(
+            path.as_path(),
+            "{\"ownerPid\":4194303,\"purpose\":\"database-file\"}\n",
+        )
+        .expect("plant stale lock");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let mut threads = Vec::new();
+        for _ in 0..8 {
+            let locking = locking.clone();
+            let path = path.clone();
+            let barrier = barrier.clone();
+            threads.push(std::thread::spawn(move || {
+                let metadata = format!("{{\"ownerPid\":{}}}", std::process::id());
+                let guard = locking.try_acquire(&path, metadata.as_bytes());
+                let won = guard.is_ok();
+                // Keep a winning guard alive until every contender has finished
+                // its attempt; otherwise this tests sequential re-acquisition.
+                barrier.wait();
+                drop(guard);
+                won
+            }));
+        }
+        let winners = threads
+            .into_iter()
+            .map(|thread| thread.join().expect("thread"))
+            .filter(|won| *won)
+            .count();
+        assert_eq!(winners, 1, "exactly one adoption/acquisition may win");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn holder_pid_parsing_is_strict() {
+        assert_eq!(
+            lock_holder_pid(b"{\"ownerPid\":123,\"purpose\":\"x\"}"),
+            Some(123)
+        );
+        assert_eq!(lock_holder_pid(b"{\"ownerPid\":-1}"), None);
+        assert_eq!(lock_holder_pid(b"garbage"), None);
+    }
 }

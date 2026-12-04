@@ -21,24 +21,25 @@ Every implementation task must expand the row for its operation into a complete 
 
 | Operation ID | Family | Operation | Feature IDs | Interfaces | Current status | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `OP-CRED-001` | Credential | `credential_create_simple` | `KAV-CRED-001/003` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | flat name/value compatibility path |
-| `OP-CRED-002` | Credential | `credential_create_structured` | `KAV-CRED-001/004/005` | CLI/TUI/Desktop | Legacy structured shipped; unified template workflow planned | one shared aggregate for all templates |
-| `OP-CRED-003` | Credential | `credential_list_search` | `KAV-CRED-001/009` | CLI/TUI/Desktop | Legacy list shipped; enhanced search planned | redacted summaries only |
-| `OP-CRED-004` | Credential | `credential_show` | `KAV-CRED-001/007` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | masked by default |
-| `OP-CRED-005` | Credential | `credential_reveal_field` | `KAV-CRED-007` | CLI/TUI/Desktop | Legacy field authorization exists; simplified operation planned | secret-bearing explicit operation |
-| `OP-CRED-006` | Credential | `credential_copy_field` | `KAV-CRED-007` | TUI/Desktop; CLI where platform appropriate | Planned enhancement | clipboard exposure requires explicit authorization and timeout semantics |
-| `OP-CRED-007` | Credential | `credential_edit` | `KAV-CRED-001/006` | CLI/TUI/Desktop | Legacy item/field edit capabilities exist; unified edit planned | expected revision required |
-| `OP-CRED-008` | Credential | `credential_rename` | `KAV-CRED-002` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | must not alter security bindings |
-| `OP-CRED-009` | Credential | `credential_move` | `KAV-CRED-002/008` | CLI/TUI/Desktop | Legacy path movement exists; optional-folder model planned | must not alter security bindings |
-| `OP-CRED-010` | Credential | `credential_remove` | `KAV-CRED-001` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | archive/delete semantics are format-specific |
-| `OP-CRED-011` | Credential | `credential_permanently_remove` | `KAV-CRED-001` | CLI/Desktop advanced/TUI advanced | Legacy destructive capabilities exist; unified safe removal planned | protected destructive operation |
-| `OP-CRED-012` | Credential | `credential_duplicate_check` | `KAV-CRED-013` | CLI/TUI/Desktop | Legacy subsets shipped | never merge automatically |
-| `OP-CRED-013` | Credential | `credential_history_list` | `KAV-CRED-012` | CLI/TUI/Desktop | Legacy 0.3.4 shipped; Rust scaffolded | bounded authenticated snapshots |
-| `OP-CRED-014` | Credential | `credential_snapshot_show` | `KAV-CRED-012` | CLI/TUI/Desktop | Legacy 0.3.4 shipped | redacted by default |
-| `OP-CRED-015` | Credential | `credential_snapshot_restore` | `KAV-CRED-012` | CLI/TUI/Desktop | Legacy 0.3.4 shipped | restores as a fresh revision |
-| `OP-CRED-016` | Credential | `credential_template_list` | `KAV-CRED-005` | CLI/TUI/Desktop | Planned enhancement | includes legacy-compatible and new templates |
-| `OP-CRED-017` | Credential | `credential_template_show` | `KAV-CRED-005` | CLI/TUI/Desktop | Planned enhancement | schema/presentation metadata only |
-| `OP-CRED-018` | Credential | `credential_generate_into` | `KAV-CRED-014/KAV-DEV-002` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | generated secret is stored directly, not displayed by default |
+| `OP-CRED-001` | Credential | `credential_create_simple` | `KAV-CRED-001/003` | CLI/TUI/Desktop | Rust implemented subset | `kavrix add`/`credential create`/`item create` create template-bound and flat-projection credentials over `CredentialService`; macOS unit/integration evidence only; see [credentials.md](credentials.md) |
+| `OP-CRED-002` | Credential | `credential_create_structured` | `KAV-CRED-001/004/005` | CLI/TUI/Desktop | Rust implemented subset | template-bound creation writes internal groups/`templateValues` via the same service; no second engine; see [credentials.md](credentials.md) and [templates.md](templates.md) |
+| `OP-CRED-003` | Credential | `credential_list_search` | `KAV-CRED-001/009` | CLI/TUI/Desktop | Rust implemented subset | query/template/tags filter, sort, and offset/limit implemented in the service; CLI exposes pattern/template/limit/include-removed; tag filters and sort flags not yet exposed |
+| `OP-CRED-004` | Credential | `credential_show` | `KAV-CRED-001/007` | CLI/TUI/Desktop | Rust implemented subset | masked details by default; `credential show`/`item show`/desktop `credential_get`/`metadata` over the same service |
+| `OP-CRED-005` | Credential | `credential_reveal_field` | `KAV-CRED-007` | CLI/TUI/Desktop | Rust implemented subset | authorization-before-release and reveal policies enforced; reauthentication policy is stored but not yet evaluated; see [credential-fields.md](credential-fields.md) |
+| `OP-CRED-006` | Credential | `credential_copy_field` | `KAV-CRED-007` | TUI/Desktop; CLI where platform appropriate | Rust implemented subset | plaintext is placed on the clipboard inside Rust via `ClipboardPort`; no composed adapter fails typed unsupported; explicit-empty copy is typed unsupported |
+| `OP-CRED-007` | Credential | `credential_edit` | `KAV-CRED-001/006` | CLI/TUI/Desktop | Rust implemented subset | masked keep/replace/clear updates plus custom-field add/update/remove/reorder under expected-revision compare-and-write; custom fields use itemFields/itemValues |
+| `OP-CRED-008` | Credential | `credential_rename` | `KAV-CRED-002` | CLI/TUI/Desktop | Rust implemented subset | `credential rename`/`mv` adapters; must not alter security bindings |
+| `OP-CRED-009` | Credential | `credential_move` | `KAV-CRED-002/008` | CLI/TUI/Desktop | Deferred | folders are contract-only/deferred; `mv` is a rename compatibility adapter, not folder movement |
+| `OP-CRED-010` | Credential | `credential_remove` | `KAV-CRED-001` | CLI/TUI/Desktop | Rust implemented subset | non-permanent `deletedAt` tombstone requiring exact-name confirmation; permanent removal (`OP-CRED-011`) is not implemented |
+| `OP-CRED-011` | Credential | `credential_permanently_remove` | `KAV-CRED-001` | CLI/Desktop advanced/TUI advanced | Not implemented | no permanent-removal route exists; tombstone remove only |
+| `OP-CRED-012` | Credential | `credential_duplicate_check` | `KAV-CRED-013` | CLI/TUI/Desktop | Rust implemented subset | `has`/`duplicate_name_report`/desktop `credential_duplicate_check` report exact active-name matches only; the full conflict report is not implemented; never merge automatically |
+| `OP-CRED-013` | Credential | `credential_history_list` | `KAV-CRED-012` | CLI/TUI/Desktop | Deferred | routes delegate to fail-closed `UNIMPLEMENTED` |
+| `OP-CRED-014` | Credential | `credential_snapshot_show` | `KAV-CRED-012` | CLI/TUI/Desktop | Deferred | no snapshot surface exists |
+| `OP-CRED-015` | Credential | `credential_snapshot_restore` | `KAV-CRED-012` | CLI/TUI/Desktop | Deferred | no snapshot surface exists |
+| `OP-CRED-016` | Credential | `credential_template_list` | `KAV-CRED-005` | CLI/TUI/Desktop | Rust implemented | immutable 16-entry built-in registry only; no user-defined template persistence |
+| `OP-CRED-017` | Credential | `credential_template_show` | `KAV-CRED-005` | CLI/TUI/Desktop | Rust implemented | schema/presentation metadata only; built-in registry authoritative |
+| `OP-CRED-018` | Credential | `credential_generate_into` | `KAV-CRED-014/KAV-DEV-002` | CLI/TUI/Desktop | Deferred | `generate` delegates to fail-closed `UNIMPLEMENTED`; generated-secret storage is not wired |
+| `OP-CRED-019` | Credential | `credential_template_validate` | `KAV-CRED-005/006` | CLI/TUI/Desktop | Rust implemented | side-effect-free draft validation via `validate_template_draft`; no template persistence |
 | `OP-VAULT-001` | Vault | `vault_create` | `KAV-VAULT-001/002` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | independently encrypted vault |
 | `OP-VAULT-002` | Vault | `vault_list` | `KAV-VAULT-002/005` | CLI/TUI/Desktop | Legacy shipped; Rust scaffolded | safe metadata summaries |
 | `OP-VAULT-003` | Vault | `vault_show` | `KAV-VAULT-005` | CLI/TUI/Desktop | Legacy subsets shipped | no key material |
@@ -139,6 +140,16 @@ Every implementation task must expand the row for its operation into a complete 
 | `OP-DEV-004` | Developer tools | `project_validate` | `KAV-DEV-003/004/005` | CLI/TUI/Desktop | Legacy validation occurs during run/agent workflows; standalone validate planned | strict schema validation |
 | `OP-DEV-005` | Developer tools | `project_explain` | `KAV-DEV-003/004/005` | CLI/TUI/Desktop | Planned enhancement; legacy dry-run evidence is execution/agent-specific | references only, no secrets |
 | `OP-DEV-006` | Developer tools | `frames_describe` | `KAV-DEV-006` | CLI | Implemented in Rust foundation | stdin-frame introspection |
+| `OP-ONB-001` | Onboarding | `onboarding_status` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | existing/incomplete installation detection without secrets |
+| `OP-ONB-002` | Onboarding | `onboarding_defaults` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | platform-specific non-secret defaults |
+| `OP-ONB-003` | Onboarding | `onboarding_validate_storage` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | storage/path/TLS/name validation |
+| `OP-ONB-004` | Onboarding | `onboarding_test_connection` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | connectivity and transaction capability; URI secret only in request |
+| `OP-ONB-005` | Onboarding | `onboarding_validate_passphrase` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | shared master/recovery passphrase validation |
+| `OP-ONB-006` | Onboarding | `onboarding_validate_vault` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | first-vault metadata validation |
+| `OP-ONB-007` | Onboarding | `onboarding_validate_recovery` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | protected recovery destination and independent passphrase validation |
+| `OP-ONB-008` | Onboarding | `onboarding_preview` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | full sanitized preflight and initialization plan |
+| `OP-ONB-009` | Onboarding | `onboarding_initialize` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | verified initialization with progress and cancellation boundaries |
+| `OP-ONB-010` | Onboarding | `onboarding_inspect_incomplete` | `KAV-ONB-001` | CLI/TUI/Desktop | In implementation | non-destructive incomplete-setup reconciliation guidance |
 | `OP-SYS-001` | System | `system_init` | `KAV-SYS-001` | CLI/TUI/Desktop onboarding | Legacy shipped; Rust scaffolded | guided onboarding |
 | `OP-SYS-002` | System | `system_status` | `KAV-SYS-002` | CLI/TUI/Desktop | Legacy status subsets; unified status planned | safe metadata |
 | `OP-SYS-003` | System | `system_doctor` | `KAV-SYS-002` | CLI/TUI/Desktop | Legacy shipped | redacted diagnostics |
@@ -150,7 +161,7 @@ Every implementation task must expand the row for its operation into a complete 
 | `OP-SYS-009` | System | `system_update_check` | `KAV-SYS-006` | CLI/TUI/Desktop | Planned replacement | native authenticity verification required |
 | `OP-SYS-010` | System | `system_shutdown` | `KAV-SYS-007` | TUI/Desktop/internal | Planned | best-effort cleanup |
 | `OP-UI-001` | Interfaces | `ui_launch_tui` | `KAV-UI-002` | CLI | Legacy TUI shipped in Ink; Ratatui rewrite planned | interactive terminal only |
-| `OP-UI-002` | Interfaces | `ui_launch_desktop` | `KAV-UI-003/005` | CLI/desktop launcher | Planned; blocked pending ADR 0006 | must not activate in non-interactive use |
+| `OP-UI-002` | Interfaces | `ui_launch_desktop` | `KAV-UI-003/005` | CLI/desktop launcher | Implemented for onboarding shell; production/platform evidence incomplete | must not activate in non-interactive use |
 
 ## Shared invariants
 
@@ -165,4 +176,4 @@ Every implementation task must expand the row for its operation into a complete 
 
 ## Current implementation state
 
-The current Rust scaffold defines service boundaries and typed failure behavior, but almost all operations fail closed as `UNIMPLEMENTED`. `frames_describe` is implemented as the `kavrix frames` introspection workflow, and package version output exists. This registry is a target contract and implementation index, not evidence that the operations currently work.
+The current Rust implementation has real shared-service onboarding operations for the declared KAV-ONB-001 scope, the `kavrix frames` introspection workflow, package version output, and a substantial credential-surface implementation: `CredentialService` backs the CLI credential/template/vault/item/field adapters, the Ratatui TUI credential manager, and the desktop `credential_*`/`template_*` IPC. OP-CRED-013/014/015/018/009/011 and the remaining non-credential operations remain deferred or fail closed as `UNIMPLEMENTED`. This registry is a target contract and implementation index, not evidence that every listed operation currently works; credential evidence is macOS-only and the full gate sweep is pending rerun.

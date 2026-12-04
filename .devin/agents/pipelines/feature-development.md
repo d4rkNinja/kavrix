@@ -18,7 +18,7 @@ Run unit/domain/service/security/concurrency/storage/compatibility tests appropr
 
 ## Stage 5 — Parallel interface integration
 
-After the service contract is stable, CLI, TUI, and desktop agents may work in parallel within disjoint interface scopes. All consume the same contracts. Maximum five concurrently active subagents unless configured otherwise.
+After the service contract is stable, CLI, TUI, and desktop agents may work in parallel within disjoint interface scopes. All consume the same contracts. Maximum three concurrently active subagents in total, including foreground and background agents. For lightweight bounded tasks, use project role profiles pinned to `swe-2-flash-medium`; heavyweight tasks use `heavy-task-agent` pinned to `swe-2-1-max` with the canonical role file named in the delegation prompt.
 
 ## Stage 6 — Independent review
 

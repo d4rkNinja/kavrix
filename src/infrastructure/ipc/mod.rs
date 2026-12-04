@@ -4,6 +4,10 @@
 //! line arguments; broker responses that carry secrets must use explicit
 //! protected byte ownership and exact authorization context.
 
+pub mod credential;
+pub mod organization;
+pub mod tauri;
+
 use crate::infrastructure::InfrastructureError;
 
 /// Local IPC endpoint identity. Platform-specific paths or names stay inside

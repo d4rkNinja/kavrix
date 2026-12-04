@@ -1,71 +1,206 @@
-# Validation evidence register
+# Validation evidence
 
-**Status:** current local foundation evidence. This register records what has actually been executed and what the evidence does **not** prove. It is not a release approval and does not make the product production-ready.
+This register records current evidence and its limits. It must not be read as a release approval. Evidence is host- and scope-bound; unlisted platforms, deployment shapes, and interface behaviors are unverified.
 
-## Current verification snapshot
+## KAV-ONB-001 current host snapshot
 
-| Check | Result | Evidence/limit |
+Host: macOS arm64 development machine. Worktree: uncommitted `main-rust` implementation. Test artifacts were confined below `target/kavrix-test-tmp/` during verification and are cleaned after use. Synthetic passphrases/URIs only; no production secrets were used.
+
+### 2026-12-01 final coordinated remediation snapshot
+
+The current uncommitted macOS tree includes the remediation wave previously recorded as source-only: flock-protected initialization locking, MongoDB connectivity/transaction proof before mutation, pre-mutation collection occupancy scanning, TLS-validation-bypass rejection, post-mutation incomplete/ambiguous outcome typing, typed shared initialization previews, operation-scoped desktop progress/cancellation, zeroizing secret IPC transport, desktop `configDir` rejection, MongoDB desktop defaults, explicit least-privilege capability generation, and CLI validation-recovery/frame-contract remediation.
+
+The shared encrypted catalog/vault document model does **not** persist a vault description. Consequently the onboarding request, CLI options/prompts, desktop form, IPC transport, preview contract, and review summary no longer accept or display one. This avoids falsely implying persistence of unsupported metadata.
+
+### Repository gates
+
+The following gates were rerun after those source changes on this macOS arm64 host. Log artifacts are under `target/kavrix-test-tmp/final-gates/` in the working tree used for verification; those logs are disposable verification artifacts rather than source documentation.
+
+| Gate/check | Current result | Evidence limit |
 | --- | --- | --- |
-| `cargo fmt --all -- --check` | Passed locally | formatting only |
-| `python3 -B scripts/check-module-boundaries.py` | Passed locally | validates the documented acyclic module import boundaries only |
-| `python3 -B scripts/check-docs.py` | Passed locally | validates required documentation files/headings, feature/operation reference consistency, links, skill/role adapters, and selected stale-status contradictions; it does not validate product behavior |
-| `cargo check --locked --all-targets` | Passed locally | compile/typecheck evidence only |
-| `cargo clippy --locked --all-targets -- -D warnings` | Passed locally | lint evidence only |
-| `cargo test --locked` | Passed locally: 35 passed, 0 failed | unit/foundation tests only; no vault/crypto/storage/execution/MongoDB/keychain/platform integration proof |
-| `cargo build --locked --release` | Passed locally | native executable builds on this host only |
-| `cargo audit --file Cargo.lock` | Passed locally | advisory scan of 20 locked crate dependencies at scan time; not supply-chain proof |
-| `cargo deny --locked check all` | Passed locally with warnings | advisories/bans/licenses/sources ok; warnings are listed below and remain evidence limitations |
-| `scripts/verify-foundation.sh` | Passed locally | aggregate of the above; not release validation |
+| `cargo fmt --all -- --check` | Passed | formatting only |
+| `cargo check --locked --all-targets` | Passed | compile/typecheck only |
+| `cargo clippy --locked --all-targets -- -D warnings` | Passed | lint evidence only |
+| `cargo test --locked` | Passed: **185 unit/integration tests passed, 0 failed, 1 ignored**, plus **9 black-box CLI tests passed, 0 failed** | the ignored test remains the live MongoDB replica-set integration test and was not rerun in this final sweep because repository-local `mongod` tooling was absent |
+| `cargo build --locked --release --features custom-protocol` | Passed | compile/package-binary evidence only; not installer/notarization evidence |
+| `python3 -B scripts/check-module-boundaries.py` | Passed | import-boundary evidence only |
+| `python3 -B scripts/check-docs.py` | Passed at the end of the gate sweep | documentation consistency only; docs were subsequently evidence-updated and rechecked separately |
+| `npm --prefix desktop/frontend ci` | Passed; npm reported 0 vulnerabilities | dependency installation evidence; npm warned that `fsevents` has an install script not covered by allow-scripts |
+| `npm --prefix desktop/frontend run typecheck` | Passed | presentation typecheck only |
+| `npm --prefix desktop/frontend run lint` | Passed with warnings | oxlint reported no errors; fast-refresh/export and React effect warnings remain non-failing review signals |
+| `npm --prefix desktop/frontend run test` | Passed: **5 files, 71 tests** | jsdom/typed-service evidence, not real visual webview evidence |
+| `npm --prefix desktop/frontend run build` | Passed | production asset build only; one chunk remains above 500 kB and produces a non-fatal warning |
+| `cargo audit --file Cargo.lock` | Exit 0 with one allowed warning | `chrono` unmaintained warning; no fixed upgrade reported |
+| `cargo deny --locked check all` | Passed | advisories/bans/licenses/sources pass; duplicate/default-feature warnings remain review signals |
 
-## Dependency-gate warnings observed
+A custom-protocol release binary built from the final source was launched as `target/release/kavrix desktop` with isolated repository-local `HOME`/XDG directories. The process remained alive after six seconds and produced zero stdout and zero stderr bytes before controlled termination. macOS accessibility automation (`osascript` window inspection) was unavailable/hung in this shell and was terminated, so this smoke test does **not** count windows or prove visual rendering. It is process/runtime smoke evidence only.
 
-`cargo deny` reported non-failing warnings:
+### Legacy compatibility evidence
 
-- several allowed licenses were not encountered in the current dependency graph;
-- default features are enabled for transitive/proc-macro dependencies including `anstyle`, `proc-macro2`, `quote`, `serde`, `serde_derive`, `serde_json`, `syn`, `thiserror`, and `zeroize`.
+`compat/fixtures/onb001/` contains a synthetic onboarding fixture family generated by unmodified legacy `DatabaseSession`/`FileEncryptedDatabaseStore` code at legacy commit `b98c9fc0bcb084c989eb44befbc62b19bc838302` (`kavrix` legacy package 0.3.4). The manifest records artifact hashes, plaintext hashes, key digests, database/vault/slot identifiers, and synthetic fixture inputs. These passphrases are fixture-only values and must never be used outside tests.
 
-These warnings do not currently fail the gate, but they must not be hidden. Dependency policy review decides whether they remain acceptable as the dependency graph changes.
+Automated fixture evidence currently proves:
 
-## CLI smoke evidence on this host
+- all imported artifact SHA-256 hashes match the manifest;
+- final and per-revision legacy containers parse byte-exactly and reserialize byte-for-byte;
+- owner key armor opens with the synthetic owner passphrase;
+- recovery kit opens with the synthetic recovery passphrase;
+- owner/recovery/database-root/vault-root key SHA-256 digests match the manifest;
+- decrypted catalog plaintext equals the exact captured plaintext bytes;
+- decrypted structured vault payload equals the exact captured plaintext bytes;
+- owner and recovery revision anchors authenticate at revisions 0, 1, and 2;
+- wrong passphrases and ciphertext tampering fail closed;
+- owner key files and recovery kits can be reserialized byte-exactly when fixture salt/nonce randomness is supplied.
 
-Read-only or fail-closed smoke checks against the locally built release executable produced:
+This is strong onboarding-format evidence, but it is not the complete migration fixture corpus. It does not cover backups, exports, authorization sidecars, sessions, multiple vaults, rich credential/history/attachment content, legacy profile registries, MongoDB document dumps, or deterministic whole-initialization generation under scripted time/randomness.
 
-| Invocation | Observed result | Compatibility interpretation |
+### Local CLI evidence
+
+Automated evidence includes 41 CLI init adapter tests covering stdin frames, output shape, control sanitization, scripted guided flow state, validation feedback, and adapter mapping. Engine integration evidence covers successful local initialization, artifact modes, registry publication, strict container parsing, wrong-passphrase failure, overwrite protection, cancellation phases, and completed-artifact inspection.
+
+Black-box subprocess evidence in `tests/cli_blackbox.rs` now covers six scenarios, all passing in the coordinated sweep:
+
+1. successful non-interactive initialization with one compact JSON stdout document, empty stderr, verified artifacts, and plaintext-canary scanning;
+2. malformed protected frames with stable machine errors, no secret echo, and no artifacts;
+3. validation failure without secret echo or artifact creation;
+4. concurrent CLI initialization with exactly one winner, typed conflict/existing-installation failure for the loser, and no duplicate overwrite;
+5. Unix SIGINT during initialization producing graceful typed cancellation rather than signal death, with pre-datastore artifacts cleaned and locks released;
+6. Unix SIGKILL immediately after initialization-lock acquisition leaving a stale lock, followed by dead-owner lock reconciliation and successful retry without secret leakage.
+
+The concurrency case was also repeated five additional targeted times after stabilization and passed 5/5. This is strong macOS subprocess evidence, but it is not interactive PTY evidence and does not prove Windows console/process behavior.
+
+### Desktop/Tauri evidence
+
+The source-faithful debug binary builds with `tauri-build` and embedded ACL metadata and starts without the former `UnknownManifest` panic. Plain release builds both with and without `--features custom-protocol` compile. A normal custom-protocol release process opened one macOS window, remained alive after five seconds, and had empty stdout/stderr before controlled termination. Binary/context inspection found the current production JavaScript and CSS assets embedded in the custom-protocol build; the plain non-custom-protocol build did not use embedded production assets in the same way and is not the production desktop evidence path.
+
+A real macOS WebKit webview probe against the source-built debug binary used raw Tauri IPC and synthetic secrets. Evidence observed:
+
+- `window.__TAURI_INTERNALS__` was present;
+- narrow `plugin:event|listen` for `onboarding://progress` succeeded;
+- `plugin:event|emit` was denied;
+- validation/default/preview commands succeeded;
+- cancellation returned `null` and initialization ended with authoritative category `cancelled` before datastore mutation;
+- retry completed with all verification booleans true;
+- all ten real progress stages were observed;
+- incomplete inspection returned real artifact paths and truthful metadata-only guidance;
+- generated artifacts and registry were owner-only `0600`.
+
+A production embedded-asset probe then temporarily replaced the built frontend entry with a minimal raw-IPC probe, rebuilt the custom-protocol release binary, initialized through real production embedded assets, restored the real frontend build, and verified the restored hash. It proved that the production embedding/IPC path can initialize end-to-end: container, owner key, recovery kit, anchors, and registry existed with owner-only `0600` modes, stdout/stderr were empty, and synthetic passphrases were absent from generated artifacts. This is important production transport evidence, but because the probe asset was intentionally substituted, it is **not** evidence that the real React production UI was visually exercised.
+
+Frontend jsdom evidence now includes operation-scoped progress filtering: foreign operation IDs are ignored, malformed/extra-key progress payloads are rejected, duplicate initialization is prevented, backend cancellation is not assumed until the authoritative outcome, recovery validation sends the master passphrase for authoritative separation validation, and secrets are absent from rendered DOM/localStorage/sessionStorage.
+
+A native picker probe opened an additional macOS window layer consistent with a picker, but automation could not make the dialog settle or cancel it. Native picker success/cancellation therefore remains unproven rather than failed or fabricated.
+
+This is meaningful macOS webview/IPC evidence, but it is still not visual, keyboard/screen-reader, real production React UI interaction, installer/package, Linux, Windows, CSP/navigation, or post-mutation cancellation evidence.
+
+### MongoDB evidence
+
+A repository-local MongoDB Server 8.2.12 arm64 binary was downloaded into `target/kavrix-test-tmp/mongo-tooling` solely for verification. The ignored live test was explicitly run with `KAVRIX_MONGOD` and passed:
+
+```text
+KAVRIX_MONGOD=<repo-local>/mongodb-macos-aarch64--8.2.12/bin/mongod   cargo test --locked mongodb_initialization_end_to_end_against_replica_set --lib -- --ignored
+```
+
+The test started an isolated single-node replica set, completed initialization, probed real transaction capability, performed server-side incomplete inspection, observed database revision 2 and exactly one vault document, confirmed `complete-no-incomplete-evidence` with consistent structural evidence, and found no plaintext synthetic passphrases or MongoDB URI in inspected stored artifacts. No `mongod` process remained afterward.
+
+This is real plaintext-loopback single-node replica-set evidence only. It does not close TLS success/failure, remote transport policy, authentication failure, unreachable server, standalone rejection, duplicate conflict, transaction abort, ambiguous commit, concurrency, or exhaustive zero-knowledge scanning of every server-visible field.
+
+### Security remediation evidence
+
+The implementation at the time of the pre-2026-12-01-wave sweep included the following remediations validated by tests or runtime evidence. The later remediation wave recorded in the snapshot above is **not** part of this list because its gate/runtime evidence does not exist yet:
+
+- legacy-compatible revision-anchor path, HKDF domain, authenticated logical envelope, strict parsing, known-answer verification, and read-back verification;
+- recovery chain verification from recovery kit through recovery slot to the database root;
+- legacy-compatible revision lifecycle and recovery-slot binding;
+- legacy passphrase byte-length/one-line enforcement;
+- strict database/vault envelope context and revocation vocabulary checks;
+- phase-aware cancellation and non-destructive post-mutation failure behavior;
+- cross-interface initialization locking and registry publication conflict protection;
+- MongoDB transport validation, pre-mutation probing, topology detection, majority+journal writes outside transactions, conservative ambiguous mutation classification, and ambiguous-commit classification;
+- zeroizing ownership wrappers for database/vault root keys at verification boundaries;
+- no `Debug` exposure on secret-bearing Tauri request transports;
+- explicit build-time Tauri ACL generation and command permissions;
+- structural incomplete-artifact inspection using non-secret location hints, strict key/recovery/container/anchor metadata comparison, tri-state `consistent`/`inconsistent`/`unknown` reporting, adversarial malformed/mismatched/exposed-artifact tests, and no false same-destination retry claim;
+- shared Rust advisory passphrase-strength feedback consumed by desktop IPC and guided CLI presentation;
+- explicit controlled zeroizing copies only at the CLI preview adapter boundary;
+- operation-bound desktop cancellation state that rejects concurrent initialization and cannot retarget a later operation;
+- conservative Unicode casefold/normalization collision validation and owner-only hard-link count validation;
+- post-commit registry-publication ambiguity injection proving the operation reports `ambiguous` while inspection reconciles the completed profile/artifact set;
+- bounded MongoDB server-side structural inspection using `inspect_contents`, explicit unknown states when the optional in-memory URI or database identity is unavailable, malformed/multiple/revision-lifecycle classification, and synthetic in-memory plus live replica-set evidence;
+- operation-scoped desktop progress events using a non-secret ASCII operation identifier, exact frontend payload shape validation, and foreign-operation filtering;
+- Unix CLI initialization-time SIGINT/SIGTERM cancellation through the shared cancellation token, with repeated black-box SIGINT evidence;
+- black-box SIGKILL stale-lock reconciliation and successful dead-owner retry;
+- black-box CLI subprocess initialization with protected stdin frames and plaintext-canary scanning of stdout, stderr, the datastore, key file, recovery kit, anchors, and registry.
+
+## KAV-CRED credential feature snapshot (preliminary — pending gate rerun)
+
+Host: macOS arm64 development machine. Worktree: uncommitted `main-rust` implementation. Test artifacts were confined below `target/kavrix-test-tmp/`; synthetic secrets only.
+
+Scope: KAV-CRED-001 through KAV-CRED-007 and KAV-CRED-013 implemented end to end over `CredentialService` on CLI, TUI, and desktop IPC. New service surface: `template_details`, `validate_template_draft`, `list_vaults`, `duplicate_name_report`, `copy_field`, `CredentialReference::Structured` resolution, and the `ClipboardPort` port with the `LocalClipboard` (arboard) adapter wired in `bootstrap`. Interface surface: all credential CLI leaf routes including legacy `item`/`field` structured adapters and the new `credential`/`template`/hidden `vault`/`has`/`view` namespaces; the Ratatui TUI (`kavrix tui`); and the desktop credentials workspace (`credential_*` typed IPC plus `desktop/frontend/src/features/credentials/`).
+
+### 2026-12-04 preliminary snapshot (pre-gate-rerun)
+
+After recent core fixes (including the active-field-count write bound and related credential service corrections), the current evidence state is **preliminary**:
+
+- `cargo test --locked credential_integration_test` — **5/5 tests pass**, including the new `create_rejects_active_field_count_bound_before_write` regression test. This is a targeted subset run, not the full suite.
+- `cargo fmt --all -- --check` and `cargo check --locked --all-targets` — **passed** after the core fixes.
+- The full repository gate sweep (`clippy`, full `cargo test`, release build, boundary/docs scripts, frontend gates, `cargo audit`/`deny`) is **pending rerun**. An earlier compile attempt failed before these fixes; the gate table below records the prior snapshot's results and must not be cited as current evidence until the sweep is rerun and this section is updated.
+- No interactive PTY, real OS-clipboard, real webview, cross-platform, MongoDB credential-path, or independent-review evidence exists.
+
+Until the full sweep passes on the current tree, KAV-CRED evidence remains **implemented with preliminary macOS unit/integration evidence only** — not verified.
+
+### Repository gates (earlier snapshot — pending rerun on current tree)
+
+The following table records the gate results from the earlier credential snapshot. It is retained for history and must not be read as evidence for the current tree; see the 2026-12-04 preliminary snapshot above.
+
+| Gate/check | Current result | Evidence limit |
 | --- | --- | --- |
-| `kavrix --version` | `kavrix 0.1.0`, exit 0 | intentional current deviation: reports the Rust package version, not the legacy npm package version |
-| `kavrix --help` | root help renders, exit 0 | proves parser/help rendering, not workflow compatibility |
-| `kavrix frames` | stdin-frame introspection renders, exit 0 | the only meaningfully implemented feature workflow in the foundation |
-| `kavrix definitely-not-a-command` | clap `unrecognized subcommand` error, exit 2 | intentional current deviation from legacy `unknown command` wording unless compatibility work changes it |
-| `kavrix vault list` | typed Phase 1 `feature service is not implemented` error, exit 1 | expected fail-closed deferred behavior, not product implementation |
+| `cargo fmt --all -- --check` | Passed | formatting only |
+| `cargo check --locked --all-targets` | Passed | compile/typecheck only |
+| `cargo clippy --locked --all-targets -- -D warnings` | Passed | lint evidence only |
+| `cargo test --locked` | Passed: **221 unit/integration tests, 0 failed, 1 ignored** (live MongoDB replica-set test unchanged, requires `KAVRIX_MONGOD`), plus **9 black-box CLI tests** | macOS host only |
+| `cargo build --locked --release` | Passed | compile evidence only; no installer/packaging |
+| `python3 -B scripts/check-module-boundaries.py` | Passed | import-boundary evidence only |
+| `python3 -B scripts/check-docs.py` | Passed | documentation consistency only |
+| `npm --prefix desktop/frontend ci` | Passed | dependency install only |
+| `npm --prefix desktop/frontend run typecheck` | Passed | presentation typecheck only |
+| `npm --prefix desktop/frontend run lint` | Passed: 0 errors, 22 warnings | oxlint warnings remain review signals |
+| `npm --prefix desktop/frontend run test` | Passed: **7 files, 83 tests** | jsdom/typed-service evidence, not real webview evidence |
+| `npm --prefix desktop/frontend run build` | Passed | asset build only; >500 kB chunk warning persists |
+| `cargo audit --file Cargo.lock` | Exit 0, 4 allowed warnings | `chrono`/`paste` unmaintained, `lru` unsound advisories are pre-existing transitive entries; no vulnerabilities |
+| `cargo deny --locked check all` | Passed | `BSL-1.0` added to the license allowlist for `arboard`'s Windows `clipboard-win`/`error-code` transitive deps (OSI-approved permissive) |
 
-## Desktop frontend scaffold evidence
+### Feature evidence
 
-The `desktop/frontend/` workspace currently has the following local evidence:
+- Engine: `src/infrastructure/credential_integration_test.rs` covers CRUD/reveal/revision guards, field lifecycle/reorder/cross-vault/corruption fail-closed, template details, draft-validation code aggregation, vault listing, duplicate reports, structured-path resolution, and clipboard-copy enforcement via a `RecordingClipboard` fake; all plaintext-canary assertions use synthetic secrets.
+- CLI: shared unlock (stdin secret frames → TTY masked prompt), exit-class mapping, and every leaf adapter compile-checked; no interactive or PTY evidence exists for masked prompts, confirmations, or the template picker.
+- TUI: unit tests cover masked rendering, input bounds, reveal-overlay lifecycle, idle lock, and degraded-terminal fallback; no real interactive terminal session evidence.
+- Desktop: typed IPC transports (camelCase DTOs, `SecretString` secret fields, per-command capabilities) and React `assertNoSecretResponseKeys` contract guard; jsdom tests only — no visual webview or packaged-app evidence.
+- Clipboard: `LocalClipboard` fails typed-unsupported on headless at copy time; auto-clear is best-effort and only clears when the clipboard still holds the copied value; no real OS-clipboard integration evidence (recording fake only).
 
-| Check | Result | Evidence/limit |
-| --- | --- | --- |
-| `npm ci` | Passed locally; 0 vulnerabilities reported by npm audit | dependency install/audit evidence only; install scripts still require review |
-| `npm run typecheck` | Passed locally | TypeScript compilation for the presentation workspace only |
-| `npm run lint` | Passed locally | oxlint completed; generated shadcn files may still carry non-failing fast-refresh/effect warnings |
-| `npm run test` | Passed locally: 1 test | Vitest smoke coverage of the shared `cn` utility only; no interaction/accessibility/IPC evidence |
-| `npm run build` | Passed locally | production Vite asset build on this host only |
-| shadcn component installation | 63 component modules present under `src/components/ui/` | component availability only, not feature implementation evidence |
+### Credential-feature non-evidence
 
-The local npm install emitted a non-failing allow-scripts notice for optional `fsevents`; no install script was manually approved. This does not prove Tauri integration, IPC security, desktop packaging, webview secret behavior, accessibility end-to-end behavior, or any vault/credential/policy/grant/agent workflow.
+Not proven: interactive TUI/CLI sessions on a real terminal; real OS clipboard copy/clear; desktop webview rendering, packaging, or non-macOS platforms; MongoDB datastore coverage of the credential paths; concurrent cross-interface edits; exhaustive canary scans across every error/event/frontend-state path; independent review sign-off at the time this entry was written.
 
-## Explicit non-evidence
+## Explicit non-evidence and remaining blockers
 
-The passing foundation gates do **not** prove:
+KAV-ONB-001 remains **not security-verified and not release-complete**. The final coordinated macOS gate sweep now passes against the remediated source, and black-box CLI coverage includes concurrency, SIGINT cancellation, SIGKILL stale-lock recovery, malformed frames, machine JSON errors, and secret-canary scans. Prior raw-desktop-IPC evidence proves the architecture can initialize through a real macOS webview, but the full IPC initialization/progress/cancellation probe was not repeated against the exact final binary after the last remediation edits. The final custom-protocol release binary passed process smoke only. The following remain unproven:
 
-- vault encryption/decryption or zero-knowledge storage;
-- portable-key, recovery-key, passphrase-file, or keychain behavior;
-- file or MongoDB persistence, transactions, locking, atomic publication, rollback detection, or migration;
-- credential, policy, grant, session, execution, agent, audit, backup, recovery, transfer, TUI, desktop, or update workflows;
-- Windows/macOS/Linux platform parity beyond the host on which the commands ran;
-- child-process secret injection or output redaction;
-- compatibility with legacy fixtures or real user vaults;
-- artifact integrity, reproducibility, update authenticity, installation behavior, or release readiness.
+- visual desktop behavior, real production React UI interaction, keyboard/screen-reader accessibility, or platform-native accessibility APIs;
+- native file-picker success or cancellation (the picker-like window appeared but automated settlement failed);
+- installer/package/signing/notarization/update behavior;
+- real PTY interactive CLI behavior, interactive Ctrl+C, SIGTERM-specific black-box behavior, repeated forced termination, or post-mutation black-box cancellation/crash timing;
+- automated CLI/desktop cross-interface equivalence matrix using identical live requests;
+- true simultaneous CLI/desktop concurrency;
+- Windows ACL/process/console behavior; non-Unix protected filesystem and locking fail closed by design and remain unsupported until native implementation/evidence exists;
+- Linux packaging/webview behavior;
+- complete MongoDB operational matrix: TLS success/failure, remote transport, authentication failure, unreachable server, standalone rejection, duplicate conflicts, transaction abort, ambiguous commit, concurrency, and exhaustive server-side zero-knowledge scanning;
+- publication-failure injection at every datastore/recovery/anchor boundary;
+- systematic secret-canary scanning across every possible error, progress event, Mongo document, frontend state, crash artifact, and operating-system residual copy;
+- deterministic whole-initialization compatibility against migration scenarios outside the imported onboarding fixture family.
+
+The feature should therefore be described as substantially implemented with strong macOS engineering evidence for the pre-remediation-wave snapshot and source-level remediation pending final gates for the current tree — not as production-ready or fully security-verified.
 
 ## Update rule
 
-Every implementation or verification change must update this register in the same change with exact commands, results, platform, commit/worktree context where relevant, and evidence limits. A failed or missing gate is evidence of a failed/blocked gate; never delete the gate merely to make the register green.
+Every implementation or verification change must update this register in the same change with exact commands, results, platform, and evidence limits. A failed or missing gate is evidence of a failed/blocked gate; never delete a gate or broaden a claim merely to make this register green.

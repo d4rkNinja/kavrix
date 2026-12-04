@@ -40,7 +40,7 @@ The exact leaf-by-leaf legacy inventory remains `docs/migration/command-inventor
 | context/service/item/field/note/history hierarchy commands | credential, field, note, folder, and history operations | Compatibility adapters; internal legacy names may remain in storage but not mandatory user concepts |
 | `db` advanced group | storage, vault, key, recovery, migration advanced operations | Preserve advanced namespace unless a documented simplification delegates to it |
 | hidden `destroy`, `view`, `stats`, `has`, `recovery`, `vault`, `key` | advanced/destructive/key/recovery/introspection compatibility | Hidden status remains deliberate; do not expose accidentally |
-| hidden `frames` | stdin-frame introspection | Preserve; currently the only meaningfully implemented Rust workflow |
+| hidden `frames` | stdin-frame introspection | Preserve; implemented alongside the credential surface |
 
 ## Simplified command approval rule
 
@@ -49,8 +49,59 @@ The simplified commands in `docs/contracts/cli-commands.md` are not final execut
 ## Current known gaps/deviations
 
 1. Rust unknown-command error currently uses clap wording `error: unrecognized subcommand '…'` instead of legacy `error: unknown command '…'`.
-2. All non-frames feature workflows fail closed as `UNIMPLEMENTED`; parsing is not parity.
+2. `kavrix init` is implemented for the modern database-container onboarding path with narrow local CLI evidence; this is not legacy v2 initialization parity. The credential/template/vault/item/field surface (see "Simplified credential surface" below) is also implemented over `CredentialService`; all other non-credential feature workflows generally remain scaffolded or fail closed as `UNIMPLEMENTED`. Credential evidence is compile/unit-level — there is no interactive PTY, cross-interface parity-matrix, or cross-platform evidence yet; parsing is not parity.
 3. `--version` reports Rust package version, not legacy compatibility version.
 4. No aliases exist; adding aliases is a deliberate surface change.
-5. Bare interactive TUI/onboarding is not implemented.
+5. Bare `kavrix` invocation does not implement the legacy interactive default (launching onboarding on a fresh machine or the TUI otherwise); onboarding is only the explicit `kavrix init` route.
 
+## Concrete `kavrix init` deviations from legacy 0.3.4
+
+The Rust init implements the modern database-container onboarding path only. The following deviations are observable in the current implementation. They are recorded here and, where they affect stored data, in `docs/migration/data-compatibility.md`; none of them is yet an approved permanent compatibility decision unless explicitly stated.
+
+1. **No legacy v2 initialization path.** Legacy produced the version-2 single-vault form when explicit routing flags or non-TTY invocation selected it, and `--legacy` forced it even interactively. Rust `--legacy` fails closed as `UNIMPLEMENTED`; there is no v2 initialization path at all.
+2. **Fixed recovery-mandatory frame contract.** Legacy scripted `init` frames were `passphrase, passphrase-confirm` plus the `recovery-passphrase, recovery-passphrase-confirm` pair only when `--recovery-file` was supplied. Rust always requires exactly four frames (both passphrases and both confirmations) because recovery-kit creation is mandatory, and exactly five frames for MongoDB with the `mongodb-url` frame first, additionally requiring `--database-url-stdin` as the explicit opt-in for that channel.
+3. **Interactive `--json` semantics.** Legacy `--json` meant fully non-interactive scripted init that skips all prompts and requires stdin frames. Rust `--json` on a terminal remains guided and emits the machine success document after completion; machine/framed mode is selected by `--non-interactive` or by `--json` with piped non-terminal stdin.
+4. **No full-screen TUI.** Legacy bare interactive TTY init launched the Ink full-screen onboarding (or the four-step classic flow under `--no-tui`). Rust has no full-screen TUI; interactive onboarding is always the line-guided seven-step flow. `--no-tui`, `--ascii`, `--no-splash`, and `--no-mouse` are accepted as compatibility flags but do not materially alter behavior beyond ASCII/plain rendering.
+5. **Machine output shape.** Legacy `--json` output was a `kind: "legacy-v2"` object or database-container metadata. Rust emits one compact JSON document with `status`, `profileId`, `databaseId`, `vaultId`, `storageType`, `storageLocation`, `keyFile`, `recoveryFile`, `recoveryReady`, and a `verification` object; there is no `kind` discriminator field.
+6. **Default artifact locations.** Legacy blank destinations resolved under `~/.kavrix`. Rust resolves platform-specific defaults (for example `~/Library/Application Support/Kavrix` on macOS, XDG data home on Linux) when destinations are not supplied.
+7. **No `config.toml` onboarding artifact.** Legacy wrote a write-only non-secret `config.toml` reference under `~/.kavrix`. Rust does not write it; dropping it as a required artifact is consistent with `docs/migration/data-compatibility.md`, while the treatment of pre-existing legacy files remains unresolved decision register item 5 (`docs/adr/README.md`).
+8. **`--vault` reinterpreted as a display name.** Legacy `--vault <id>` (default `default`) selected an opaque vault identifier. Rust generates vault identifiers service-side and maps an explicitly supplied `--vault` to the first vault's display-name input, rejecting combination with `--vault-name`. This is an adapter compatibility assumption, not approved semantic parity.
+9. **MongoDB collection flags.** Legacy exposed one `--collection` flag (default `kavrix_vaults`). Rust uses separate database/vault collection names (defaults `kavrix_databases`/`kavrix_vaults`, matching the legacy storage layout), exposes them only through hidden advanced flags `--database-collection`/`--vault-collection`, treats an explicitly supplied legacy `--collection` as the vault collection, and rejects combining `--collection` with `--vault-collection`.
+10. **Profile registry artifact.** Legacy maintained `datastore-profiles.json` (schema version 1 readable, mutations publishing version 2, up to 64 profiles). Rust writes `profiles.json` with its own version-2 schema (`version`/`current`/`profiles` with `id`, `keyFile`, `datastore`, storage fields, optional `databaseId`/`defaultVaultId`, up to 256 profiles). Byte compatibility is not claimed and no legacy registry fixture evidence exists; see `docs/migration/data-compatibility.md`.
+11. **`--datastore` spelling.** Rust additionally accepts `local` as a spelling of the local encrypted container alongside legacy `file` and `mongodb`.
+
+
+## Simplified credential surface (Rust credential-engine wiring)
+
+The credential routes below are now backed by the shared `CredentialService` instead of the fail-closed `UNIMPLEMENTED` delegate. New routes are simplified additions dispatching to the same operations as their legacy equivalents.
+
+| Route | Backing operation | Compatibility disposition |
+| --- | --- | --- |
+| `add` | `credential_create` / `field_update` (`--overwrite`) | Adapter preserve; adds `--template`, `--values-stdin`, `--description`, `--tag` |
+| `get` | `credential_show` + `field_reveal` (`--reveal`) | Adapter preserve |
+| `ls` | `credential_list` | Adapter preserve |
+| `list` | `credential_list` | Simplified addition of `ls` |
+| `view` | `vault_status` + `credential_list` | Internal only (hidden); now functional |
+| `has` | `credential_duplicate_name_report` | Internal only (hidden); now functional |
+| `mv` | `credential_rename` | Adapter preserve |
+| `rm` | `credential_remove` | Adapter preserve; adds `--yes` for non-interactive confirmation |
+| `remove` | `credential_remove` | Simplified addition of `rm` |
+| `edit` | `credential_update` | Simplified addition |
+| `credential create|list|show|edit|rename|duplicate|remove` | matching credential operations | Simplified addition |
+| `credential field add|list|get|edit|remove` | field operations | Simplified addition |
+| `template list|show|validate` | `template_list`/`template_show`/`template_validate` | Simplified addition |
+| `template create|edit|duplicate|remove` | typed `UnsupportedTemplatePersistence` | Honest typed unsupported (exit 1), not fake success |
+| `vault list|status` | `vault_list`/`status` | Internal only (hidden); now functional, requires unlock |
+| `item create|list|show|rename|remove` | structured `CredentialReference` adapters | Adapter preserve; `--service` resolves to a built-in template |
+| `field set|list|get|remove` | structured field operations | Adapter preserve |
+
+### Recorded deviations
+
+1. **Passphrase input.** Non-interactive invocation requires `--passphrase-stdin` (first protected stdin frame). Interactive TTY falls back to a masked `dialoguer` prompt. There is no environment-variable or argv secret channel.
+2. **Stdin frame order.** Frames are consumed in exactly this order: passphrase (`--passphrase-stdin`), MongoDB URI (`--database-url-stdin`), then command stdin options in spec order. This differs from `init`, which puts the MongoDB URL first.
+3. **Routing flags.** `--session`, `--data-file`, `--key-file`, `--database`, `--collection`, and explicit non-file `--datastore` overrides fail closed with a usage error; storage routing comes from the datastore profile (`--profile`, `--config-dir`, `--profile-config-dir`). `--vault <id>` is honored only when explicitly supplied.
+4. **Confirmation.** `rm`/`remove`/`credential remove` and `field remove` require `--yes`/`--confirm` non-interactively, or an interactive decline/accept prompt on a TTY; declining exits `CONFIRMATION_REQUIRED` (17).
+5. **`credential duplicate`** requires `--authorized`; otherwise `AUTHORIZATION_DENIED` (12).
+6. **`credential field get --copy`** fails typed-unsupported when no OS clipboard adapter is composed.
+7. **`credential field edit --label`** fails with a usage error; the engine does not support field relabeling.
+8. **Deferred routes.** `context *`, `service *`, `note *`, `item history *`, and `stats` continue to return `UNIMPLEMENTED`; they belong to different features.

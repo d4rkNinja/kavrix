@@ -19,6 +19,7 @@ This matrix is the navigation contract between product requirements, detailed sp
 | Data management | `KAV-DATA-*` | `OP-DATA-001`–`OP-DATA-014` | `docs/features/data-management.md` | same | transfer/backup/migration modules | backups/exports/sidecars/legacy fixtures | round-trip, rollback, conflict, archived-grant tests |
 | Developer tools | `KAV-DEV-*` | `OP-DEV-001`–`OP-DEV-006` | `docs/features/developer-tools.md` | CLI/application contracts | generator/project module | generation/stdin/output/exit contracts | generation statistical shape, frame, JSON/exit tests |
 | System management | `KAV-SYS-*` | `OP-SYS-001`–`OP-SYS-010` | `docs/features/system-management.md` | same | system/onboarding/diagnostics | legacy onboarding/doctor/update evidence | diagnostics, repair dry-run, packaging/update tests |
+| Onboarding | `KAV-ONB-001` | `OP-ONB-001`–`OP-ONB-010` plus desktop cancellation control | `docs/features/onboarding.md` | `docs/contracts/onboarding.md`, `docs/contracts/desktop-commands.md` | `src/modules/onboarding/`, `src/commands/init/`, `src/infrastructure/ipc/tauri.rs` | `compat/fixtures/onb001` legacy-generated onboarding fixture family | local CLI/engine evidence, development-context WebKit IPC, cancellation/fixture tests; MongoDB/platform/publication matrix incomplete |
 | Interfaces | `KAV-UI-*` | `OP-UI-001`–`OP-UI-002` | `docs/features/interface-parity.md` | CLI/TUI/desktop contracts | `commands`, `presentation` | legacy CLI/TUI behavior | parity matrix, IPC security, terminal lifecycle tests |
 
 ## Traceability rules
