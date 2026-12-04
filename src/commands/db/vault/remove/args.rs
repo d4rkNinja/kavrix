@@ -14,11 +14,15 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
             crate::commands::support::OptionTemplate::DatabaseOwnerRouting,
             crate::commands::support::OptionTemplate::DatabaseSecrets,
         ],
-        options: &[crate::commands::support::flag(
-            "json",
-            "json",
-            "Emit machine-readable output.",
-        )],
+        options: &[
+            crate::commands::support::flag("json", "json", "Emit machine-readable output."),
+            crate::commands::support::value(
+                "confirm-name",
+                "confirm-name",
+                "name",
+                "Exact current vault label confirmation (required in automation).",
+            ),
+        ],
         trailing: None,
         usage: None,
     };

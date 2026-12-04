@@ -8,7 +8,7 @@ Users need isolated encrypted collections for environments or trust domains with
 
 ## Existing implementation status
 
-Legacy ships multi-vault database containers with independent vault root keys, listing, creation, rename, metadata, and destructive operations. Legacy v2 flat stores are single-vault compatibility artifacts. Rust has scaffolded routes/services only.
+Legacy ships multi-vault database containers with independent vault root keys, listing, creation, rename, metadata, and destructive operations. Legacy v2 flat stores are single-vault compatibility artifacts. Rust implements vault listing/status/create/rename/selection/removal subsets and a hidden CLI `destroy` workflow for authenticated file-backed entire-database destruction. Rust database destruction currently removes the database container, owner key, validated same-database key/recovery artifacts and adjacent anchors, lock artifacts, and the selected profile registration; MongoDB destruction, TUI destruction, desktop destruction, and legacy v2 single-vault destroy parity remain unimplemented.
 
 ## Proposed improvements
 
@@ -26,7 +26,8 @@ Create/select/rename/list vaults; inspect integrity/counts; lock/unlock; remove 
 - Each vault has an independent root key and stable vault identity.
 - Vault selection/default is non-secret configuration, not authority.
 - Destructive operations require exact confirmation and must fail closed on ambiguity or corruption.
-- Vault deletion/removal semantics must distinguish database vault destruction, profile removal, and key-file deletion.
+- Vault deletion/removal semantics must distinguish single-vault removal, entire-database destruction, profile removal, and key/recovery artifact deletion.
+- Modern entire-database destruction is authenticated, previewed before confirmation, serialized against cooperating database mutations, and limited to storage/key/recovery artifacts proven or explicitly validated as bound to the same database. Custom recovery copies outside the discoverable owner-key directory must be explicitly supplied; unknown or foreign artifacts must not be deleted.
 - Renaming a vault does not change vault identity or authorization bindings.
 
 ## Domain entities
@@ -43,7 +44,7 @@ Validate vault IDs/names, counts, metadata bounds, key slots, revision anchors, 
 
 ## CLI, TUI, and desktop interactions
 
-- **CLI** — CLI: expose compatible vault/database operations plus simplified vault workflows with exact destructive confirmation and machine-readable metadata options.
+- **CLI** — CLI: expose compatible vault/database operations plus simplified vault workflows with exact destructive confirmation and machine-readable metadata options. Hidden `kavrix destroy` is implemented only for authenticated file-backed entire-database destruction; it requires `DESTROY <databaseId>` and `DELETE REVISION <revision>` exact confirmations, validates repeatable `--artifact` key/recovery files, and reports deleted/remaining artifacts truthfully.
 - **TUI** — TUI: expose vault picker, safe metadata/counts, lock/unlock state, integrity results, and protected destructive confirmation; closing the TUI is not locking.
 - **Desktop** — Desktop: expose vault picker/detail/status, guided create/rename/remove, explicit lock/unlock, and integration warnings; closing a window is not locking.
 ## Service dependencies
@@ -52,7 +53,7 @@ Storage profiles/transactions, database/vault cryptography, key-file handling, s
 
 ## Edge cases and failure scenarios
 
-Corrupt vault metadata, mixed flat/database generations, profile deletion with remaining data, incomplete migration, key missing, vault opened elsewhere, rollback/fork, duplicate display names, failed lock cleanup, close-without-lock, and restore of obsolete ciphertext.
+Corrupt vault metadata, mixed flat/database generations, profile deletion with remaining data, incomplete migration, key missing, vault opened elsewhere, rollback/fork, duplicate display names, failed lock cleanup, partial destruction after validated deletion begins, custom recovery copies unknown to the profile, close-without-lock, and restore of obsolete ciphertext.
 
 ## Compatibility considerations
 

@@ -21,11 +21,15 @@ pub mod storage;
 mod credential_integration_test;
 mod database_format_tests;
 #[cfg(test)]
+mod key_lifecycle_test;
+#[cfg(test)]
 mod legacy_format_fixture_tests;
 #[cfg(test)]
 mod migration_integration_test;
 #[cfg(test)]
 mod onboarding_integration_test;
+#[cfg(test)]
+mod security_key_adversarial_test;
 
 /// Fail-closed infrastructure error boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

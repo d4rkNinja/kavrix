@@ -8,7 +8,7 @@ Users need independent recovery material for owner access without creating silen
 
 ## Existing implementation status
 
-Legacy ships recovery kits, slots, verification/status/revocation, final-slot protection, independent recovery passphrases, binding validation, owner recovery, and firewall recovery behavior that discards archived grants. Rust is scaffolded only.
+Legacy ships recovery kits, slots, verification/status/revocation, final-slot protection, independent recovery passphrases, binding validation, owner recovery, and firewall recovery behavior that discards archived grants. Rust implements the owner-access recovery reset subset through `KeyService::reset_passphrase_with_recovery`: recovery kit + independent recovery passphrase authenticate an active recovery slot, then replace the owner key/slot and owner key file in place without rotating database/vault roots or encrypted payloads. Standalone recovery-kit create/verify/status/revoke and firewall recovery remain scaffolded/deferred.
 
 ## Proposed improvements
 

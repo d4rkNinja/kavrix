@@ -96,6 +96,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn passphrase_policy_allows_eight_byte_master_but_requires_sixteen_byte_recovery() {
+        let crypto = RustCryptoPrimitives::new();
+        let fs = LocalProtectedFileSystem::new();
+        let locking = LocalLocking::new();
+        let stores = LocalDatabaseStoreFactory::new();
+        let clock = crate::core::types::time::SystemClock;
+        let engine = engine(&crypto, &fs, &locking, &stores, &clock);
+        engine
+            .onboarding_validate_passphrase(&SecretString::new("12345678".to_string()))
+            .expect("eight-byte master passphrase satisfies the approved policy");
+        assert!(
+            engine
+                .onboarding_validate_passphrase(&SecretString::new("1234567".to_string()))
+                .is_err(),
+            "seven-byte master passphrase must fail"
+        );
+        engine
+            .onboarding_validate_passphrase_pair(
+                &SecretString::new("recovery-pass-16".to_string()),
+                &SecretString::new("recovery-pass-16".to_string()),
+                true,
+            )
+            .expect("sixteen-byte recovery passphrase satisfies the stronger policy");
+        assert!(
+            engine
+                .onboarding_validate_passphrase_pair(
+                    &SecretString::new("12345678".to_string()),
+                    &SecretString::new("12345678".to_string()),
+                    true,
+                )
+                .is_err(),
+            "eight-byte recovery passphrase must fail"
+        );
+    }
+
     /// Test-only protected-filesystem wrapper that corrupts one selected
     /// artifact on authenticated read-back. It models host/media tampering
     /// without weakening the production filesystem adapter.
@@ -187,6 +223,13 @@ mod tests {
             path: &ProtectedPathBuf,
         ) -> Result<(), crate::security::protection::ProtectionError> {
             self.inner.delete_regular_file(path)
+        }
+
+        fn remove_empty_directory(
+            &self,
+            path: &ProtectedPathBuf,
+        ) -> Result<(), crate::security::protection::ProtectionError> {
+            self.inner.remove_empty_directory(path)
         }
 
         fn canonicalize_for_comparison(
@@ -283,6 +326,13 @@ mod tests {
             path: &ProtectedPathBuf,
         ) -> Result<(), crate::security::protection::ProtectionError> {
             self.inner.delete_regular_file(path)
+        }
+
+        fn remove_empty_directory(
+            &self,
+            path: &ProtectedPathBuf,
+        ) -> Result<(), crate::security::protection::ProtectionError> {
+            self.inner.remove_empty_directory(path)
         }
 
         fn canonicalize_for_comparison(
@@ -621,6 +671,16 @@ mod tests {
             self.inner.update_vault(vault, expected_revision)
         }
 
+        fn delete_vault_transactional(
+            &mut self,
+            _database: &crate::modules::database::documents::DatabaseDocument,
+            _expected_database_revision: u64,
+            _vault_id: &str,
+            _expected_vault_revision: u64,
+        ) -> Result<(), crate::modules::database::store::StoreError> {
+            Err(crate::modules::database::store::StoreError::Unsupported)
+        }
+
         fn list_vaults(
             &mut self,
             database_id: &str,
@@ -845,6 +905,16 @@ mod tests {
             }
             state.vaults.insert(vault.id.clone(), vault.clone());
             Ok(())
+        }
+
+        fn delete_vault_transactional(
+            &mut self,
+            _database: &crate::modules::database::documents::DatabaseDocument,
+            _expected_database_revision: u64,
+            _vault_id: &str,
+            _expected_vault_revision: u64,
+        ) -> Result<(), crate::modules::database::store::StoreError> {
+            Err(crate::modules::database::store::StoreError::Unsupported)
         }
 
         fn list_vaults(

@@ -128,6 +128,18 @@ pub trait DatabaseStorePort: Send {
         expected_revision: u64,
     ) -> Result<(), StoreError>;
 
+    /// Transactionally replaces the database catalog document and deletes one
+    /// vault document in the same atomic unit. Both revision preconditions are
+    /// mandatory; deletion of the final vault is a business-rule decision and
+    /// is not blocked by this storage primitive.
+    fn delete_vault_transactional(
+        &mut self,
+        database: &DatabaseDocument,
+        expected_database_revision: u64,
+        vault_id: &str,
+        expected_vault_revision: u64,
+    ) -> Result<(), StoreError>;
+
     /// Lists all vault documents for the database.
     fn list_vaults(&mut self, database_id: &str) -> Result<Vec<VaultDocument>, StoreError>;
 

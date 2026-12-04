@@ -2,16 +2,19 @@
 //! through a masked prompt and launches the Ratatui credential manager.
 
 use clap::ArgMatches;
-use dialoguer::Password;
+use dialoguer::{Confirm, Input, Password};
 
 use crate::core::context::AppContext;
 use crate::core::contracts::{CommandInvocation, CommandOutcome};
 use crate::core::errors::AppError;
 use crate::modules::credential::service::{CredentialService, UnlockRequest};
+use crate::modules::key::{KeyContextRequest, KeyService};
+use crate::modules::security::SecurityService;
 use crate::presentation::tui::theme::ThemeId;
 use crate::presentation::tui::{TuiOptions, app::ExitReason};
 use crate::security::secrets::SecretString;
 
+#[allow(clippy::too_many_lines)] // Interactive unlock and recovery prompts must remain ordered before raw-mode startup.
 pub(crate) fn execute(
     matches: &ArgMatches,
     _invocation: &CommandInvocation,
@@ -27,6 +30,8 @@ pub(crate) fn execute(
     let service = context
         .services()
         .credential_service::<CredentialService>()?;
+    let keys = context.services().key_service::<KeyService>()?;
+    let security = context.services().security_service::<SecurityService>()?;
 
     // Masked passphrase entry happens before raw mode so the terminal is in a
     // normal state for dialoguer's line input.
@@ -41,16 +46,77 @@ pub(crate) fn execute(
         .get_one::<String>("config-dir")
         .or_else(|| matches.get_one::<String>("profile-config-dir"))
         .cloned();
-    service
-        .unlock(&UnlockRequest {
-            passphrase: SecretString::new(passphrase),
+    let unlock_with = |passphrase: SecretString| {
+        service.unlock(&UnlockRequest {
+            passphrase,
             profile_id: None,
-            config_dir,
+            config_dir: config_dir.clone(),
             vault_id: None,
             mongo_uri: None,
             allow_insecure_transport: matches.get_flag("allow-insecure-transport"),
         })
-        .map_err(|error| crate::presentation::tui::app::app_error(&error))?;
+    };
+    if let Err(unlock_error) = unlock_with(SecretString::new(passphrase)) {
+        let authentication_failed = matches!(
+            unlock_error,
+            crate::modules::credential::domain::CredentialError::Authentication
+        );
+        let recover = authentication_failed
+            && Confirm::new()
+                .with_prompt("Forgot the master passphrase? Reset it with a recovery kit")
+                .default(false)
+                .interact()
+                .map_err(|error| {
+                    AppError::unclassified(format!("recovery confirmation prompt failed: {error}"))
+                })?;
+        if !recover {
+            return Err(crate::presentation::tui::app::app_error(&unlock_error));
+        }
+        let recovery_file: String = Input::new()
+            .with_prompt("Recovery kit file")
+            .interact_text()
+            .map_err(|error| {
+                AppError::unclassified(format!("recovery kit path prompt failed: {error}"))
+            })?;
+        let recovery_passphrase = Password::new()
+            .with_prompt("Recovery kit passphrase")
+            .report(false)
+            .allow_empty_password(false)
+            .interact()
+            .map_err(|error| {
+                AppError::unclassified(format!("recovery passphrase prompt failed: {error}"))
+            })?;
+        let new_passphrase = Password::new()
+            .with_prompt("New master passphrase")
+            .with_confirmation("Confirm new master passphrase", "Passphrases do not match")
+            .report(false)
+            .allow_empty_password(false)
+            .interact()
+            .map_err(|error| {
+                AppError::unclassified(format!("new passphrase prompt failed: {error}"))
+            })?;
+        let new_secret = SecretString::new(new_passphrase);
+        let key_context = KeyContextRequest {
+            profile_id: None,
+            config_dir: config_dir.clone(),
+            key_file_override: None,
+            mongo_uri: None,
+            allow_insecure_transport: matches.get_flag("allow-insecure-transport"),
+        };
+        keys.reset_passphrase_with_recovery(
+            &key_context,
+            recovery_file.trim(),
+            &SecretString::new(recovery_passphrase),
+            &new_secret,
+            &new_secret.clone_secret(),
+        )
+        .map_err(crate::commands::support::key_ops::key_error)?;
+        eprintln!(
+            "Recovery reset verified. Owner access was replaced; database and vault root keys were not rotated."
+        );
+        unlock_with(new_secret)
+            .map_err(|error| crate::presentation::tui::app::app_error(&error))?;
+    }
 
     let theme = if let Some(id) = matches.get_one::<String>("theme") {
         if let Some(theme) = ThemeId::parse(id) {
@@ -76,6 +142,14 @@ pub(crate) fn execute(
         folders: crate::modules::credential::folders::FolderService::new(service.clone()),
         tags: crate::modules::credential::tags::TagService::new(service.clone()),
         notes: crate::modules::note::NoteService::new(service.clone()),
+        keys,
+        security,
+        key_context: crate::presentation::tui::app::KeyContext {
+            profile_id: None,
+            config_dir,
+            key_file_override: None,
+            allow_insecure_transport: matches.get_flag("allow-insecure-transport"),
+        },
     };
     let result = crate::presentation::tui::run(&service, &org, options);
     // Locking is best-effort on every exit path; a lock failure must not mask

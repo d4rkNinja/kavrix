@@ -99,7 +99,7 @@ The preview contains no passphrases, MongoDB URI, anchors, ciphertext metadata, 
 ## Validation rules
 
 1. Existing configured installations are never overwritten or forced through initialization. Explicit conflicting profile IDs, existing protected artifacts, or existing datastore files fail closed.
-2. Master and recovery passphrases are independent, UTF-8, one line, 16–1,048,576 bytes, and must match their confirmations byte-for-byte. Strength feedback is advisory and never weakens the minimum. The two passphrases must not be equal.
+2. Master and recovery passphrases are independent, UTF-8, and one line. New master/authentication passphrases are 8–1,048,576 bytes; recovery-kit passphrases remain stronger at 16–1,048,576 bytes. Each must match its confirmation byte-for-byte. Strength feedback is advisory and never weakens the minimum. The two passphrases must not be equal.
 3. Vault names are trimmed, terminal-safe, 1–256 bytes, and default to `Personal`.
 4. Database, key-file, recovery-kit, revision-anchor, lock, registry, and temporary publication destinations must be distinct after canonical lexical resolution and conservative case folding.
 5. Protected files require owner-only creation, strict type/link/permission validation, bounded reads, and atomic same-directory publication where the platform supports rename semantics.

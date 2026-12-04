@@ -8,7 +8,7 @@ Users need default encrypted local storage that “just works,” while advanced
 
 ## Existing implementation status
 
-Legacy ships protected local files, direct MongoDB storage, up to 64 profiles, schema-v1-read/v2-write profile registry, atomic publication, ACL repair, transaction requirements, TLS policy, private catalogs, and revision anchors. Rust has no concrete storage adapter.
+Legacy ships protected local files, direct MongoDB storage, up to 64 profiles, schema-v1-read/v2-write profile registry, atomic publication, ACL repair, transaction requirements, TLS policy, private catalogs, and revision anchors. Rust now has concrete local-file and zero-knowledge MongoDB adapters behind `DatabaseStorePort`, onboarding initialization with revision anchors, authenticated catalog/vault lifecycle operations, a typed profile-registry service, and CLI/desktop adapters for the implemented subset. The current implementation is **in progress**, not complete feature closure: repair/migration/key/recovery administration commands remain scaffolded, MongoDB live replica-set evidence for the new profile workflows is not yet recorded, Ratatui storage/profile workflows are not implemented, and legacy `datastore-profiles.json` byte compatibility is still unimplemented.
 
 ## Proposed improvements
 

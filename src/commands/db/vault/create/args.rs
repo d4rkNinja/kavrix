@@ -7,7 +7,7 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
         name: "create",
         about: "Create an independently encrypted vault.",
         hidden: false,
-        positionals: &[],
+        positionals: &[crate::commands::support::PositionalSpec::required("name")],
         templates: &[
             crate::commands::support::OptionTemplate::DatabaseOwnerRouting,
             crate::commands::support::OptionTemplate::DatabaseSecrets,

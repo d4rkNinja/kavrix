@@ -47,7 +47,9 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState, theme: Theme) {
 
     render_toolbar(frame, state, theme, rows[0]);
 
-    if state.org.view == View::Credentials {
+    if state.org.view == View::Security {
+        render_security(frame, state, theme, rows[1]);
+    } else if state.org.view == View::Credentials {
         // Small-terminal adaptation: below 140 columns the tree sidebar would
         // squeeze the details table below its usable width, so the tree is
         // hidden and folder operations remain reachable through the palette.
@@ -75,7 +77,7 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState, theme: Theme) {
         render_note_details(frame, state, theme, panes[1]);
     }
 
-    render_keymap(frame, theme, rows[2], keymap_hint(state.mode));
+    render_keymap(frame, theme, rows[2], keymap_hint(state));
     render_status(frame, state, theme, rows[3]);
 
     render_overlays(frame, state, theme);
@@ -251,6 +253,245 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
         ),
         header[1],
     );
+}
+
+fn security_heading(theme: Theme) -> Style {
+    Style::default()
+        .fg(theme.accent)
+        .add_modifier(Modifier::BOLD)
+}
+
+fn security_flag(value: bool) -> &'static str {
+    if value { "yes" } else { "no" }
+}
+
+fn security_tri_state(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    }
+}
+
+/// Renders the security/key-management overview. Every service projection is
+/// secret-free by contract; rendered strings are still sanitized like every
+/// other TUI surface. Long content scrolls vertically inside the pane so the
+/// minimum terminal size remains usable.
+#[allow(clippy::too_many_lines)] // Flat section renderer; each block maps one service projection.
+fn render_security(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let block = Block::default()
+        .title(" Security and key management ")
+        .border_set(border_set(theme))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(theme.accent));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+
+    let heading = security_heading(theme);
+    let dim = Style::default().fg(theme.dim);
+    let danger = Style::default().fg(theme.danger);
+    let mut lines: Vec<Line> = Vec::new();
+
+    if let Some(error) = &state.security.error {
+        lines.push(Line::from(Span::styled(
+            cell(&format!("Inspection error: {error}")),
+            danger,
+        )));
+    }
+
+    match &state.security.inspection {
+        Some(inspection) => {
+            let status = &inspection.status;
+            let key = &status.key;
+            let crypto = &status.crypto;
+
+            lines.push(Line::from(Span::styled("Cryptographic suite", heading)));
+            lines.push(Line::from(cell(&format!(
+                "AEAD {} · KDF {} · HKDF {} · revision {}",
+                crypto.authenticated_encryption,
+                crypto.key_derivation,
+                crypto.purpose_derivation,
+                crypto.revision_authentication
+            ))));
+            lines.push(Line::from(cell(&format!(
+                "digest {} · randomness {} · key {} bytes · nonce {} · tag {}",
+                crypto.integrity_digest,
+                crypto.randomness,
+                crypto.key_bytes,
+                crypto.nonce_bytes,
+                crypto.authentication_tag_bytes
+            ))));
+            lines.push(Line::from(cell(&format!(
+                "Argon2id memory {}-{} KiB · passes {}-{} · parallelism {}-{}",
+                crypto.argon2id_memory_kib_range.0,
+                crypto.argon2id_memory_kib_range.1,
+                crypto.argon2id_passes_range.0,
+                crypto.argon2id_passes_range.1,
+                crypto.argon2id_parallelism_range.0,
+                crypto.argon2id_parallelism_range.1
+            ))));
+            lines.push(Line::from(cell(&format!(
+                "database envelope {} · owner key versions {} / {} · anchor v{}",
+                crypto.database_envelope_format,
+                crypto.owner_key_file_versions[0],
+                crypto.owner_key_file_versions[1],
+                crypto.revision_anchor_format_version
+            ))));
+            lines.push(Line::from(""));
+
+            lines.push(Line::from(Span::styled("Key file status", heading)));
+            lines.push(Line::from(cell(&format!(
+                "profile {} · key file {}",
+                key.profile_id, key.key_file
+            ))));
+            lines.push(Line::from(cell(&format!(
+                "file exists: {} · owner-only protection: {} · armor valid: {}",
+                security_flag(key.file_exists),
+                security_flag(key.file_protected),
+                security_flag(key.armor_valid)
+            ))));
+            lines.push(Line::from(cell(&format!(
+                "format {} · database {} · slot {} · profile binding {}",
+                key.format_version
+                    .map_or_else(|| "unknown".to_owned(), |version| format!("v{version}")),
+                key.database_id.as_deref().unwrap_or("unknown"),
+                key.key_slot_id.as_deref().unwrap_or("unknown"),
+                security_tri_state(key.database_binding_matches_profile)
+            ))));
+            lines.push(Line::from(cell(&format!(
+                "KDF memory {} KiB · passes {} · parallelism {} · parameters supported {}",
+                key.kdf_memory_kib
+                    .map_or_else(|| "unknown".to_owned(), |value| value.to_string()),
+                key.kdf_passes
+                    .map_or_else(|| "unknown".to_owned(), |value| value.to_string()),
+                key.kdf_parallelism
+                    .map_or_else(|| "unknown".to_owned(), |value| value.to_string()),
+                security_flag(key.kdf_parameters_supported)
+            ))));
+            lines.push(Line::from(cell(&format!(
+                "anchor {} · anchor exists: {} · anchor protected: {} · authentication {}",
+                key.anchor_file,
+                security_flag(key.anchor_exists),
+                security_flag(key.anchor_protected),
+                key.authentication
+            ))));
+            lines.push(Line::from(""));
+
+            lines.push(Line::from(Span::styled("Protection model", heading)));
+            lines.push(Line::from(cell(inspection.vault_isolation)));
+            lines.push(Line::from(cell(inspection.key_hierarchy)));
+            lines.push(Line::from(cell(&format!(
+                "inspection authenticated: {} · read-only integrity status: {}",
+                security_flag(inspection.inspection_authenticated),
+                status.integrity_verification
+            ))));
+            lines.push(Line::from(""));
+
+            if !status.warnings.is_empty() {
+                lines.push(Line::from(Span::styled("Warnings", heading)));
+                for warning in &status.warnings {
+                    lines.push(Line::from(Span::styled(
+                        format!("- {}", cell(warning)),
+                        dim,
+                    )));
+                }
+                lines.push(Line::from(""));
+            }
+        }
+        None if state.security.error.is_none() => {
+            lines.push(Line::from(Span::styled(
+                "Security inspection is unavailable.",
+                dim,
+            )));
+        }
+        None => {}
+    }
+
+    if let Some(verification) = &state.security.key_verification {
+        lines.push(Line::from(Span::styled(
+            "Authenticated key verification",
+            heading,
+        )));
+        lines.push(Line::from(cell(&format!(
+            "profile {} · database {} · slot {} · format v{}",
+            verification.profile_id,
+            verification.database_id,
+            verification.key_slot_id,
+            verification.format_version
+        ))));
+        lines.push(Line::from(cell(&format!(
+            "passphrase authenticated: {} · binding: {} · database access: {} · catalog: {}",
+            security_flag(verification.passphrase_authenticated),
+            security_flag(verification.binding_verified),
+            security_flag(verification.database_access_verified),
+            security_flag(verification.catalog_verified)
+        ))));
+        lines.push(Line::from(cell(&format!(
+            "vaults {} verified: {} · anchor: {} · database revision {}",
+            verification.vault_count,
+            security_flag(verification.vaults_verified),
+            security_flag(verification.anchor_verified),
+            verification.database_revision
+        ))));
+        lines.push(Line::from(""));
+    }
+
+    if let Some(verification) = &state.security.integrity_verification {
+        lines.push(Line::from(Span::styled(
+            "Authenticated security/integrity verification",
+            heading,
+        )));
+        lines.push(Line::from(cell(&format!(
+            "result {} · database {} · revision {} · vaults {}",
+            verification.result,
+            verification.key.database_id,
+            verification.key.database_revision,
+            verification.key.vault_count
+        ))));
+        lines.push(Line::from(cell(&format!(
+            "catalog: {} · vaults verified: {} · revision anchor: {}",
+            security_flag(verification.catalog_verified),
+            security_flag(verification.vaults_verified),
+            security_flag(verification.revision_anchor_verified)
+        ))));
+        lines.push(Line::from(""));
+    }
+
+    if let Some(receipt) = &state.security.operation_receipt {
+        lines.push(Line::from(Span::styled(
+            "Last key operation receipt",
+            heading,
+        )));
+        lines.push(Line::from(cell(&format!(
+            "profile {} · database {} · slot {} · key file {} · format v{}",
+            receipt.profile_id,
+            receipt.database_id,
+            receipt.key_slot_id,
+            receipt.key_file,
+            receipt.format_version
+        ))));
+        lines.push(Line::from(cell(&format!(
+            "verified: {} · semantics: {}",
+            security_flag(receipt.verified),
+            receipt.semantics
+        ))));
+        lines.push(Line::from(""));
+    }
+
+    lines.push(Line::from(Span::styled(
+        "Use : for the palette: verify, change passphrase, copy protected key, or create a whole-database share key. Esc returns.",
+        dim,
+    )));
+
+    let height = usize::from(inner.height);
+    let max_scroll = lines.len().saturating_sub(height);
+    state.security.clamp_scroll(max_scroll);
+    let scroll = state.security.scroll.get().min(max_scroll);
+    let visible: Vec<Line> = lines.into_iter().skip(scroll).take(height).collect();
+    frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), inner);
 }
 
 fn render_status(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
@@ -451,8 +692,11 @@ fn render_help(frame: &mut Frame, theme: Theme) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-fn keymap_hint(mode: Mode) -> &'static str {
-    match mode {
+fn keymap_hint(state: &AppState) -> &'static str {
+    if state.org.view == View::Security && state.mode == Mode::Normal {
+        return "j/k scroll · R refresh · v verify integrity · V verify key · c passphrase · p copy key · s share key · : palette · Esc back · q quit · ? help";
+    }
+    match state.mode {
         Mode::Normal => {
             "j/k move · Enter details · / search · : palette · n new · m rename · d dup · D del · [/] pages · R refresh · L lock · q quit · ? help"
         }

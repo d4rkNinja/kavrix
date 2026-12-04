@@ -8,7 +8,7 @@ Cryptography must protect vaults, keys, recovery material, exports, authorizatio
 
 ## Existing implementation status
 
-Legacy uses XChaCha20-Poly1305-IETF detached envelopes, Argon2id, HKDF-SHA-256, HMAC-SHA-256 anchors, SHA-256 executable fingerprints, versioned AAD, independent key hierarchy, and exact domain strings. Rust currently has redaction/secret containers but no compatible crypto engine.
+Legacy uses XChaCha20-Poly1305-IETF detached envelopes, Argon2id, HKDF-SHA-256, HMAC-SHA-256 anchors, SHA-256 executable fingerprints, versioned AAD, independent key hierarchy, and exact domain strings. Rust now has a centralized primitive boundary, production RustCrypto adapter, compatible database/vault envelopes, owner/share key-file armor, metadata digests, and revision-anchor helpers. Some advanced future domains, portable copy-string formats, full MongoDB evidence, cross-platform evidence, and independent third-party review remain open.
 
 ## Proposed improvements
 
@@ -19,7 +19,7 @@ Centralize all primitives and envelope encoding in one crypto infrastructure mod
 - Never invent primitives or implement fake encryption.
 - Use reviewed libraries with versioned authenticated envelopes.
 - Preserve legacy nonce/tag sizes, domain strings, encoding, canonical AAD, checksums, and byte ordering unless an explicit format migration is approved.
-- New passphrases require at least 16 bytes; unlock accepts arbitrary length and fails uniformly.
+- New master/authentication key-file passphrases require at least 8 bytes; recovery-kit passphrases require at least 16 bytes. Unlock accepts arbitrary length within the documented bound and fails uniformly.
 - Constant-time comparisons apply where comparison of secrets/tags is required.
 - Zeroization is best effort and documented, not absolute.
 

@@ -33,6 +33,27 @@ pub const HKDF_SALT_BYTES: usize = 32;
 /// Maximum plaintext/ciphertext bytes in legacy persisted detached-AEAD
 /// envelopes: floor(22,369,632 base64url characters * 3 / 4).
 pub const MAX_ENVELOPE_CIPHERTEXT_BYTES: usize = 16_777_224;
+/// Minimum Argon2id memory accepted at the persistence boundary (KiB).
+pub const ARGON2ID_MIN_MEMORY_KIB: u32 = 65_536;
+/// Maximum Argon2id memory accepted at the persistence boundary (KiB).
+pub const ARGON2ID_MAX_MEMORY_KIB: u32 = 262_144;
+/// Minimum Argon2id passes accepted.
+pub const ARGON2ID_MIN_PASSES: u32 = 3;
+/// Maximum Argon2id passes accepted.
+pub const ARGON2ID_MAX_PASSES: u32 = 10;
+/// Minimum Argon2id lanes accepted.
+pub const ARGON2ID_MIN_PARALLELISM: u32 = 4;
+/// Maximum Argon2id lanes accepted.
+pub const ARGON2ID_MAX_PARALLELISM: u32 = 16;
+
+/// Whether serialized Argon2id parameters are inside the accepted legacy
+/// persistence boundary. Validation must happen before memory allocation.
+#[must_use]
+pub fn argon2id_parameters_supported(memory_kib: u32, passes: u32, parallelism: u32) -> bool {
+    (ARGON2ID_MIN_MEMORY_KIB..=ARGON2ID_MAX_MEMORY_KIB).contains(&memory_kib)
+        && (ARGON2ID_MIN_PASSES..=ARGON2ID_MAX_PASSES).contains(&passes)
+        && (ARGON2ID_MIN_PARALLELISM..=ARGON2ID_MAX_PARALLELISM).contains(&parallelism)
+}
 
 /// Cryptographic primitive failure. Variants deliberately carry no detail
 /// that could differentiate a wrong key from tampered ciphertext beyond the

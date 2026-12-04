@@ -1,15 +1,15 @@
-//! Execution adapter for `kavrix key verify`.
+//! Execution adapter.
 
 use clap::ArgMatches;
 
 use crate::core::context::AppContext;
-use crate::core::contracts::{CommandInvocation, CommandOutcome, FeatureArea};
+use crate::core::contracts::{CommandInvocation, CommandOutcome};
 use crate::core::errors::AppError;
 
 pub(crate) fn execute(
-    _matches: &ArgMatches,
+    matches: &ArgMatches,
     invocation: &CommandInvocation,
     context: &AppContext,
 ) -> Result<CommandOutcome, AppError> {
-    crate::commands::support::delegate(FeatureArea::Recovery, invocation, context)
+    crate::commands::support::key_ops::verify(matches, invocation, context)
 }

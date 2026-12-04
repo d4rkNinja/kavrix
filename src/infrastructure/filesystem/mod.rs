@@ -611,6 +611,17 @@ impl ProtectedFileSystemPort for LocalProtectedFileSystem {
         }
     }
 
+    fn remove_empty_directory(&self, path: &ProtectedPathBuf) -> Result<(), ProtectionError> {
+        match Self::inspect_one(path.as_path())? {
+            PathOccupant::Directory => fs::remove_dir(path.as_path())
+                .map_err(|e| io_failed("removing empty directory", &e)),
+            PathOccupant::Vacant => Ok(()),
+            _ => Err(unsafe_err(
+                "refusing to remove a non-directory protected object",
+            )),
+        }
+    }
+
     fn canonicalize_for_comparison(&self, path: &Path) -> Result<PathBuf, ProtectionError> {
         let absolute = if path.is_absolute() {
             path.to_path_buf()

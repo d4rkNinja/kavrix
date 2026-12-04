@@ -81,16 +81,17 @@ Use synthetic secrets and isolated/disposable infrastructure. Include malformed 
 | Secure notes create/list/reveal/copy/edit/pin/remove | Implemented subset | Implemented subset | Implemented subset | `OP-NOTE-001`–`008`; zeroizing multiline editor complete; no interactive PTY evidence |
 | Legacy organization migration | Implemented subset (CLI-only) | Not exposed | Not exposed | `OP-DATA-012`–`014` combined in `migrate preview`/`migrate apply`; deliberate CLI-only scope |
 | Vault lifecycle/status | Required | Required | Required | Lock is explicit, not close |
+| Entire-database destruction | Implemented hidden CLI file-backed subset | Not exposed | Not exposed | `OP-VAULT-011`; exact confirmations and validated artifact scope; MongoDB unsupported |
 | Policy create/check/explain/activate | Required | Guided required | Guided required | Same evaluator |
 | Grant create/inspect/revoke | Required | Required | Required | Same transaction semantics |
 | Secure execution | Required | Optional launching workflow | Optional launching workflow | CLI owns exact exit/signal automation |
 | Agent config/run/session inspection | Required | Inspection/guided validation | Inspection/guided validation | Broker internals remain CLI/process mode |
 | Activity query/export | Required | Search/detail view | Search/detail view | Same audit query service |
 | Import/export/backup/recovery | Required | Guided workflows | Guided workflows | CLI owns scripting/stdin details |
-| Key/session management | Required | Guided status/unlock/lock | Guided status/unlock/lock | Same keychain adapters |
+| Security inspection and owner-key lifecycle | Implemented core CLI subset including public `auth` recovery | Guided verify/rewrap/copy/share subset plus file-backed pre-launch recovery only | Guided verify/rewrap/copy/share plus typed `key_recovery_reset` dialog | Shared `KeyService`/`SecurityService`; TUI lacks in-app recovery and Mongo URI/profile override routing; desktop evidence is raw mock IPC plus jsdom, not production webview |
 | Diagnostics/repair/preferences | Required | Dashboard/settings | Dashboard/settings | Same system service |
 | Secret generation | Required | Required | Required | Explicit reveal/copy rules |
 | Stdin frames/exit codes | Required | Not applicable | Not applicable | Interface-specific exception |
 | Command palette | Optional compatibility behavior | Required | Required | Interaction parity, not business operation |
 
-**Live evidence:** the init/onboarding row is implemented on CLI and desktop; credential CRUD/reveal/copy/templates/custom-fields and the `vault list`/`status` subset are implemented on all three interfaces per the status paragraph above. The folder/tag/secure-note rows are implemented on all three interfaces with the caveats in the Notes column; the migration row is implemented CLI-only. Verification is piecewise (macOS engine integration, TUI unit/palette, jsdom frontend); CLI black-box, raw-IPC, interactive-session, cross-platform, and full-sweep evidence remain missing. Every other matrix row remains a target and fails closed (`UNIMPLEMENTED`) where scaffolded.
+**Live evidence:** the init/onboarding row is implemented on CLI and desktop; credential CRUD/reveal/copy/templates/custom-fields and the `vault list`/`status` subset are implemented on all three interfaces per the status paragraph above. The folder/tag/secure-note rows are implemented on all three interfaces with the caveats in the Notes column; the migration row is implemented CLI-only; hidden entire-database destruction is implemented CLI-only for file-backed storage. Verification is piecewise (macOS engine integration, TUI unit/palette, jsdom frontend); CLI black-box, raw-IPC, interactive-session, cross-platform, and full-sweep evidence remain missing. Every other matrix row remains a target and fails closed (`UNIMPLEMENTED`) where scaffolded.

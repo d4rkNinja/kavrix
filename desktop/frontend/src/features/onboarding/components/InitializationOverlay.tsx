@@ -1,0 +1,176 @@
+import { CircleX, LoaderCircle, ShieldCheck, TriangleAlert } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import {
+  Progress,
+  ProgressLabel,
+  ProgressValue,
+} from "@/components/ui/progress"
+import type {
+  OnboardingCancellationRequestState,
+  OnboardingProgressEventPayload,
+  OnboardingProgressStage,
+} from "../contracts"
+
+/**
+ * Presentation-only labels for the contract-defined stage identifiers. Unknown
+ * future stages fall back to the raw identifier rather than being hidden.
+ */
+const STAGE_LABELS: Record<OnboardingProgressStage, string> = {
+  "validating-configuration": "Validating the configuration",
+  "preparing-protected-storage": "Preparing protected storage",
+  "generating-encryption-keys": "Generating encryption keys",
+  "creating-owner-key": "Creating the owner key",
+  "creating-encrypted-database": "Creating the encrypted database",
+  "creating-vault": "Creating the vault",
+  "preparing-recovery-kit": "Preparing the recovery kit",
+  "verifying-initialization": "Verifying the initialization",
+  "publishing-configuration": "Publishing the configuration",
+  "completing-setup": "Completing setup",
+}
+
+function cancellationLabel(phase: OnboardingCancellationRequestState["phase"]): string {
+  switch (phase) {
+    case "requesting":
+      return "Requesting cancellation"
+    case "requested":
+      return "Cancellation requested"
+    case "failed":
+      return "Retry cancellation request"
+    default:
+      return "Request cancellation"
+  }
+}
+
+/**
+ * Full-screen branded progress surface shown while the backend initializes.
+ * It reports only backend-emitted stage events; when no event has arrived yet
+ * it says so honestly instead of simulating progress.
+ */
+export function InitializationOverlay({
+  latestProgress,
+  subscriptionError,
+  cancellation,
+  onCancelRequest,
+}: {
+  latestProgress: OnboardingProgressEventPayload | null
+  subscriptionError: string | null
+  cancellation: OnboardingCancellationRequestState
+  onCancelRequest: () => void
+}) {
+  const value =
+    latestProgress === null
+      ? null
+      : Math.round((latestProgress.index / latestProgress.total) * 100)
+  const cancellationPhase = cancellation.phase
+  const cancellationSettled =
+    cancellationPhase === "requesting" || cancellationPhase === "requested"
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 p-6 backdrop-blur-sm"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="Setting up your encrypted vault"
+      data-testid="initialization-overlay"
+    >
+      <section
+        aria-live="polite"
+        className="w-full max-w-lg rounded-2xl border bg-card p-6 shadow-lg"
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border bg-card shadow-sm">
+            <ShieldCheck className="size-6 text-primary" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold tracking-tight">
+              Kavrix
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Setting up your encrypted vault
+            </p>
+          </div>
+          <LoaderCircle
+            className="ml-auto size-5 motion-safe:animate-spin text-muted-foreground motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+        </div>
+
+        <div className="mt-6">
+          <Progress
+            value={value}
+            max={100}
+            aria-valuetext={
+              latestProgress === null
+                ? "Waiting for the first backend progress event"
+                : `${latestProgress.index} of ${latestProgress.total}: ${latestProgress.message}`
+            }
+          >
+            <ProgressLabel>
+              {latestProgress === null
+                ? "Waiting for backend progress"
+                : latestProgress.message}
+            </ProgressLabel>
+            <ProgressValue>
+              {(formattedValue) =>
+                latestProgress === null
+                  ? "Pending"
+                  : `${latestProgress.index}/${latestProgress.total} · ${formattedValue}`
+              }
+            </ProgressValue>
+          </Progress>
+        </div>
+
+        {latestProgress !== null ? (
+          <p className="mt-3 text-xs text-muted-foreground">
+            Stage {latestProgress.index} of {latestProgress.total}:{" "}
+            {STAGE_LABELS[latestProgress.stage] ?? latestProgress.stage}
+          </p>
+        ) : null}
+
+        <div className="mt-5 flex flex-col gap-3">
+          <p className="text-xs leading-5 text-muted-foreground">
+            Initialization is running in the secure backend. Keep this window
+            open — cancellation is only possible at safe points between stages.
+          </p>
+          {cancellationPhase === "requested" ? (
+            <p className="text-xs leading-5 text-muted-foreground" role="status">
+              The backend accepted the cancellation request. Waiting for the
+              next safe stopping point; cancellation is not confirmed until
+              initialization finishes and reports its outcome.
+            </p>
+          ) : null}
+          {cancellationPhase === "failed" ? (
+            <p className="flex items-start gap-2 text-xs leading-5 text-destructive" role="alert">
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              The cancellation request could not be sent
+              {cancellation.message ? `: ${cancellation.message}` : "."}{" "}
+              Initialization is still running.
+            </p>
+          ) : null}
+          {subscriptionError ? (
+            <p className="text-xs leading-5 text-destructive" role="alert">
+              Progress events are unavailable: {subscriptionError}
+            </p>
+          ) : null}
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={cancellationSettled}
+              onClick={onCancelRequest}
+            >
+              {cancellationPhase === "requesting" ? (
+                <LoaderCircle className="motion-safe:animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : (
+                <CircleX aria-hidden="true" />
+              )}
+              {cancellationLabel(cancellationPhase)}
+            </Button>
+          </div>
+        </div>
+      </section>
+    </div>
+  )
+}

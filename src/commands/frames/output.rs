@@ -5,6 +5,23 @@ pub(crate) const CONTRACTS: &[(&str, &str)] = &[
         "init",
         "[mongodb-url only with --datastore mongodb --database-url-stdin,] passphrase, passphrase-confirm, recovery-passphrase, recovery-passphrase-confirm (modern database-container init; recovery frames are mandatory and --legacy is unsupported)",
     ),
+    ("auth status", "(none; reads no secrets)"),
+    (
+        "auth verify",
+        "[mongodb-url with --database-url-stdin,] passphrase",
+    ),
+    (
+        "auth change-passphrase",
+        "[mongodb-url with --database-url-stdin,] current-passphrase, new-passphrase, new-passphrase-confirm",
+    ),
+    (
+        "auth recover",
+        "[mongodb-url with --database-url-stdin,] recovery-passphrase, new-owner-passphrase, new-owner-passphrase-confirm",
+    ),
+    (
+        "destroy",
+        "passphrase, DESTROY <databaseId>, DELETE REVISION <revision> (file-backed modern database only)",
+    ),
     (
         "add",
         "passphrase, [mongodb-url with --database-url-stdin,] then at most one command frame: value (--value-stdin/--value-stdin-base64), values-json (--values-stdin), or definition-json (--definition-stdin)",
@@ -146,11 +163,11 @@ pub(crate) const CONTRACTS: &[(&str, &str)] = &[
     ("recovery status", "(none; reads no secrets)"),
     (
         "key copy",
-        "source-passphrase, new-passphrase, new-passphrase-confirm",
+        "[mongodb-url with --database-url-stdin,] source-passphrase, new-passphrase, new-passphrase-confirm",
     ),
     (
         "key rewrap",
-        "old-passphrase, new-passphrase, new-passphrase-confirm",
+        "[mongodb-url with --database-url-stdin,] old-passphrase, new-passphrase, new-passphrase-confirm",
     ),
     (
         "db init",

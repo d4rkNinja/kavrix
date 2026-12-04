@@ -85,7 +85,13 @@ mod tests {
             engine
                 .onboarding_initialize(&request, &NeverCancelled, None)
                 .expect("initialization must succeed");
-            let credentials = Arc::new(CredentialService::new(crypto, fs, stores, clock));
+            let credentials = Arc::new(CredentialService::new(
+                crypto,
+                fs,
+                stores,
+                clock,
+                Arc::new(crate::infrastructure::locking::LocalLocking::new()),
+            ));
             credentials
                 .unlock(&UnlockRequest {
                     passphrase: SecretString::new("owner-passphrase-16+".to_string()),

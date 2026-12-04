@@ -34,6 +34,27 @@ Implemented credential/template command names currently registered in `src/infra
 | `template_list` / `template_get` / `template_validate` | `OP-CRED-016`/`OP-CRED-017`/`OP-CRED-019` |
 | `template_create` / `template_update` / `template_remove` | typed unsupported (`UnsupportedTemplatePersistence`); deliberate unsupported result, not success |
 
+
+## Security and key-management commands
+
+Implemented typed Tauri commands in `src/infrastructure/ipc/security.rs` and `src/infrastructure/ipc/key.rs`:
+
+| Desktop command | Backing operation / shared service |
+| --- | --- |
+| `security_status` | `OP-KEY-002` structural security/key status through `SecurityService::status` |
+| `security_inspect` | security inspection composition through `SecurityService::inspect` |
+| `security_verify` | active integrity verification through `SecurityService::verify_integrity` / `KeyService::verify` |
+| `security_crypto_information` | fixed cryptographic-suite inspection through `SecurityService::crypto_information` |
+| `security_integrity_status` | read-only unauthenticated integrity state through `SecurityService::status`; explicitly `not-run` for active verification |
+| `key_status` | `OP-KEY-002` / `KeyService::status` |
+| `key_verify` | `OP-KEY-001` / `KeyService::verify` |
+| `key_change_passphrase` | `OP-KEY-004`/`OP-KEY-005` / `KeyService::change_passphrase` |
+| `key_recovery_reset` | `OP-KEY-008` / `KeyService::reset_passphrase_with_recovery` |
+| `key_copy_protected` | `OP-KEY-003` / `KeyService::copy_protected_key` |
+| `key_create_share` | `OP-KEY-006` / `KeyService::create_share_key` |
+
+Transport rules for this family: camelCase `deny_unknown_fields` DTOs, bounded paths/profile identifiers, zeroizing passphrase/MongoDB URI transport fields, `spawn_blocking` for Argon2id work, per-command ACL permissions, no secret-bearing events, and explicit confirmation booleans for rewrap, same-authority copy/overwrite, and whole-database share access, and recovery-authenticated owner replacement. Raw mock-runtime IPC probes cover success, malformed/unknown fields, confirmation denial, remote-origin ACL denial, and secret-canary absence; they are not production embedded-webview or cross-platform evidence.
+
 Target command names not yet implemented include history/snapshot, generation-into, and permanent remove. The table below lists onboarding commands plus representative target names for families not yet wired:
 
 | Desktop command | Backing operation ID |

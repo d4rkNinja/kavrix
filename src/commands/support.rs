@@ -6,7 +6,10 @@
 
 pub(crate) mod credential;
 pub(crate) mod credential_ops;
+pub(crate) mod key_ops;
 pub(crate) mod organization_ops;
+pub(crate) mod security_ops;
+pub(crate) mod storage_ops;
 
 use clap::{Arg, ArgAction, Command};
 
@@ -107,6 +110,7 @@ pub(crate) enum OptionTemplate {
     DatabaseOwnerRoutingNoKey,
     DatabaseSecrets,
     KeyOnly,
+    AuthKey,
     ProfileConfig,
     TuiRouting,
 }
@@ -530,10 +534,63 @@ fn database_secret_args(command: Command) -> Command {
             "passphrase-stdin",
             "Alias of --secrets-stdin for compatibility (reads the same frames).",
         ))
+        .arg(flg(
+            "database-url-stdin",
+            "database-url-stdin",
+            "Read the MongoDB connection URI as a protected stdin frame.",
+        ))
+}
+
+fn auth_key_args(command: Command) -> Command {
+    profile_config_args(command)
+        .arg(opt(
+            "profile",
+            "profile",
+            "id",
+            "Protected datastore profile alias.",
+        ))
+        .arg(flg(
+            "allow-insecure-transport",
+            "allow-insecure-transport",
+            "Explicitly permit unencrypted transport to a non-local MongoDB.",
+        ))
+        .arg(flg(
+            "database-url-stdin",
+            "database-url-stdin",
+            "Read the MongoDB connection URI as a protected stdin frame.",
+        ))
+        .arg(opt(
+            "key-file",
+            "key-file",
+            "path",
+            "Protected owner-key file path override.",
+        ))
+        .arg(flg(
+            "passphrase-stdin",
+            "passphrase-stdin",
+            "Read secret frames from standard input (never from an argument).",
+        ))
+        .arg(option_arg(&JSON))
 }
 
 fn key_only_args(command: Command) -> Command {
-    command
+    profile_config_args(command)
+        .arg(opt(
+            "profile",
+            "profile",
+            "id",
+            "Protected datastore profile alias.",
+        ))
+        .arg(flg(
+            "allow-insecure-transport",
+            "allow-insecure-transport",
+            "Explicitly permit unencrypted transport to a non-local MongoDB.",
+        ))
+        .arg(flg(
+            "database-url-stdin",
+            "database-url-stdin",
+            "Read the MongoDB connection URI as a protected stdin frame.",
+        ))
         .arg(option_arg(&defaulted_value(
             "key-file",
             "key-file",
@@ -576,6 +633,7 @@ fn apply_template(command: Command, template: OptionTemplate) -> Command {
         OptionTemplate::DatabaseOwnerRoutingNoKey => database_owner_args(command, false),
         OptionTemplate::DatabaseSecrets => database_secret_args(command),
         OptionTemplate::KeyOnly => key_only_args(command),
+        OptionTemplate::AuthKey => auth_key_args(command),
         OptionTemplate::ProfileConfig => profile_config_args(command),
         OptionTemplate::TuiRouting => tui_routing_args(command),
     }

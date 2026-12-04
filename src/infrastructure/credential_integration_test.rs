@@ -14,6 +14,10 @@ mod tests {
         CredentialFieldType, CredentialSort, FieldValueInput, MaskedUpdate, SortDirection,
         TagMatch, ValidationConstraints,
     };
+    use crate::modules::credential::history::{
+        FieldChangeStatus, HistoryCompareRequest, HistoryEndpoint, HistoryListRequest,
+        HistoryRestoreFieldsRequest, HistoryRestoreRequest, HistoryVersionRequest,
+    };
     use crate::modules::credential::service::{
         AddFieldRequest, CreateCredentialRequest, CredentialReference, CredentialService,
         DuplicateCredentialRequest, FieldValueUpdate, ListCredentialsRequest,
@@ -25,6 +29,7 @@ mod tests {
     use crate::modules::onboarding::service::{
         InitializationRequest, NeverCancelled, OnboardingEngine, StorageSelection,
     };
+    use crate::security::protection::LockPort;
     use crate::security::secrets::SecretString;
 
     fn test_dir() -> std::path::PathBuf {
@@ -87,7 +92,13 @@ mod tests {
             engine
                 .onboarding_initialize(&request, &NeverCancelled, None)
                 .expect("initialization must succeed");
-            let service = Arc::new(CredentialService::new(crypto, fs, stores, clock));
+            let service = Arc::new(CredentialService::new(
+                crypto,
+                fs,
+                stores,
+                clock,
+                Arc::new(crate::infrastructure::locking::LocalLocking::new()),
+            ));
             service
                 .unlock(&UnlockRequest {
                     passphrase: SecretString::new("owner-passphrase-16+".to_string()),
@@ -133,6 +144,88 @@ mod tests {
             ],
             custom_fields: vec![],
         }
+    }
+
+    fn independently_unlocked_service(dir: &std::path::Path) -> Arc<CredentialService> {
+        let service = Arc::new(CredentialService::new(
+            Arc::new(RustCryptoPrimitives::new()),
+            Arc::new(LocalProtectedFileSystem::new()),
+            Arc::new(LocalDatabaseStoreFactory::new()),
+            Arc::new(crate::core::types::time::SystemClock),
+            Arc::new(crate::infrastructure::locking::LocalLocking::new()),
+        ));
+        service
+            .unlock(&UnlockRequest {
+                passphrase: SecretString::new("owner-passphrase-16+".to_owned()),
+                profile_id: None,
+                config_dir: Some(dir.join("config").to_string_lossy().into_owned()),
+                vault_id: None,
+                mongo_uri: None,
+                allow_insecure_transport: false,
+            })
+            .expect("independent unlock");
+        service
+    }
+
+    #[test]
+    fn concurrent_file_store_vault_creation_never_reports_a_lost_success() {
+        let fixture = Fixture::new();
+        let second_service = independently_unlocked_service(&fixture.dir);
+        let first_vaults = crate::modules::vault::VaultService::new(fixture.service.clone());
+        let second_vaults = crate::modules::vault::VaultService::new(second_service);
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| first_vaults.create("Concurrent Alpha", false, false));
+            let second = scope.spawn(|| second_vaults.create("Concurrent Beta", false, false));
+            (
+                first.join().expect("first creation thread"),
+                second.join().expect("second creation thread"),
+            )
+        });
+        assert!(
+            first.is_ok() || second.is_ok(),
+            "at least one serialized creation must succeed"
+        );
+        let successful_names = [
+            ("Concurrent Alpha", first.is_ok()),
+            ("Concurrent Beta", second.is_ok()),
+        ]
+        .into_iter()
+        .filter_map(|(name, succeeded)| succeeded.then_some(name))
+        .collect::<Vec<_>>();
+        let final_names = first_vaults
+            .list()
+            .expect("list final vaults")
+            .into_iter()
+            .map(|vault| vault.name)
+            .collect::<Vec<_>>();
+        for name in successful_names {
+            assert!(
+                final_names.iter().any(|final_name| final_name == name),
+                "successful creation of {name} must survive in the final catalog: {final_names:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn payload_mutations_observe_revision_transition_lock() {
+        let fixture = Fixture::new();
+        let lock_path = crate::shared::paths::ProtectedPathBuf::new(
+            fixture.dir.join("kavrix.vault.transition.lock"),
+        )
+        .expect("transition lock path");
+        let held_lock = crate::infrastructure::locking::LocalLocking::new()
+            .try_acquire(&lock_path, b"{\"ownerPid\":1,\"purpose\":\"test\"}")
+            .expect("test transition lock acquisition");
+        let conflict = fixture
+            .service
+            .create_credential(login_create("locked-transition", "synthetic-password"))
+            .expect_err("mutation must not bypass a held transition lock");
+        assert!(matches!(conflict, CredentialError::Conflict));
+        drop(held_lock);
+        fixture
+            .service
+            .create_credential(login_create("locked-transition", "synthetic-password"))
+            .expect("mutation succeeds after the test transition lock is released");
     }
 
     #[test]
@@ -896,6 +989,7 @@ mod tests {
             Arc::new(LocalProtectedFileSystem::new()),
             Arc::new(LocalDatabaseStoreFactory::new()),
             Arc::new(crate::core::types::time::SystemClock),
+            Arc::new(crate::infrastructure::locking::LocalLocking::new()),
         );
         service
             .unlock(&UnlockRequest {
@@ -1464,5 +1558,275 @@ mod tests {
                 .len(),
             0
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // End-to-end history evidence keeps setup, tampering, and restoration assertions ordered.
+    fn automatic_history_compare_and_restore_are_revision_safe() {
+        let fixture = Fixture::new();
+        let created = fixture
+            .service
+            .create_credential(login_create("history-login", "first-secret"))
+            .expect("create credential");
+        let reference = CredentialReference::Id(created.credential_id.clone());
+        let updated = fixture
+            .service
+            .update_credential(UpdateCredentialRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 0,
+                name: MaskedUpdate::Keep,
+                description: MaskedUpdate::Keep,
+                tags: MaskedUpdate::Keep,
+                expires_at: MaskedUpdate::Keep,
+                rotation_interval_days: MaskedUpdate::Keep,
+                field_updates: vec![FieldValueUpdate {
+                    key: "password".into(),
+                    value: MaskedUpdate::Replace(FieldValueInput::Secret(SecretString::new(
+                        "second-secret".to_owned(),
+                    ))),
+                }],
+            })
+            .expect("meaningful update");
+        assert_eq!(updated.credential_revision, 1);
+
+        let (versions, total) = fixture
+            .service
+            .history_list(&HistoryListRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                offset: 0,
+                limit: 50,
+            })
+            .expect("history list");
+        assert_eq!(total, 1);
+        assert_eq!(versions.len(), 1);
+        let version = &versions[0];
+        assert_eq!(version.source_revision, 0);
+        assert!(version.restorable);
+        assert!(!version.metadata_only);
+        assert_eq!(version.changed_fields, vec!["password".to_owned()]);
+        assert!(!version.change_summary.contains("first-secret"));
+
+        let comparison = fixture
+            .service
+            .history_compare(&HistoryCompareRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                left: HistoryEndpoint::Version(version.version_id.clone()),
+                right: HistoryEndpoint::Current,
+            })
+            .expect("comparison");
+        let password = comparison
+            .fields
+            .iter()
+            .find(|field| field.key == "password")
+            .expect("password row");
+        assert_eq!(password.status, FieldChangeStatus::Modified);
+        let username = comparison
+            .fields
+            .iter()
+            .find(|field| field.key == "username")
+            .expect("username row");
+        assert_eq!(username.status, FieldChangeStatus::Unchanged);
+        let debug = format!("{comparison:?}");
+        assert!(!debug.contains("first-secret"));
+        assert!(!debug.contains("second-secret"));
+
+        let denied = fixture.service.history_restore(&HistoryRestoreRequest {
+            vault_id: None,
+            reference: reference.clone(),
+            version_id: version.version_id.clone(),
+            expected_revision: 1,
+            confirmed: false,
+        });
+        assert!(matches!(denied, Err(CredentialError::ConfirmationRequired)));
+        let restored = fixture
+            .service
+            .history_restore(&HistoryRestoreRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                version_id: version.version_id.clone(),
+                expected_revision: 1,
+                confirmed: true,
+            })
+            .expect("confirmed complete restore");
+        assert_eq!(restored.credential_revision, 2);
+        let revealed = fixture
+            .service
+            .reveal_field(&RevealFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                field_key: "password".into(),
+                confirmed: true,
+            })
+            .expect("post-restore reveal");
+        match revealed {
+            RevealedFieldValue::Secret(secret) => {
+                assert_eq!(secret.expose_secret(), "first-secret");
+            }
+            _ => panic!("password must reveal as a scalar"),
+        }
+
+        let (versions_after, total_after) = fixture
+            .service
+            .history_list(&HistoryListRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                offset: 0,
+                limit: 50,
+            })
+            .expect("post-restore history list");
+        assert_eq!(total_after, 2);
+        assert!(versions_after.iter().any(|entry| {
+            entry.restored_from_version.as_deref() == Some(version.version_id.as_str())
+        }));
+
+        let latest_before_selective = versions_after
+            .iter()
+            .find(|entry| entry.source_revision == 1)
+            .expect("pre-restoration state snapshot");
+        let selective = fixture
+            .service
+            .history_restore_fields(&HistoryRestoreFieldsRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                version_id: latest_before_selective.version_id.clone(),
+                expected_revision: 2,
+                field_keys: vec!["password".into()],
+                confirmed: true,
+            })
+            .expect("selective restore");
+        assert_eq!(selective.credential_revision, 3);
+        let preview = fixture
+            .service
+            .history_preview_restore(&HistoryVersionRequest {
+                vault_id: None,
+                reference,
+                version_id: version.version_id.clone(),
+            })
+            .expect("restore preview");
+        assert_eq!(preview.current_revision, 3);
+        assert_ne!(preview.warning, "");
+    }
+
+    #[test]
+    fn vault_remove_revalidates_active_and_confirmation_inside_transition() {
+        let fixture = Fixture::new();
+        let vaults = crate::modules::vault::VaultService::new(fixture.service.clone());
+        vaults
+            .create("Work", false, false)
+            .expect("create removable vault");
+        let preview = vaults.preview_remove("Work").expect("preview removal");
+        vaults.select("Work").expect("select work vault");
+        let active_rejection = vaults
+            .remove("Work", "Work", preview.expected_vault_revision)
+            .expect_err("active-vault predicate must be rechecked inside the mutation");
+        assert!(matches!(active_rejection, CredentialError::Validation(_)));
+        vaults.select("Personal").expect("reselect initial vault");
+        vaults
+            .rename("Work", "Infrastructure")
+            .expect("rename after preview");
+        let stale_confirmation = vaults
+            .remove("Infrastructure", "Work", preview.expected_vault_revision)
+            .expect_err("stale confirmation name must be rejected inside the mutation");
+        assert!(matches!(
+            stale_confirmation,
+            CredentialError::ConfirmationRequired
+        ));
+        vaults
+            .remove(
+                "Infrastructure",
+                "Infrastructure",
+                preview.expected_vault_revision,
+            )
+            .expect("current confirmation succeeds after revalidation");
+    }
+
+    #[test]
+    fn default_vault_registry_update_observes_profile_registry_lock() {
+        let fixture = Fixture::new();
+        let vaults = crate::modules::vault::VaultService::new(fixture.service.clone());
+        vaults.create("Work", false, false).expect("create vault");
+        let lock_path = crate::shared::paths::ProtectedPathBuf::new(
+            fixture.dir.join("config").join("profiles.json.lock"),
+        )
+        .expect("registry lock path");
+        let held_lock = crate::infrastructure::locking::LocalLocking::new()
+            .try_acquire(&lock_path, b"{\"ownerPid\":1,\"purpose\":\"test\"}")
+            .expect("test registry lock acquisition");
+        let conflict = vaults
+            .set_default("Work")
+            .expect_err("registry update must not bypass a held registry lock");
+        assert!(matches!(conflict, CredentialError::Conflict));
+        drop(held_lock);
+        vaults
+            .set_default("Work")
+            .expect("default update succeeds after lock release");
+    }
+
+    #[test]
+    fn vault_create_select_rename_default_verify_and_remove_are_safe() {
+        let fixture = Fixture::new();
+        let vaults = crate::modules::vault::VaultService::new(fixture.service.clone());
+        let created = vaults
+            .create("Work", true, false)
+            .expect("create second vault");
+        assert_eq!(created.vault_revision, Some(0));
+        let active = vaults.status().expect("status");
+        assert_eq!(active.vault_id.as_deref(), Some(created.vault_id.as_str()));
+
+        fixture
+            .service
+            .create_credential(login_create("vault-scoped-login", "vault-secret"))
+            .expect("create in selected vault");
+        let metadata = vaults
+            .verify_integrity(Some("Work"))
+            .expect("verify created vault");
+        assert_eq!(metadata.credential_count, 1);
+        assert!(metadata.active);
+        assert!(!metadata.default);
+
+        vaults
+            .rename("Work", "Infrastructure")
+            .expect("rename vault");
+        let renamed = vaults
+            .verify_integrity(Some("Infrastructure"))
+            .expect("verify renamed vault");
+        assert_eq!(renamed.id, created.vault_id);
+        assert_eq!(renamed.name, "Infrastructure");
+
+        let removal = vaults
+            .preview_remove("Infrastructure")
+            .expect("preview removal");
+        assert!(removal.active_vault);
+        assert_eq!(removal.vault.credential_count, 1);
+        let active_remove = vaults.remove(
+            "Infrastructure",
+            "Infrastructure",
+            removal.expected_vault_revision,
+        );
+        assert!(matches!(active_remove, Err(CredentialError::Validation(_))));
+
+        vaults.select("Personal").expect("select initial vault");
+        vaults.set_default("Personal").expect("set initial default");
+        let stale = vaults.remove(
+            "Infrastructure",
+            "Infrastructure",
+            removal.expected_vault_revision.saturating_add(1),
+        );
+        assert!(matches!(stale, Err(CredentialError::Conflict)));
+        let removed = vaults
+            .remove(
+                "Infrastructure",
+                "Infrastructure",
+                removal.expected_vault_revision,
+            )
+            .expect("confirmed vault removal");
+        assert_eq!(removed.vault_id, created.vault_id);
+        let remaining = vaults.list().expect("list after removal");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].name, "Personal");
+        assert!(remaining[0].default);
     }
 }

@@ -21,7 +21,7 @@ const SENSITIVE_KEY_MARKERS: [&str; 6] = [
     "credential",
 ];
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProfileStorage {
     File {
         data_file: String,
@@ -33,7 +33,7 @@ pub enum ProfileStorage {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileEntry {
     pub id: String,
     pub key_file: String,

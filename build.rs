@@ -65,6 +65,17 @@ const DESKTOP_COMMANDS: &[&str] = &[
     "note_unpin",
     "note_remove",
     "note_list_for_credential",
+    "security_status",
+    "security_inspect",
+    "security_verify",
+    "security_crypto_information",
+    "security_integrity_status",
+    "key_status",
+    "key_verify",
+    "key_change_passphrase",
+    "key_copy_protected",
+    "key_create_share",
+    "key_recovery_reset",
 ];
 
 fn main() {

@@ -15,26 +15,12 @@ use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::security::crypto::{
-    AEAD_KEY_BYTES, AEAD_TAG_BYTES, ARGON2ID_SALT_BYTES, CryptoError, CryptoPrimitives,
+    AEAD_KEY_BYTES, AEAD_TAG_BYTES, ARGON2ID_MAX_MEMORY_KIB, ARGON2ID_MAX_PARALLELISM,
+    ARGON2ID_MAX_PASSES, ARGON2ID_MIN_MEMORY_KIB, ARGON2ID_MIN_PARALLELISM, ARGON2ID_MIN_PASSES,
+    ARGON2ID_SALT_BYTES, CryptoError, CryptoPrimitives,
 };
 use crate::security::secrets::SecretBytes;
 
-/// Minimum Argon2id memory accepted at the local boundary (KiB). Matches the
-/// legacy policy floor; the persistence schema ceiling is enforced by format
-/// validation in the owning feature modules.
-const ARGON2ID_MIN_MEMORY_KIB: u32 = 65_536;
-/// Maximum Argon2id memory accepted at the local boundary (KiB). The legacy
-/// local ceiling is deliberately stricter than the persistence schema so
-/// untrusted files cannot drive excessive allocation.
-const ARGON2ID_MAX_MEMORY_KIB: u32 = 262_144;
-/// Minimum Argon2id passes accepted.
-const ARGON2ID_MIN_PASSES: u32 = 3;
-/// Maximum Argon2id passes accepted.
-const ARGON2ID_MAX_PASSES: u32 = 10;
-/// Minimum Argon2id lanes accepted.
-const ARGON2ID_MIN_PARALLELISM: u32 = 4;
-/// Maximum Argon2id lanes accepted.
-const ARGON2ID_MAX_PARALLELISM: u32 = 16;
 /// RFC 5869 maximum HKDF-SHA256 output bytes (255 * 32).
 const HKDF_MAX_OUTPUT_BYTES: usize = 8_160;
 

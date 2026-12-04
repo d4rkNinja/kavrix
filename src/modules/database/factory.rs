@@ -23,6 +23,8 @@ use crate::shared::serialization::canonical_json;
 
 const RECOVERY_SLOT_METADATA_DIGEST_DOMAIN: &str =
     "kavrix/database-recovery-slot-metadata-digest/v1";
+pub(crate) const OWNER_SLOT_METADATA_DIGEST_DOMAIN: &str =
+    "kavrix/database-owner-slot-metadata-digest/v1";
 
 fn now_string(clock: &dyn crate::core::types::time::Clock) -> String {
     crate::shared::time::format_canonical_timestamp(clock.now())
@@ -115,7 +117,7 @@ fn catalog_digest(
 /// Encodes the exact authenticated revision-anchor message. Legacy
 /// authenticates the complete logical anchor envelope (`domain`, `format`,
 /// `version`, and metadata), not merely the persisted metadata subset.
-fn revision_anchor_message(metadata: &Value) -> Result<String, DatabaseCryptoError> {
+pub(crate) fn revision_anchor_message(metadata: &Value) -> Result<String, DatabaseCryptoError> {
     let mut envelope = Map::new();
     envelope.insert(
         "domain".into(),
@@ -135,7 +137,7 @@ fn revision_anchor_message(metadata: &Value) -> Result<String, DatabaseCryptoErr
     canonical_json(&Value::Object(envelope)).map_err(|_| DatabaseCryptoError::Malformed)
 }
 
-fn build_revision_anchor(
+pub(crate) fn build_revision_anchor(
     crypto: &dyn CryptoPrimitives,
     root: &Zeroizing<[u8; 32]>,
     database_id: &str,
@@ -480,8 +482,10 @@ fn require_digest_shape(digest: &str) -> Result<(), DatabaseCryptoError> {
 }
 
 /// Validates the owner key-slot context independently before decryption and
-/// unwraps the database root. The owner slot is intentionally bound to the
-/// original revision-zero catalog.
+/// unwraps the database root. Owner slots created during initialization are
+/// bound to revision zero; recovery-authenticated owner replacement is bound
+/// to the database revision at which it committed and may therefore be newer,
+/// but never newer than the containing database revision.
 pub(crate) fn verify_owner_slot(
     crypto: &dyn CryptoPrimitives,
     database: &DatabaseDocument,
@@ -498,7 +502,7 @@ pub(crate) fn verify_owner_slot(
         || owner_aad.purpose != "database-root"
         || owner_aad.schema_version != database.schema_version
         || owner_aad.key_version != database.key_slot.key_version
-        || owner_aad.revision != 0
+        || owner_aad.revision > database.revision
     {
         return Err(DatabaseCryptoError::Authentication);
     }
@@ -579,7 +583,7 @@ pub(crate) fn verify_catalog(
 
 /// Verifies the single active recovery slot binding digest and context, then
 /// proves the recovery key unwraps the same database root constant-time.
-fn verify_recovery_slot(
+pub(crate) fn verify_recovery_slot(
     crypto: &dyn CryptoPrimitives,
     database: &DatabaseDocument,
     recovery_key: &[u8],
@@ -605,6 +609,10 @@ fn verify_recovery_slot(
         &[],
     )?;
     let recovery_envelope = &recovery_slot.wrapped_database_root;
+    let embedded_revision = recovery_envelope.aad.revision;
+    if embedded_revision > database.revision {
+        return Err(DatabaseCryptoError::Authentication);
+    }
     let expected_recovery_aad = DatabaseAad {
         version: 1,
         database_id: database.id.clone(),
@@ -614,7 +622,10 @@ fn verify_recovery_slot(
         purpose: "database-root".into(),
         schema_version: database.schema_version,
         key_version: recovery_slot.key_version,
-        revision: database.revision,
+        // Recovery slots are not rewrapped on catalog-only revision advances.
+        // The embedded revision is authenticated context and must be monotonic
+        // relative to the containing database, but equality is not required.
+        revision: embedded_revision,
         metadata_digest: expected_recovery_digest,
     };
     if recovery_envelope.key_version != recovery_envelope.aad.key_version
@@ -733,7 +744,7 @@ pub(crate) fn verify_and_open_vault(
 }
 
 /// Verifies a vault without exposing its plaintext to the caller.
-fn verify_vault(
+pub(crate) fn verify_vault(
     crypto: &dyn CryptoPrimitives,
     database: &DatabaseDocument,
     vault: &VaultDocument,

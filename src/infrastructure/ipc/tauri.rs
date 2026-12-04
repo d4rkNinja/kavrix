@@ -7,12 +7,17 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::modules::credential::service::CredentialService;
+use crate::modules::database::DatabaseService;
+use crate::modules::key::KeyService;
 use crate::modules::onboarding::application::OnboardingService;
 use crate::modules::onboarding::service::OnboardingEngine;
 use crate::modules::onboarding::service::{
     ArtifactConsistency, CancellationToken, FailureCategory, IncompleteInspectionRequest,
     InitializationReceipt, InitializationRequest, StorageSelection, storage_summary,
 };
+use crate::modules::profile::ProfileService;
+use crate::modules::security::SecurityService;
+use crate::modules::vault::VaultService;
 use crate::security::secrets::SecretString;
 
 use super::credential::DesktopCredentialState;
@@ -1185,6 +1190,29 @@ pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
         super::organization::note_unpin,
         super::organization::note_remove,
         super::organization::note_list_for_credential,
+        super::storage::profile_list,
+        super::storage::profile_status,
+        super::storage::profile_use,
+        super::storage::profile_remove,
+        super::storage::profile_register,
+        super::storage::database_status,
+        super::storage::database_ping,
+        super::storage::vault_admin_list,
+        super::storage::vault_admin_create,
+        super::storage::vault_admin_use,
+        super::storage::vault_admin_rename,
+        super::storage::vault_admin_remove,
+        super::security::security_status,
+        super::security::security_inspect,
+        super::security::security_verify,
+        super::security::security_crypto_information,
+        super::security::security_integrity_status,
+        super::key::key_status,
+        super::key::key_verify,
+        super::key::key_change_passphrase,
+        super::key::key_recovery_reset,
+        super::key::key_copy_protected,
+        super::key::key_create_share,
     ]
 }
 
@@ -1233,15 +1261,25 @@ fn desktop_invoke_handler()
 fn run(
     onboarding: Arc<OnboardingService>,
     credential: Arc<CredentialService>,
+    profile: Arc<ProfileService>,
+    database: Arc<DatabaseService>,
+    vault: Arc<VaultService>,
+    key: Arc<KeyService>,
+    security: Arc<SecurityService>,
 ) -> Result<(), IpcError> {
     let onboarding_state = DesktopOnboardingState::new(onboarding);
     let organization_state = super::organization::DesktopOrganizationState::new(credential.clone());
+    let storage_state =
+        super::storage::DesktopStorageState::new(profile, database, vault, credential.clone());
     let credential_state = DesktopCredentialState::new(credential);
+    let key_security_state = super::security::DesktopKeySecurityState::new(key, security);
     let context = tauri::tauri_build_context!();
     let app = tauri::Builder::default()
         .manage(onboarding_state)
         .manage(credential_state)
         .manage(organization_state)
+        .manage(storage_state)
+        .manage(key_security_state)
         .invoke_handler(desktop_invoke_handler())
         .build(context)
         .map_err(|_| internal("desktop runtime initialization failed"))?;
@@ -1253,6 +1291,11 @@ fn run(
 pub struct TauriDesktopLauncher {
     onboarding: Arc<OnboardingService>,
     credential: Arc<CredentialService>,
+    profile: Arc<ProfileService>,
+    database: Arc<DatabaseService>,
+    vault: Arc<VaultService>,
+    key: Arc<KeyService>,
+    security: Arc<SecurityService>,
 }
 
 impl TauriDesktopLauncher {
@@ -1260,18 +1303,36 @@ impl TauriDesktopLauncher {
     pub(crate) fn new(
         onboarding: Arc<OnboardingService>,
         credential: Arc<CredentialService>,
+        profile: Arc<ProfileService>,
+        database: Arc<DatabaseService>,
+        vault: Arc<VaultService>,
+        key: Arc<KeyService>,
+        security: Arc<SecurityService>,
     ) -> Self {
         Self {
             onboarding,
             credential,
+            profile,
+            database,
+            vault,
+            key,
+            security,
         }
     }
 }
 
 impl crate::core::contracts::DesktopLauncher for TauriDesktopLauncher {
     fn launch(&self) -> Result<(), crate::core::errors::AppError> {
-        run(self.onboarding.clone(), self.credential.clone())
-            .map_err(|error| crate::core::errors::AppError::unclassified(error.message))
+        run(
+            self.onboarding.clone(),
+            self.credential.clone(),
+            self.profile.clone(),
+            self.database.clone(),
+            self.vault.clone(),
+            self.key.clone(),
+            self.security.clone(),
+        )
+        .map_err(|error| crate::core::errors::AppError::unclassified(error.message))
     }
 }
 

@@ -47,6 +47,31 @@ function requireConfirmation(
   }
 }
 
+const ARTIFACT_COLLISION_MESSAGE =
+  "The owner key, recovery kit, and encrypted container must use different files."
+
+/**
+ * Blocks owner/recovery/container path collisions at the step where the path
+ * is entered, attributed to the field being edited on that step. The backend
+ * remains the authority; this only gives immediate, honest form feedback.
+ */
+function artifactCollisionIssues(
+  field: string,
+  value: string,
+  others: ReadonlyArray<readonly [string, string]>,
+): OnboardingValidationIssue[] {
+  const trimmed = value.trim()
+  if (trimmed.length === 0) {
+    return []
+  }
+  const collides = others.some(
+    ([, other]) => other.trim().length > 0 && other.trim() === trimmed,
+  )
+  return collides
+    ? [issue(field, "FORM_ARTIFACT_PATH_COLLISION", ARTIFACT_COLLISION_MESSAGE)]
+    : []
+}
+
 function storageIssues(
   draft: OnboardingDraft,
   secrets: OnboardingSecretDraft,
@@ -58,6 +83,12 @@ function storageIssues(
       "storage.dataFile",
       draft.localDataFile,
       "The encrypted container file",
+    )
+    issues.push(
+      ...artifactCollisionIssues("storage.dataFile", draft.localDataFile, [
+        ["keyFile", draft.keyFile],
+        ["recoveryFile", draft.recoveryFile],
+      ]),
     )
     return issues
   }
@@ -85,6 +116,15 @@ function securityIssues(
 ): OnboardingValidationIssue[] {
   const issues: OnboardingValidationIssue[] = []
   requireText(issues, "keyFile", draft.keyFile, "The owner key file")
+  issues.push(
+    ...artifactCollisionIssues("keyFile", draft.keyFile, [
+      [
+        "storage.dataFile",
+        draft.storageType === "local" ? draft.localDataFile : "",
+      ],
+      ["recoveryFile", draft.recoveryFile],
+    ]),
+  )
   requireSecret(
     issues,
     "masterPassphrase",
@@ -151,6 +191,15 @@ function recoveryIssues(
       ),
     )
   }
+  issues.push(
+    ...artifactCollisionIssues("recoveryFile", draft.recoveryFile, [
+      ["keyFile", draft.keyFile],
+      [
+        "storage.dataFile",
+        draft.storageType === "local" ? draft.localDataFile : "",
+      ],
+    ]),
+  )
   if (!draft.recoveryAcknowledged) {
     issues.push(
       issue(

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { Lock } from "lucide-react"
+import { ChevronDown, Lock } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -10,6 +10,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { CredentialAccessStatus } from "../contracts"
@@ -19,14 +24,18 @@ export function UnlockScreen({
   service,
   vaultId,
   onUnlocked,
+  onForgotPassphrase,
 }: {
   service: CredentialService
   /** Vault selected for this unlock; credential operations stay scoped to it. */
   vaultId?: string
   onUnlocked: (status: CredentialAccessStatus) => void
+  /** Opens the recovery-based master passphrase reset flow when provided. */
+  onForgotPassphrase?: () => void
 }) {
   const [passphrase, setPassphrase] = useState("")
   const [mongoUri, setMongoUri] = useState("")
+  const [showConnection, setShowConnection] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -86,19 +95,43 @@ export function UnlockScreen({
                 required
               />
             </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor="unlock-mongo-uri">
-                MongoDB URI (only if the vault uses MongoDB)
-              </Label>
-              <Input
-                id="unlock-mongo-uri"
-                type="password"
-                value={mongoUri}
-                onChange={(event) => setMongoUri(event.target.value)}
-                autoComplete="off"
-                placeholder="Optional"
-              />
-            </div>
+
+            <Collapsible open={showConnection} onOpenChange={setShowConnection}>
+              <CollapsibleTrigger
+                type="button"
+                className="flex w-full items-center justify-between rounded-lg border border-dashed px-3 py-2 text-left text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+              >
+                <span>Advanced: remote database connection</span>
+                <ChevronDown
+                  className={
+                    showConnection
+                      ? "size-4 rotate-180 transition-transform motion-reduce:transition-none"
+                      : "size-4 transition-transform motion-reduce:transition-none"
+                  }
+                  aria-hidden="true"
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-3">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="unlock-mongo-uri">
+                    Connection URI (only if your vault uses remote storage)
+                  </Label>
+                  <Input
+                    id="unlock-mongo-uri"
+                    type="password"
+                    value={mongoUri}
+                    onChange={(event) => setMongoUri(event.target.value)}
+                    autoComplete="off"
+                    placeholder="Optional"
+                  />
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Needed only for vaults stored in a remote database. It is
+                    used once to unlock and never saved.
+                  </p>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+
             {error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -107,6 +140,19 @@ export function UnlockScreen({
             <Button type="submit" disabled={busy || passphrase.length === 0}>
               {busy ? "Unlocking…" : "Unlock"}
             </Button>
+            {onForgotPassphrase ? (
+              <div className="text-center">
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="text-muted-foreground"
+                  onClick={onForgotPassphrase}
+                >
+                  Forgot master passphrase?
+                </Button>
+              </div>
+            ) : null}
           </form>
         </CardContent>
       </Card>

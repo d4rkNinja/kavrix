@@ -1,11 +1,9 @@
 import { useState } from "react"
-import { FolderOpen, LifeBuoy, TriangleAlert } from "lucide-react"
+import { LifeBuoy, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FieldDescription, FieldError } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type {
   OnboardingDraft,
@@ -15,7 +13,7 @@ import type {
 } from "../contracts"
 import { firstIssueForField, unmappedIssues } from "../contracts/validation"
 import { describedBy } from "@/lib/utils"
-import { OnboardingTooltip } from "../components/OnboardingTooltip"
+import { ArtifactPathField } from "../components/ArtifactPathField"
 import { PassphraseStrength } from "../components/PassphraseStrength"
 import { SecretInput } from "../components/SecretInput"
 
@@ -95,53 +93,18 @@ export function RecoveryStep({
         </AlertDescription>
       </Alert>
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="recovery-kit-file">Recovery kit file</Label>
-          <OnboardingTooltip
-            label="About the recovery kit file"
-            content="The recovery kit is the only independent way back into your data if the master passphrase is lost. Move it to separate secure storage after setup finishes."
-          />
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
-            id="recovery-kit-file"
-            value={draft.recoveryFile}
-            onChange={(event) =>
-              onDraftChange({ recoveryFile: event.target.value })
-            }
-            placeholder="/path/to/kavrix/recovery.kvx"
-            disabled={disabled}
-            aria-invalid={recoveryFileIssue ? true : undefined}
-            aria-describedby={describedBy(
-              "recovery-kit-file-help",
-              recoveryFileIssue ? "recovery-kit-file-error" : null,
-            )}
-            autoComplete="off"
-          />
-          <Button
-            type="button"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => {
-              void chooseRecoveryFile()
-            }}
-          >
-            <FolderOpen aria-hidden="true" />
-            Choose file
-          </Button>
-        </div>
-        <FieldDescription id="recovery-kit-file-help">
-          Choose a destination you can move to separate secure storage after
-          setup. Kavrix checks conflicts and permissions before creation.
-        </FieldDescription>
-        {recoveryFileIssue ? (
-          <FieldError id="recovery-kit-file-error">{recoveryFileIssue.message}</FieldError>
-        ) : null}
-        {pickerMessage ? (
-          <p className="text-sm text-muted-foreground" role="status">{pickerMessage}</p>
-        ) : null}
-      </div>
+      <ArtifactPathField
+        inputId="recovery-kit-file"
+        label="Recovery kit file"
+        tooltipContent="The recovery kit is the only independent way back into your data if the master passphrase is lost. Move it to separate secure storage after setup finishes."
+        value={draft.recoveryFile}
+        placeholder="/path/to/kavrix/recovery.kvx"
+        disabled={disabled}
+        error={recoveryFileIssue?.message ?? null}
+        pickerMessage={pickerMessage}
+        onChange={(recoveryFile) => onDraftChange({ recoveryFile })}
+        onPickFile={chooseRecoveryFile}
+      />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SecretInput
@@ -212,7 +175,7 @@ export function RecoveryStep({
         <Alert variant={validation.status === "invalid" ? "destructive" : "default"}>
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>
-            {validation.authoritative ? "Backend validation feedback" : "Preliminary form feedback"}
+            {validation.authoritative ? "Validation feedback" : "Preliminary form feedback"}
           </AlertTitle>
           <AlertDescription>{validation.message}</AlertDescription>
         </Alert>

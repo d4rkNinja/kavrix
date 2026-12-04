@@ -47,6 +47,28 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "path",
                 "Encrypted local database file path.",
             ),
+            crate::commands::support::flag(
+                "allow-insecure-transport",
+                "allow-insecure-transport",
+                "Explicitly permit unencrypted transport to a non-local MongoDB.",
+            ),
+            crate::commands::support::flag(
+                "initialize",
+                "initialize",
+                "Initialize a new encrypted database for this profile instead of registering an existing database.",
+            ),
+            crate::commands::support::value(
+                "recovery-file",
+                "recovery-file",
+                "path",
+                "Protected recovery-kit path required with --initialize.",
+            ),
+            crate::commands::support::value(
+                "vault-name",
+                "vault-name",
+                "name",
+                "Display name for the first vault with --initialize.",
+            ),
             crate::commands::support::required_value(
                 "key-file",
                 "key-file",

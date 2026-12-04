@@ -297,3 +297,11 @@ specific:
 
 Until then the correct status words are **planned**, **in progress**, **blocked**,
 or **unverified**—never “secure,” “production grade,” or “complete.”
+
+## Feature 10/11 key-management boundary update
+
+Protected owner/share key files defend confidentiality and integrity of encrypted data when the host is not compromised and when attackers obtain only ciphertext, database files, or key-file bytes. Revision anchors add local monotonicity evidence against rollback and same-revision fork substitution for the protected profile context. They are not a distributed consensus mechanism and do not make MongoDB or file storage transactional with anchor publication.
+
+Documented limitations remain: same-user malware, privileged/admin access, process memory inspection, keyloggers, clipboard/screen capture, swap and crash artifacts, compromised webviews, malicious authorized processes, previously copied ciphertext, and previously copied protected keys. Copying a protected owner key copies equivalent whole-database authority; passphrase rewrap does not revoke old copies or rotate root keys. A share key grants whole-database access to the matching encrypted snapshot and is not fine-grained collaboration.
+
+Malformed key files and envelopes are resource-bounded before expensive derivation, but a passphrase attempt is intentionally expensive by design. Cancellation of Argon2id is not exposed as a security control; desktop execution is isolated from the UI thread instead.

@@ -13,12 +13,11 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
             crate::commands::support::OptionTemplate::ProfileSelection,
         ],
         options: &[
-            crate::commands::support::defaulted_value(
+            crate::commands::support::value(
                 "key-file",
                 "key-file",
                 "path",
-                "Portable-key path whose trusted revision anchor must be present.",
-                "./kavrix.key",
+                "Owner key-file path to replace in place after recovery authentication.",
             ),
             crate::commands::support::value("vault", "vault", "id", "Opaque vault identifier."),
             crate::commands::support::value(

@@ -341,16 +341,22 @@ impl InitBackend for SharedInitBackend {
                 ],
                 retry_safe: false,
             }),
-            "partial-artifacts-retained-unverified" | "stale-lock-manual-inspection" => {
-                Ok(OnboardingStatus {
-                    state: InstallationState::Incomplete,
-                    message: "Initialization remnants exist but could not be verified.".to_owned(),
-                    guidance: vec![
-                        "Verify that no initialization is running and inspect the protected artifacts manually before retrying; nothing is deleted automatically.".to_owned(),
-                    ],
-                    retry_safe: false,
-                })
-            }
+            "stale-lock-manual-inspection" => Ok(OnboardingStatus {
+                state: InstallationState::Incomplete,
+                message: "Only initialization or storage lock remnants were detected; no key, recovery, datastore, anchor, or profile artifact exists.".to_owned(),
+                guidance: vec![
+                    "The initialization attempt itself will fail closed if a live process still holds the lock; otherwise the dead-owner lock is reconciled before retry.".to_owned(),
+                ],
+                retry_safe: true,
+            }),
+            "partial-artifacts-retained-unverified" => Ok(OnboardingStatus {
+                state: InstallationState::Incomplete,
+                message: "Initialization remnants exist but could not be verified.".to_owned(),
+                guidance: vec![
+                    "Verify that no initialization is running and inspect the protected artifacts manually before retrying; nothing is deleted automatically.".to_owned(),
+                ],
+                retry_safe: false,
+            }),
             _ => Ok(OnboardingStatus {
                 state: InstallationState::Incomplete,
                 message: "The registered profile and expected initialization artifacts are incomplete or inconsistent.".to_owned(),

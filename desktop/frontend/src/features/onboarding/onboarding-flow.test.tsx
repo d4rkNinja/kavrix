@@ -19,25 +19,39 @@ function renderOnboarding(service: MockOnboardingService) {
   return { user }
 }
 
+async function pathInput(
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+) {
+  const existing = screen.queryByLabelText(label)
+  if (existing) {
+    return existing
+  }
+  await user.click(
+    screen.getByRole("button", { name: /advanced: enter a custom path/i }),
+  )
+  return screen.findByLabelText(label)
+}
+
 async function begin(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Begin setup" }))
-  await screen.findByLabelText("Encrypted container file")
+  await pathInput(user, "Encrypted container file")
 }
 
 async function completeStorageStep(
   user: ReturnType<typeof userEvent.setup>,
   path = "/tmp/kavrix/container.kvx",
 ) {
-  const input = await screen.findByLabelText("Encrypted container file")
+  const input = await pathInput(user, "Encrypted container file")
   await waitFor(() => expect(input).toHaveValue("/tmp/kavrix/container.kvx"))
   await user.clear(input)
   await user.type(input, path)
   await user.click(screen.getByRole("button", { name: "Continue" }))
-  await screen.findByLabelText("Owner key file")
+  await pathInput(user, "Owner key file")
 }
 
 async function completeSecurityStep(user: ReturnType<typeof userEvent.setup>) {
-  const keyFile = await screen.findByLabelText("Owner key file")
+  const keyFile = await pathInput(user, "Owner key file")
   await user.clear(keyFile)
   await user.type(keyFile, "/tmp/kavrix/owner.key")
   await user.type(screen.getByLabelText("Master passphrase"), MASTER_SECRET)
@@ -53,11 +67,11 @@ async function completeVaultStep(user: ReturnType<typeof userEvent.setup>) {
   const vaultName = await screen.findByLabelText("Vault name")
   await waitFor(() => expect(vaultName).toHaveValue("Personal"))
   await user.click(screen.getByRole("button", { name: "Continue" }))
-  await screen.findByLabelText("Recovery kit file")
+  await pathInput(user, "Recovery kit file")
 }
 
 async function completeRecoveryStep(user: ReturnType<typeof userEvent.setup>) {
-  const recoveryFile = await screen.findByLabelText("Recovery kit file")
+  const recoveryFile = await pathInput(user, "Recovery kit file")
   await user.clear(recoveryFile)
   await user.type(recoveryFile, "/tmp/kavrix/recovery.kvx")
   await user.type(screen.getByLabelText("Recovery passphrase"), RECOVERY_SECRET)
@@ -93,7 +107,7 @@ describe("onboarding flow", () => {
     const completionStep = screen.getByRole("button", { name: /^Completion/ })
     expect(completionStep).toBeDisabled()
     await user.click(completionStep)
-    expect(screen.getByLabelText("Encrypted container file")).toBeInTheDocument()
+    expect((await pathInput(user, "Encrypted container file"))).toBeInTheDocument()
 
     const storageStep = screen.getByRole("button", { name: /^Storage/ })
     storageStep.focus()
@@ -112,11 +126,11 @@ describe("onboarding flow", () => {
 
     await completeSecurityStep(user)
     await user.click(screen.getByRole("button", { name: "Back" }))
-    const keyFile = await screen.findByLabelText("Owner key file")
+    const keyFile = await pathInput(user, "Owner key file")
     expect(keyFile).toHaveValue("/tmp/kavrix/owner.key")
 
     await user.click(screen.getByRole("button", { name: "Back" }))
-    const storageInput = await screen.findByLabelText("Encrypted container file")
+    const storageInput = await pathInput(user, "Encrypted container file")
     expect(storageInput).toHaveValue("/tmp/kavrix/container.kvx")
     await user.clear(storageInput)
     await user.type(storageInput, "/tmp/kavrix/changed-container.kvx")
@@ -144,7 +158,7 @@ describe("onboarding flow", () => {
 
     await begin(user)
     await completeStorageStep(user)
-    const keyFile = await screen.findByLabelText("Owner key file")
+    const keyFile = await pathInput(user, "Owner key file")
     await user.clear(keyFile)
     await user.type(keyFile, "/tmp/kavrix/owner.key")
     await user.type(screen.getByLabelText("Master passphrase"), MASTER_SECRET)
@@ -182,9 +196,15 @@ describe("onboarding flow", () => {
     })
     await user.click(initializeButton)
     await waitFor(() => expect(service.initialize).toHaveBeenCalledTimes(1))
-    expect(initializeButton).toBeDisabled()
-    await user.click(initializeButton)
-    expect(service.initialize).toHaveBeenCalledTimes(1)
+    // Initialization takes over the screen with the branded progress overlay;
+    // the review footer (and its submit control) is unmounted, so no second
+    // submission path remains.
+    expect(
+      await screen.findByTestId("initialization-overlay"),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Initialize encrypted vault" }),
+    ).not.toBeInTheDocument()
 
     const operationId = service.initializeRequests[0]?.operationId
     expect(operationId).toMatch(/^[A-Za-z0-9_-]{8,128}$/)
@@ -359,7 +379,7 @@ describe("onboarding flow", () => {
     await user.type(screen.getByLabelText("MongoDB connection URI"), mongoSecret)
     await user.click(screen.getByRole("button", { name: "Continue" }))
 
-    await screen.findByLabelText("Owner key file")
+    await pathInput(user, "Owner key file")
     expect(service.validateStorage).toHaveBeenCalledWith(
       expect.objectContaining({ mongoUri: mongoSecret }),
     )
@@ -379,11 +399,11 @@ describe("onboarding flow", () => {
     await user.click(screen.getByRole("button", { name: "Choose file" }))
     expect(await screen.findByText(/file picker is unavailable/i)).toBeInTheDocument()
 
-    const input = screen.getByLabelText("Encrypted container file")
+    const input = (await pathInput(user, "Encrypted container file"))
     await user.clear(input)
     await user.type(input, "/tmp/kavrix/container.kvx")
     await user.click(screen.getByRole("button", { name: "Continue" }))
-    expect(await screen.findByLabelText("Owner key file")).toBeInTheDocument()
+    expect(await pathInput(user, "Owner key file")).toBeInTheDocument()
 
     await completeSecurityStep(user)
     await completeVaultStep(user)
@@ -431,7 +451,7 @@ describe("onboarding flow", () => {
       "complete",
     )
 
-    const keyFile = await screen.findByLabelText("Owner key file")
+    const keyFile = await pathInput(user, "Owner key file")
     await user.clear(keyFile)
     await user.type(keyFile, "/tmp/kavrix/owner.key")
     await user.type(screen.getByLabelText("Master passphrase"), MASTER_SECRET)
@@ -451,7 +471,7 @@ describe("onboarding flow", () => {
     expect(securityStep).not.toHaveTextContent(/current/i)
 
     await user.click(screen.getByRole("button", { name: "Back" }))
-    await screen.findByLabelText("Encrypted container file")
+    await pathInput(user, "Encrypted container file")
     expect(screen.getByTestId("onboarding-step-security")).toHaveAttribute(
       "data-status",
       "invalid",
@@ -537,7 +557,7 @@ describe("onboarding flow", () => {
 
     await begin(user)
 
-    const dataFile = await screen.findByLabelText("Encrypted container file")
+    const dataFile = await pathInput(user, "Encrypted container file")
     expect(dataFile).toHaveAttribute(
       "aria-describedby",
       "storage-data-file-help",
@@ -546,7 +566,7 @@ describe("onboarding flow", () => {
 
     await completeStorageStep(user)
 
-    const ownerKey = await screen.findByLabelText("Owner key file")
+    const ownerKey = await pathInput(user, "Owner key file")
     expect(ownerKey).toHaveAttribute("aria-describedby", "owner-key-file-help")
     expect(document.getElementById("owner-key-file-help")).not.toBeNull()
 
@@ -638,7 +658,7 @@ describe("onboarding flow", () => {
     await completeSecurityStep(user)
     await completeVaultStep(user)
 
-    const recoveryFile = await screen.findByLabelText("Recovery kit file")
+    const recoveryFile = await pathInput(user, "Recovery kit file")
     expect(recoveryFile).toHaveAttribute(
       "aria-describedby",
       "recovery-kit-file-help",
@@ -664,7 +684,7 @@ describe("onboarding flow", () => {
       await screen.findByText("The recovery kit destination is not safe."),
     ).toBeInTheDocument()
     const tokens = (
-      screen.getByLabelText("Recovery kit file").getAttribute("aria-describedby") ??
+      (await pathInput(user, "Recovery kit file")).getAttribute("aria-describedby") ??
       ""
     ).split(/\s+/)
     expect(tokens).toContain("recovery-kit-file-help")
@@ -712,6 +732,50 @@ describe("onboarding flow", () => {
     expect(
       await screen.findByText(/backend status: not-configured/i),
     ).toBeInTheDocument()
+  })
+
+  it("blocks owner, recovery, and container path collisions at the step where they occur", async () => {
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+    const container = await pathInput(user, "Encrypted container file")
+    await waitFor(() => expect(container).toHaveValue("/tmp/kavrix/container.kvx"))
+    await user.clear(container)
+    // The backend defaults already chose /tmp/kavrix/owner.key for the owner
+    // key file; reusing it for the container must fail on this step.
+    await user.type(container, "/tmp/kavrix/owner.key")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    expect(
+      await screen.findByText(/must use different files/i),
+    ).toBeInTheDocument()
+    expect(await pathInput(user, "Encrypted container file")).toBeInTheDocument()
+    expect(screen.queryByLabelText("Vault name")).not.toBeInTheDocument()
+
+    await user.clear(container)
+    await user.type(container, "/tmp/kavrix/container.kvx")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await pathInput(user, "Owner key file")
+
+    // Now collide the owner key file with the default recovery kit path.
+    const keyFile = await pathInput(user, "Owner key file")
+    await waitFor(() => expect(keyFile).toHaveValue("/tmp/kavrix/owner.key"))
+    await user.clear(keyFile)
+    await user.type(keyFile, "/tmp/kavrix/recovery.kvx")
+    await user.type(screen.getByLabelText("Master passphrase"), MASTER_SECRET)
+    await user.type(
+      screen.getByLabelText("Confirm master passphrase"),
+      MASTER_SECRET,
+    )
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    expect(
+      await screen.findByText(/must use different files/i),
+    ).toBeInTheDocument()
+    expect(await pathInput(user, "Owner key file")).toBeInTheDocument()
+    expect(screen.queryByLabelText("Vault name")).not.toBeInTheDocument()
+    expect(service.validatePassphrase).not.toHaveBeenCalled()
   })
 
   it("keeps internal engineering references out of user-facing copy", async () => {

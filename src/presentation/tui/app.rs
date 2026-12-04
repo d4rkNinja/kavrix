@@ -2,6 +2,7 @@
 //! mutation through the shared `CredentialService`; no business rules here.
 
 use std::io::Stdout;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ratatui::Terminal;
@@ -32,21 +33,23 @@ use crate::modules::credential::service::{
     UpdateFieldRequest,
 };
 use crate::modules::credential::tags::{CreateTagRequest, TagService, UpdateTagRequest};
+use crate::modules::key::{KeyContextRequest, KeyService};
 use crate::modules::note::{
     CreateNoteRequest, ListNotesRequest, NoteFormat, NoteReference, NoteSensitivity, NoteService,
     UpdateNoteRequest,
 };
+use crate::modules::security::SecurityService;
 use crate::security::secrets::SecretString;
 
 use crate::core::errors::AppError;
 
 use super::note_editor::{EditResult, NoteTextEditor};
 use super::state::{
-    AppState, ConfirmAction, ConfirmDialog, CreateFlow, Dialog, ListPicker, MAX_DESCRIPTION_CHARS,
-    MAX_NAME_CHARS, MAX_PALETTE_QUERY_CHARS, MAX_VALUE_CHARS, Mode, NoteEditor, PAGE_SIZE,
-    PaletteState, Pane, PickerPurpose, RevealState, TextAction, TextDialog, TuiAction, TypePicker,
-    View, clamp_offset, filter_palette, next_page_offset, palette_entries, prev_page_offset,
-    push_bounded, relabel_supported,
+    AppState, ConfirmAction, ConfirmDialog, CreateFlow, Dialog, KeyFlow, KeyFlowKind, KeyFlowStep,
+    ListPicker, MAX_DESCRIPTION_CHARS, MAX_KEY_PATH_CHARS, MAX_NAME_CHARS, MAX_PALETTE_QUERY_CHARS,
+    MAX_VALUE_CHARS, Mode, NoteEditor, PAGE_SIZE, PaletteState, Pane, PickerPurpose, RevealState,
+    TextAction, TextDialog, TuiAction, TypePicker, View, clamp_offset, filter_palette,
+    next_page_offset, palette_entries, prev_page_offset, push_bounded, relabel_supported,
 };
 use super::theme::Theme;
 use super::{TuiOptions, screens};
@@ -58,13 +61,41 @@ const POLL: Duration = Duration::from_millis(500);
 /// Clipboard auto-clear delay requested for copies.
 const CLIPBOARD_CLEAR_SECONDS: u64 = 45;
 
-/// Folder/tag/note service bundle. Constructed over the same shared
-/// `Arc<CredentialService>` by the caller so every organization mutation
-/// flows through the one shared engine; no TUI-local business logic exists.
+/// Non-secret routing context shared by key/security service calls. MongoDB
+/// URIs are intentionally not collected by this TUI path; Mongo-backed key
+/// mutations fail closed through the service's typed validation error.
+#[derive(Debug, Clone)]
+pub(crate) struct KeyContext {
+    pub(crate) profile_id: Option<String>,
+    pub(crate) config_dir: Option<String>,
+    pub(crate) key_file_override: Option<String>,
+    pub(crate) allow_insecure_transport: bool,
+}
+
+impl KeyContext {
+    /// Builds one invocation-scoped typed request. The request owns no cached
+    /// key material; passphrases are supplied per operation by the flow.
+    fn request(&self) -> KeyContextRequest {
+        KeyContextRequest {
+            profile_id: self.profile_id.clone(),
+            config_dir: self.config_dir.clone(),
+            key_file_override: self.key_file_override.clone(),
+            mongo_uri: None,
+            allow_insecure_transport: self.allow_insecure_transport,
+        }
+    }
+}
+
+/// Shared service bundle. Constructed over the same composed services by the
+/// caller so credential, organization, key, and security operations all flow
+/// through the one shared engine; no TUI-local business logic exists.
 pub(crate) struct OrgServices {
     pub(crate) folders: FolderService,
     pub(crate) tags: TagService,
     pub(crate) notes: NoteService,
+    pub(crate) keys: Arc<KeyService>,
+    pub(crate) security: Arc<SecurityService>,
+    pub(crate) key_context: KeyContext,
 }
 
 /// Why the event loop ended.
@@ -123,6 +154,7 @@ pub(crate) fn run(
     refresh_list(service, &mut state);
     refresh_details(service, &mut state);
     refresh_org(org, &mut state);
+    refresh_security(org, &mut state);
     let mut last_activity = Instant::now();
 
     while !state.quit && !state.lock_requested {
@@ -323,6 +355,34 @@ fn refresh_notes(org: &OrgServices, state: &mut AppState) {
     }
 }
 
+/// Loads the read-only security inspection without clearing prior verified
+/// results. Inspection is intentionally unauthenticated; only the explicit
+/// verify actions below produce verification receipts.
+fn load_security_inspection(org: &OrgServices, state: &mut AppState) {
+    match org.security.inspect(&org.key_context.request()) {
+        Ok(inspection) => {
+            state.security.inspection = Some(inspection);
+            state.security.error = None;
+        }
+        Err(error) => {
+            state.security.inspection = None;
+            state.security.error = Some(error.to_string());
+        }
+    }
+}
+
+/// Reloads security status and clears stale verification receipts. A fresh
+/// inspection is authoritative for the current files, so prior verification
+/// results must not remain beside potentially changed key material.
+fn refresh_security(org: &OrgServices, state: &mut AppState) {
+    state.security.key_verification = None;
+    state.security.integrity_verification = None;
+    state.security.operation_receipt = None;
+    state.security.flow = None;
+    state.security.scroll.set(0);
+    load_security_inspection(org, state);
+}
+
 fn selected_reference(state: &AppState) -> Option<CredentialReference> {
     state
         .selected_summary()
@@ -458,6 +518,7 @@ fn normal_action_for_key(code: KeyCode) -> Option<TuiAction> {
         KeyCode::Char('?') => TuiAction::ShowHelp,
         KeyCode::Char('/') => TuiAction::StartSearch,
         KeyCode::Char('R') => TuiAction::RefreshList,
+        KeyCode::Char('S') => TuiAction::OpenSecurityView,
         KeyCode::Char('n') => TuiAction::CreateCredential,
         KeyCode::Char('m') => TuiAction::RenameCredential,
         KeyCode::Char('i') => TuiAction::EditDescription,
@@ -519,6 +580,7 @@ fn details_action_for_key(code: KeyCode) -> Option<TuiAction> {
     Some(match code {
         KeyCode::Char('q') => TuiAction::Quit,
         KeyCode::Char('?') => TuiAction::ShowHelp,
+        KeyCode::Char('S') => TuiAction::OpenSecurityView,
         KeyCode::Char('m') => TuiAction::RenameCredential,
         KeyCode::Char('i') => TuiAction::EditDescription,
         KeyCode::Char('e') => TuiAction::EditFieldValue,
@@ -535,12 +597,34 @@ fn details_action_for_key(code: KeyCode) -> Option<TuiAction> {
     })
 }
 
+/// Action-key mapping for the security overview. Workflow keys open the same
+/// masked-input flows as palette rows; no key path bypasses confirmation.
+fn security_action_for_key(code: KeyCode) -> Option<TuiAction> {
+    Some(match code {
+        KeyCode::Char('q') => TuiAction::Quit,
+        KeyCode::Char('L') => TuiAction::LockAndExit,
+        KeyCode::Char('?') => TuiAction::ShowHelp,
+        KeyCode::Char('R') => TuiAction::RefreshSecurity,
+        KeyCode::Char('v') => TuiAction::VerifyIntegrity,
+        KeyCode::Char('V') => TuiAction::VerifyKeyFile,
+        KeyCode::Char('c') => TuiAction::ChangeKeyPassphrase,
+        KeyCode::Char('p') => TuiAction::CopyProtectedKey,
+        KeyCode::Char('s') => TuiAction::CreateShareKey,
+        KeyCode::Char('b' | 'S') => TuiAction::CloseSecurityView,
+        _ => return None,
+    })
+}
+
 fn handle_normal_key(
     service: &CredentialService,
     org: &OrgServices,
     state: &mut AppState,
     key: KeyEvent,
 ) {
+    if state.org.view == View::Security {
+        handle_security_key(service, org, state, key);
+        return;
+    }
     if key.code == KeyCode::Tab {
         dispatch(service, org, state, TuiAction::CyclePane);
         return;
@@ -570,6 +654,32 @@ fn handle_normal_key(
         KeyCode::Char(':') => open_palette(state),
         _ => {
             if let Some(action) = normal_action_for_key(key.code) {
+                dispatch(service, org, state, action);
+            }
+        }
+    }
+}
+
+/// Security-view navigation. Workflow actions dispatch through the same
+/// `TuiAction` path as palette rows and always pass through masked input plus
+/// explicit confirmation before touching key material.
+fn handle_security_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
+    match key.code {
+        KeyCode::Esc => dispatch(service, org, state, TuiAction::CloseSecurityView),
+        KeyCode::Char('j') | KeyCode::Down => state.security.scroll_by(1),
+        KeyCode::Char('k') | KeyCode::Up => state.security.scroll_by(-1),
+        KeyCode::PageDown => state.security.scroll_by(10),
+        KeyCode::PageUp => state.security.scroll_by(-10),
+        KeyCode::Home => state.security.scroll_to_edge(false),
+        KeyCode::End => state.security.scroll_to_edge(true),
+        KeyCode::Char(':') => open_palette(state),
+        _ => {
+            if let Some(action) = security_action_for_key(key.code) {
                 dispatch(service, org, state, action);
             }
         }
@@ -691,6 +801,59 @@ fn dispatch(
         TuiAction::Quit => state.quit = true,
         TuiAction::LockAndExit => state.lock_requested = true,
         TuiAction::ShowHelp => state.mode = Mode::Help,
+        TuiAction::OpenSecurityView => {
+            if state.org.view != View::Security {
+                state.security.return_view = state.org.view;
+                state.org.view = View::Security;
+                state.org.pane = Pane::List;
+                state.mode = Mode::Normal;
+                refresh_security(org, state);
+                state.set_status("Security overview loaded.", false);
+            }
+        }
+        TuiAction::CloseSecurityView => {
+            if state.org.view == View::Security {
+                state.org.view = state.security.return_view;
+                state.org.pane = Pane::List;
+                state.mode = Mode::Normal;
+                if state.org.view == View::Notes {
+                    refresh_notes(org, state);
+                } else {
+                    refresh_list(service, state);
+                    refresh_details(service, state);
+                }
+                state.set_status("Returned to the previous view.", false);
+            }
+        }
+        TuiAction::RefreshSecurity => {
+            refresh_security(org, state);
+            state.set_status("Security status refreshed.", false);
+        }
+        TuiAction::VerifyIntegrity => start_key_flow(
+            state,
+            KeyFlowKind::VerifyIntegrity,
+            KeyFlowStep::CurrentPassphrase,
+        ),
+        TuiAction::VerifyKeyFile => start_key_flow(
+            state,
+            KeyFlowKind::VerifyKeyFile,
+            KeyFlowStep::CurrentPassphrase,
+        ),
+        TuiAction::ChangeKeyPassphrase => start_key_flow(
+            state,
+            KeyFlowKind::ChangePassphrase,
+            KeyFlowStep::CurrentPassphrase,
+        ),
+        TuiAction::CopyProtectedKey => start_key_flow(
+            state,
+            KeyFlowKind::CopyProtectedKey,
+            KeyFlowStep::DestinationPath,
+        ),
+        TuiAction::CreateShareKey => start_key_flow(
+            state,
+            KeyFlowKind::CreateShareKey,
+            KeyFlowStep::DestinationPath,
+        ),
         TuiAction::StartSearch => {
             state.query.clear();
             state.mode = Mode::Search;
@@ -728,7 +891,7 @@ fn dispatch(
         TuiAction::ToggleNotesView => {
             state.org.view = match state.org.view {
                 View::Credentials => View::Notes,
-                View::Notes => View::Credentials,
+                View::Notes | View::Security => View::Credentials,
             };
             state.org.pane = Pane::List;
             state.mode = Mode::Normal;
@@ -1560,6 +1723,401 @@ fn open_palette(state: &mut AppState) {
     state.mode = Mode::Palette;
 }
 
+fn is_key_flow_text_action(action: TextAction) -> bool {
+    matches!(
+        action,
+        TextAction::KeyFlowDestinationPath
+            | TextAction::KeyFlowCurrentPassphrase
+            | TextAction::KeyFlowNewPassphrase
+            | TextAction::KeyFlowConfirmPassphrase
+    )
+}
+
+fn is_key_flow_confirm_action(action: ConfirmAction) -> bool {
+    matches!(
+        action,
+        ConfirmAction::ConfirmKeyPassphraseChange
+            | ConfirmAction::ConfirmKeyCopy
+            | ConfirmAction::ConfirmKeyShare
+    )
+}
+
+/// Prompt metadata for one key-flow input step. Secret prompts are always
+/// masked; only the destination path is plain operational metadata.
+fn key_flow_prompt(kind: KeyFlowKind, step: KeyFlowStep) -> (String, bool, usize, TextAction) {
+    match step {
+        KeyFlowStep::DestinationPath => (
+            "Protected destination key-file path".to_owned(),
+            false,
+            MAX_KEY_PATH_CHARS,
+            TextAction::KeyFlowDestinationPath,
+        ),
+        KeyFlowStep::CurrentPassphrase => {
+            let title = match kind {
+                KeyFlowKind::VerifyKeyFile | KeyFlowKind::VerifyIntegrity => {
+                    "Key-file passphrase".to_owned()
+                }
+                KeyFlowKind::ChangePassphrase => "Current key-file passphrase".to_owned(),
+                KeyFlowKind::CopyProtectedKey | KeyFlowKind::CreateShareKey => {
+                    "Current owner key passphrase".to_owned()
+                }
+            };
+            (
+                title,
+                true,
+                MAX_VALUE_CHARS,
+                TextAction::KeyFlowCurrentPassphrase,
+            )
+        }
+        KeyFlowStep::NewPassphrase => {
+            let title = match kind {
+                KeyFlowKind::ChangePassphrase => "New key-file passphrase".to_owned(),
+                KeyFlowKind::CopyProtectedKey => "Destination key-file passphrase".to_owned(),
+                KeyFlowKind::CreateShareKey => "Share-key passphrase".to_owned(),
+                KeyFlowKind::VerifyKeyFile | KeyFlowKind::VerifyIntegrity => {
+                    "Key-file passphrase".to_owned()
+                }
+            };
+            (
+                title,
+                true,
+                MAX_VALUE_CHARS,
+                TextAction::KeyFlowNewPassphrase,
+            )
+        }
+        KeyFlowStep::ConfirmPassphrase => {
+            let title = match kind {
+                KeyFlowKind::ChangePassphrase => "Confirm new key-file passphrase".to_owned(),
+                KeyFlowKind::CopyProtectedKey => "Confirm destination passphrase".to_owned(),
+                KeyFlowKind::CreateShareKey => "Confirm share-key passphrase".to_owned(),
+                KeyFlowKind::VerifyKeyFile | KeyFlowKind::VerifyIntegrity => {
+                    "Key-file passphrase".to_owned()
+                }
+            };
+            (
+                title,
+                true,
+                MAX_VALUE_CHARS,
+                TextAction::KeyFlowConfirmPassphrase,
+            )
+        }
+    }
+}
+
+/// Opens the dialog for the flow's current step. The flow itself remains in
+/// `state.security.flow`; only the active buffer is held by `TextDialog`.
+fn open_key_flow_dialog(state: &mut AppState) {
+    let Some(flow) = state.security.flow.as_ref() else {
+        return;
+    };
+    let (Some(kind), Some(step)) = (flow.kind, flow.step) else {
+        state.security.flow = None;
+        state.set_status("Key operation state is incomplete; start again.", true);
+        return;
+    };
+    let (title, masked, bound, action) = key_flow_prompt(kind, step);
+    open_text_dialog(state, title, masked, bound, action);
+}
+
+fn start_key_flow(state: &mut AppState, kind: KeyFlowKind, step: KeyFlowStep) {
+    state.security.flow = Some(KeyFlow::new(kind, step));
+    open_key_flow_dialog(state);
+}
+
+/// Moves a completed text step to the next prompt, executes a verify-only
+/// flow, or opens the explicit final confirmation for mutating flows.
+fn advance_key_flow(org: &OrgServices, state: &mut AppState, mut flow: KeyFlow) {
+    let (Some(kind), Some(step)) = (flow.kind, flow.step) else {
+        state.set_status("Key operation state is incomplete; start again.", true);
+        return;
+    };
+    let Some(next) = step.next(kind) else {
+        state.security.flow = Some(flow);
+        finish_key_flow_input(org, state);
+        return;
+    };
+    flow.step = Some(next);
+    state.security.flow = Some(flow);
+    open_key_flow_dialog(state);
+}
+
+/// Converts the zeroizing dialog buffer into the service's secret type without
+/// rendering or formatting the value.
+fn secret_from_zeroizing(mut value: zeroize::Zeroizing<String>) -> SecretString {
+    SecretString::new(std::mem::take(&mut *value))
+}
+
+/// Handles one submitted key-flow text step. The action must match the flow's
+/// current step so a stale dialog cannot write into the wrong secret slot.
+fn submit_key_flow_text(
+    org: &OrgServices,
+    state: &mut AppState,
+    action: TextAction,
+    buffer: zeroize::Zeroizing<String>,
+) {
+    let Some(mut flow) = state.security.flow.take() else {
+        state.set_status("Key operation input expired; start again.", true);
+        return;
+    };
+    let (Some(kind), Some(step)) = (flow.kind, flow.step) else {
+        state.set_status("Key operation state is incomplete; start again.", true);
+        return;
+    };
+    let expected = key_flow_prompt(kind, step).3;
+    if action != expected {
+        state.set_status("Key operation input did not match its pending step.", true);
+        return;
+    }
+    match step {
+        KeyFlowStep::DestinationPath => {
+            flow.destination.clear();
+            flow.destination.push_str(buffer.as_str());
+        }
+        KeyFlowStep::CurrentPassphrase => flow.secrets.current = Some(buffer),
+        KeyFlowStep::NewPassphrase => flow.secrets.new_value = Some(buffer),
+        KeyFlowStep::ConfirmPassphrase => {
+            flow.secrets.new_value_confirmation = Some(buffer);
+        }
+    }
+    advance_key_flow(org, state, flow);
+}
+
+/// Opens the final explicit confirmation for mutating key workflows or runs a
+/// verify-only workflow immediately after its masked passphrase is collected.
+fn finish_key_flow_input(org: &OrgServices, state: &mut AppState) {
+    let Some(flow) = state.security.flow.take() else {
+        state.set_status("Key operation input expired; start again.", true);
+        return;
+    };
+    let Some(kind) = flow.kind else {
+        state.set_status("Key operation state is incomplete; start again.", true);
+        return;
+    };
+    match kind {
+        KeyFlowKind::VerifyKeyFile | KeyFlowKind::VerifyIntegrity => {
+            execute_key_flow(org, state, flow);
+        }
+        KeyFlowKind::ChangePassphrase => {
+            state.security.flow = Some(flow);
+            open_confirm(
+                state,
+                "Change key passphrase",
+                vec![
+                    "This rewraps the protected key file with a new passphrase.".to_owned(),
+                    "It does NOT rotate the portable key, database root key, vault root keys, or previously copied key files.".to_owned(),
+                    "Enter confirms the change; Esc cancels.".to_owned(),
+                ],
+                ConfirmAction::ConfirmKeyPassphraseChange,
+            );
+        }
+        KeyFlowKind::CopyProtectedKey => {
+            state.security.flow = Some(flow);
+            let destination = state
+                .security
+                .flow
+                .as_ref()
+                .map_or_else(String::new, |flow| flow.destination.clone());
+            open_confirm(
+                state,
+                "Copy protected key",
+                vec![
+                    format!("Destination: {destination}"),
+                    "The copy has the SAME whole-database authority; it is not a separately revocable identity.".to_owned(),
+                    "The TUI fails closed if the destination already exists; choose a new protected path.".to_owned(),
+                    "Enter confirms creation; Esc cancels.".to_owned(),
+                ],
+                ConfirmAction::ConfirmKeyCopy,
+            );
+        }
+        KeyFlowKind::CreateShareKey => {
+            state.security.flow = Some(flow);
+            let destination = state
+                .security
+                .flow
+                .as_ref()
+                .map_or_else(String::new, |flow| flow.destination.clone());
+            open_confirm(
+                state,
+                "Create whole-database share key",
+                vec![
+                    format!("Destination: {destination}"),
+                    "This grants access to the ENTIRE encrypted database snapshot through one-time bootstrap material.".to_owned(),
+                    "It is not per-vault sharing, fine-grained access, or independently revocable once copied.".to_owned(),
+                    "The destination must not already exist. Enter confirms creation; Esc cancels.".to_owned(),
+                ],
+                ConfirmAction::ConfirmKeyShare,
+            );
+        }
+    }
+}
+
+/// Executes the collected key workflow through the shared typed services.
+/// Secrets are converted only at this service boundary and dropped with the
+/// flow; no key material is rendered or persisted by the TUI.
+#[allow(clippy::too_many_lines)] // Flat per-workflow service-call arms.
+fn execute_key_flow(org: &OrgServices, state: &mut AppState, flow: KeyFlow) {
+    let Some(kind) = flow.kind else {
+        state.set_status("Key operation state is incomplete; start again.", true);
+        return;
+    };
+    let mut secrets = flow.secrets;
+    let current = secrets.current.take().map(secret_from_zeroizing);
+    let new_value = secrets.new_value.take().map(secret_from_zeroizing);
+    let confirmation = secrets
+        .new_value_confirmation
+        .take()
+        .map(secret_from_zeroizing);
+    let request = org.key_context.request();
+    match kind {
+        KeyFlowKind::VerifyKeyFile => {
+            let Some(passphrase) = current else {
+                state.set_status("Key verification input is incomplete.", true);
+                return;
+            };
+            match org.keys.verify(&request, &passphrase) {
+                Ok(verification) => {
+                    state.security.key_verification = Some(verification);
+                    state.set_status("Protected key file verified.", false);
+                    load_security_inspection(org, state);
+                }
+                Err(error) => state.set_status(format!("Key verification failed: {error}"), true),
+            }
+        }
+        KeyFlowKind::VerifyIntegrity => {
+            let Some(passphrase) = current else {
+                state.set_status("Security verification input is incomplete.", true);
+                return;
+            };
+            match org.security.verify_integrity(&request, &passphrase) {
+                Ok(verification) => {
+                    state.security.integrity_verification = Some(verification);
+                    state.set_status("Security and database integrity verified.", false);
+                    load_security_inspection(org, state);
+                }
+                Err(error) => {
+                    state.set_status(format!("Security verification failed: {error}"), true);
+                }
+            }
+        }
+        KeyFlowKind::ChangePassphrase => {
+            let (Some(current), Some(new), Some(confirmation)) = (current, new_value, confirmation)
+            else {
+                state.set_status("Passphrase change input is incomplete.", true);
+                return;
+            };
+            let result = org
+                .keys
+                .change_passphrase(&request, &current, &new, &confirmation);
+            let receipt = match result {
+                Ok(receipt) => {
+                    state.set_status(
+                        "Passphrase protection changed; key material was not rotated.",
+                        false,
+                    );
+                    Some(receipt)
+                }
+                Err(error) => {
+                    state.set_status(format!("Passphrase change failed: {error}"), true);
+                    None
+                }
+            };
+            refresh_security(org, state);
+            state.security.operation_receipt = receipt;
+        }
+        KeyFlowKind::CopyProtectedKey => {
+            let (Some(current), Some(new), Some(confirmation)) = (current, new_value, confirmation)
+            else {
+                state.set_status("Protected-copy input is incomplete.", true);
+                return;
+            };
+            if flow.destination.trim().is_empty() {
+                state.set_status("Protected-copy destination is empty.", true);
+                return;
+            }
+            let result = org.keys.copy_protected_key(
+                &request,
+                &current,
+                flow.destination.as_str(),
+                &new,
+                &confirmation,
+                false,
+            );
+            let receipt = match result {
+                Ok(receipt) => {
+                    state.set_status(
+                        format!("Protected key copy verified at {}.", receipt.key_file),
+                        false,
+                    );
+                    Some(receipt)
+                }
+                Err(error) => {
+                    state.set_status(format!("Protected key copy failed: {error}"), true);
+                    None
+                }
+            };
+            refresh_security(org, state);
+            state.security.operation_receipt = receipt;
+        }
+        KeyFlowKind::CreateShareKey => {
+            let (Some(current), Some(new), Some(confirmation)) = (current, new_value, confirmation)
+            else {
+                state.set_status("Share-key input is incomplete.", true);
+                return;
+            };
+            if flow.destination.trim().is_empty() {
+                state.set_status("Share-key destination is empty.", true);
+                return;
+            }
+            let result = org.keys.create_share_key(
+                &request,
+                &current,
+                flow.destination.as_str(),
+                &new,
+                &confirmation,
+            );
+            let receipt = match result {
+                Ok(receipt) => {
+                    state.set_status(
+                        format!("Whole-database share key verified at {}.", receipt.key_file),
+                        false,
+                    );
+                    Some(receipt)
+                }
+                Err(error) => {
+                    state.set_status(format!("Share-key creation failed: {error}"), true);
+                    None
+                }
+            };
+            refresh_security(org, state);
+            state.security.operation_receipt = receipt;
+        }
+    }
+}
+
+/// Confirms that a key-flow confirmation dialog matches the pending operation
+/// before executing it. This prevents a generic Enter on a mismatched dialog
+/// from invoking the wrong service method.
+fn confirm_key_flow(org: &OrgServices, state: &mut AppState, action: ConfirmAction) {
+    let expected = match action {
+        ConfirmAction::ConfirmKeyPassphraseChange => Some(KeyFlowKind::ChangePassphrase),
+        ConfirmAction::ConfirmKeyCopy => Some(KeyFlowKind::CopyProtectedKey),
+        ConfirmAction::ConfirmKeyShare => Some(KeyFlowKind::CreateShareKey),
+        _ => None,
+    };
+    let Some(flow) = state.security.flow.take() else {
+        state.set_status("Key operation input expired; start again.", true);
+        return;
+    };
+    if flow.kind != expected {
+        state.set_status(
+            "Confirmation did not match the pending key operation.",
+            true,
+        );
+        return;
+    }
+    execute_key_flow(org, state, flow);
+}
+
 /// Number of palette rows visible for a filter query in the current state.
 fn filtered_palette_len(state: &AppState, query: &str) -> usize {
     filter_palette(&palette_entries(state), query).len()
@@ -1964,9 +2522,19 @@ fn handle_dialog_key(
                             }
                         }
                     }
+                    ConfirmAction::ConfirmKeyPassphraseChange
+                    | ConfirmAction::ConfirmKeyCopy
+                    | ConfirmAction::ConfirmKeyShare => {
+                        confirm_key_flow(org, state, confirm.action);
+                    }
                 }
             }
-            KeyCode::Esc => state.mode = confirm.return_mode,
+            KeyCode::Esc => {
+                if is_key_flow_confirm_action(confirm.action) {
+                    state.security.flow = None;
+                }
+                state.mode = confirm.return_mode;
+            }
             _ => state.dialog = Some(Dialog::Confirm(confirm)),
         },
         Dialog::TypePicker(picker) => handle_type_picker_key(state, picker, key),
@@ -1998,6 +2566,9 @@ fn handle_dialog_key(
         },
         Dialog::Text(mut text) => match key.code {
             KeyCode::Esc => {
+                if is_key_flow_text_action(text.action) {
+                    state.security.flow = None;
+                }
                 state.mode = text.return_mode;
             }
             KeyCode::Backspace => {
@@ -2033,6 +2604,12 @@ fn submit_text(
     buffer: Zeroizing<String>,
 ) {
     match action {
+        TextAction::KeyFlowDestinationPath
+        | TextAction::KeyFlowCurrentPassphrase
+        | TextAction::KeyFlowNewPassphrase
+        | TextAction::KeyFlowConfirmPassphrase => {
+            submit_key_flow_text(org, state, action, buffer);
+        }
         TextAction::DuplicateName => {
             let Some(reference) = selected_reference(state) else {
                 return;
@@ -2943,8 +3520,8 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::super::state::{
-        AppState, Dialog, Mode, NoteEditor, PALETTE_ENTRIES, PaletteState, RevealState, TextAction,
-        TuiAction, TypePicker,
+        AppState, Dialog, KeyFlowKind, KeyFlowStep, Mode, NoteEditor, PALETTE_ENTRIES,
+        PaletteState, RevealState, TextAction, TuiAction, TypePicker,
     };
     use super::super::theme::{Theme, ThemeId};
     use crate::modules::credential::domain::{
@@ -3302,11 +3879,82 @@ mod tests {
     }
 
     #[test]
+    fn security_mode_keys_map_to_expected_actions() {
+        use super::security_action_for_key as map;
+        assert_eq!(map(KeyCode::Char('q')), Some(TuiAction::Quit));
+        assert_eq!(map(KeyCode::Char('L')), Some(TuiAction::LockAndExit));
+        assert_eq!(map(KeyCode::Char('?')), Some(TuiAction::ShowHelp));
+        assert_eq!(map(KeyCode::Char('R')), Some(TuiAction::RefreshSecurity));
+        assert_eq!(map(KeyCode::Char('v')), Some(TuiAction::VerifyIntegrity));
+        assert_eq!(map(KeyCode::Char('V')), Some(TuiAction::VerifyKeyFile));
+        assert_eq!(
+            map(KeyCode::Char('c')),
+            Some(TuiAction::ChangeKeyPassphrase)
+        );
+        assert_eq!(map(KeyCode::Char('p')), Some(TuiAction::CopyProtectedKey));
+        assert_eq!(map(KeyCode::Char('s')), Some(TuiAction::CreateShareKey));
+        assert_eq!(map(KeyCode::Char('b')), Some(TuiAction::CloseSecurityView));
+        assert_eq!(map(KeyCode::Char('S')), Some(TuiAction::CloseSecurityView));
+        assert_eq!(map(KeyCode::Char('j')), None);
+        assert_eq!(map(KeyCode::Esc), None);
+    }
+
+    #[test]
+    fn key_flow_prompts_mask_secrets_and_bound_paths() {
+        let (title, masked, bound, action) =
+            super::key_flow_prompt(KeyFlowKind::CopyProtectedKey, KeyFlowStep::DestinationPath);
+        assert_eq!(title, "Protected destination key-file path");
+        assert!(!masked);
+        assert_eq!(bound, super::MAX_KEY_PATH_CHARS);
+        assert_eq!(action, TextAction::KeyFlowDestinationPath);
+
+        for kind in [
+            KeyFlowKind::VerifyKeyFile,
+            KeyFlowKind::VerifyIntegrity,
+            KeyFlowKind::ChangePassphrase,
+            KeyFlowKind::CopyProtectedKey,
+            KeyFlowKind::CreateShareKey,
+        ] {
+            let (_, masked, _, _) = super::key_flow_prompt(kind, KeyFlowStep::CurrentPassphrase);
+            assert!(masked, "{kind:?} passphrase prompts must be masked");
+        }
+    }
+
+    #[test]
+    fn key_flow_dialogs_capture_mode_and_masking() {
+        let mut state = AppState::new(None);
+        super::start_key_flow(
+            &mut state,
+            KeyFlowKind::VerifyKeyFile,
+            KeyFlowStep::CurrentPassphrase,
+        );
+        let Some(Dialog::Text(dialog)) = &state.dialog else {
+            panic!("verify flow must open a text dialog");
+        };
+        assert_eq!(state.mode, Mode::ConfirmDialog);
+        assert!(dialog.masked);
+        assert_eq!(dialog.action, TextAction::KeyFlowCurrentPassphrase);
+        assert!(state.security.flow.is_some());
+
+        let mut state = AppState::new(None);
+        super::start_key_flow(
+            &mut state,
+            KeyFlowKind::CreateShareKey,
+            KeyFlowStep::DestinationPath,
+        );
+        let Some(Dialog::Text(dialog)) = &state.dialog else {
+            panic!("share flow must open a destination dialog");
+        };
+        assert!(!dialog.masked);
+        assert_eq!(dialog.action, TextAction::KeyFlowDestinationPath);
+    }
+
+    #[test]
     fn every_palette_action_is_reachable_from_a_keybinding() {
         // The palette must never be the only path to an action: every row
         // dispatches a `TuiAction` that at least one real keybinding in the
-        // normal or details focus also produces, so palette dispatch can
-        // never diverge into a palette-only fake action.
+        // normal, details, notes, or security focus also produces, so palette
+        // dispatch can never diverge into a palette-only fake action.
         let candidates: Vec<KeyCode> = ('a'..='z')
             .chain('A'..='Z')
             .chain(['/', '?', '[', ']'])
@@ -3322,6 +3970,9 @@ mod tests {
                 reachable.push(action);
             }
             if let Some(action) = super::notes_action_for_key(code) {
+                reachable.push(action);
+            }
+            if let Some(action) = super::security_action_for_key(code) {
                 reachable.push(action);
             }
         }

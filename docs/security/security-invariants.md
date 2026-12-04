@@ -7,9 +7,9 @@ These rules are binding for every implementation change. The repository now
 contains a single-package Rust command/service foundation plus an implemented —
 but **not security-verified and not production-ready** — KAV-ONB-001 onboarding
 workflow that exercises real cryptography, protected-file/storage persistence,
-owner-key and recovery-kit creation, CLI secret input, and desktop typed IPC.
+owner-key and recovery-kit creation, recovery-authenticated owner replacement, CLI secret input, and desktop typed IPC.
 There is still no production vault operation, authorization, execution, agent,
-backup, keychain, session, audit, migration, recovery-use/revocation, TUI, or
+backup, keychain, session, audit, migration, standalone recovery-kit create/verify/status/revoke, in-app TUI recovery, or
 packaged desktop workflow.
 Therefore most security invariants remain **unimplemented or unverified** outside
 the onboarding scope, and even onboarding-scope evidence is macOS-bound,
@@ -279,3 +279,15 @@ foundation-level compile/test/boundary evidence.
 
 This matrix is a minimum direction, not a substitute for feature-specific threat
 analysis.
+
+## Feature 10/11 enforced invariants
+
+- Plaintext is never released before AEAD authentication succeeds.
+- Owner/share key armor is strict ten-line ASCII/LF, bounded, canonically encoded, database/slot-bound, and owner-only protected.
+- Persisted Argon2id parameters outside 64–256 MiB, 3–10 passes, or 4–16 lanes are rejected before derivation.
+- Key verification is not file existence: it requires authenticated key unwrap, owner-slot verification, catalog verification, every vault verification, and exact revision-anchor equality.
+- Passphrase change is rewrapping only and must never be reported as root-key rotation or revocation of existing copies.
+- Share-key bootstrap may create a missing anchor only when canonical bootstrap metadata exactly equals fully authenticated observed state; first successful use consumes bootstrap material.
+- Existing invalid anchors are never overwritten by bootstrap material.
+- Mutations that commit storage but fail anchor publication invalidate the runtime context and report ambiguity rather than silently continuing.
+- Security/key IPC and CLI output never contains passphrases, portable keys, root keys, derived keys, decrypted credentials, or MongoDB URIs.

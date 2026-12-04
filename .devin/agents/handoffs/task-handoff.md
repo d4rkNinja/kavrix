@@ -421,3 +421,63 @@ Key test names: `grapheme_left_right_never_splits_emoji_or_combining_clusters`, 
 8. The generic bottom keymap line still shows the modal-generic hint behind the overlay; the editor carries its own contextual hint line (mission requirement satisfied there).
 
 Foreign-scope observations (not ours to fix): `src/commands/mod.rs` catalog test count mismatch; `src/infrastructure/migration_integration_test.rs` clippy `assert_is_empty`; uncommitted parallel-agent changes in `desktop/`, `src/modules/`, `src/commands/`.
+
+## 2026-12-04 frontend auth/onboarding UX pass (desktop/frontend only)
+
+Scope: `desktop/frontend/**` only. Parallel backend agent owns the Rust/IPC side; `key_recovery_reset` backend implementation is assumed in flight and is NOT verified here.
+
+### Files changed
+
+- `src/features/security/recovery-reset.ts` (new): typed `key_recovery_reset` client — single wire-shape builder (`buildKeyRecoveryResetPayload`), strict response parser rejecting secret-shaped keys and unverified receipts, error normalization to `backend-unavailable`/`unsupported`.
+- `src/features/security/components/RecoveryResetDialog.tsx` (new): two-step forgot-passphrase dialog (recovery kit file + passphrase → new passphrase + confirmation), inline validation, unavailable-backend alert, secret fields cleared on close/submit.
+- `src/features/security/index.ts`: exports for the new client/dialog.
+- `src/features/credentials/screens/UnlockScreen.tsx`: MongoDB URI moved behind "Advanced: remote database connection" collapsible; optional `onForgotPassphrase` link.
+- `src/App.tsx`: wires `createKeyRecoveryResetClient`, `RecoveryResetDialog`, `onboardingService.pickFile` adapter for kit/key picking, `unlockNonce` remount to clear unlock secret state after recovery.
+- `src/features/onboarding/components/ArtifactPathField.tsx` (new): safe-default path shown read-only with "Automatic" badge + Choose file picker; manual entry collapsed under "Advanced: enter a custom path"; auto-opens on validation issue or picker failure.
+- `src/features/onboarding/components/InitializationOverlay.tsx` (new): full-screen branded progress surface driven only by backend `onboarding://progress` events; honest "waiting for first event" state; cancellation request states.
+- `src/features/onboarding/components/SetupProgress.tsx`: deleted (superseded by the overlay).
+- `src/features/onboarding/screens/OnboardingScreen.tsx`: renders overlay during `initialization.phase === "submitting"`, hides footer; `onCompleted` prop fires ~1.8 s after completion.
+- `src/features/onboarding/steps/{Storage,Security,Recovery}Step.tsx`: artifact paths now use `ArtifactPathField`; MongoDB section restyled as a card.
+- `src/features/onboarding/hooks/convenience-validation.ts`: `artifactCollisionIssues` — per-step `FORM_ARTIFACT_PATH_COLLISION` for owner-key/recovery-kit/container path reuse, attributed to the field being edited (non-authoritative; backend still authoritative).
+- `src/features/onboarding/onboarding-flow.test.tsx`: `pathInput` helper opens the advanced disclosure; new collision-blocking test; initialize test updated for overlay takeover.
+
+### Commands run / evidence
+
+- `npm --prefix desktop/frontend run typecheck`: passed
+- `npm --prefix desktop/frontend run lint`: 0 errors, 38 pre-existing warnings
+- `npm --prefix desktop/frontend run test`: 184/184 passed (15 files)
+- `npm --prefix desktop/frontend run build`: passed (non-fatal chunk-size warning)
+
+### Limitations / unresolved decisions
+
+- `key_recovery_reset` IPC contract (`request.context` + `recoveryFile`/`recoveryPassphrase`/`newPassphrase`/`newPassphraseConfirmation`, `verified: true` receipt) is frontend-assumed; must be reconciled with the backend agent's actual op name/payload. `buildKeyRecoveryResetPayload` is the single adjustment point.
+- Feature IDs touched: KAV-ONB-001 (UX only — no status change claimed), KAV-KEY-007/KAV-REC-003 (frontend client only; backend recovery reset still unverified), KAV-SESS-001 (unlock screen UX only).
+- `configDir` is not sent in the initialization request (pre-existing behavior); backend resolves the active installation.
+- RecoveryResetDialog "Choose file" for owner-key-file reuses the onboarding picker purposes; if the backend agent prefers a dedicated picker op, only the `onPickFile` adapter in `App.tsx` needs changing.
+- No Rust/docs/contract files were modified by this task.
+
+## 2026-12-05 hidden file-backed database destruction (`OP-VAULT-011`)
+
+Implemented hidden `kavrix destroy` as a real shared-service workflow instead of the former fail-closed vault delegate. Scope was limited intentionally to authenticated modern file-backed database containers; MongoDB destruction remains unsupported rather than partially deleting local artifacts.
+
+### Files changed for this task
+
+- `src/modules/vault/service.rs` / `src/modules/vault/mod.rs`: typed destroy preview/confirmation/receipt contracts; file-backed entire-database destruction; bounded artifact validation; automatic standard recovery-kit discovery; database transition + mutation locking; registry-lock cleanup; empty config-directory cleanup; partial-failure reporting; unlocked-state clearing after deletion begins.
+- `src/security/protection/mod.rs` and `src/infrastructure/filesystem/mod.rs`: non-recursive `remove_empty_directory` protected-filesystem port operation; test filesystem wrappers updated.
+- `src/commands/destroy/args.rs` / `command.rs`: hidden CLI adapter with truthful supported options, protected stdin frames, interactive exact-confirmation preview, JSON/text receipts, and incomplete-destruction errors.
+- `src/commands/frames/output.rs`: modern destroy frame contract.
+- `tests/cli_blackbox.rs`: auto-discovery and explicit-artifact lifecycle tests, missing custom artifact refusal, wrong confirmation refusal, arbitrary artifact refusal, frames contract test, cleanup and plaintext-canary assertions.
+- `src/modules/key/service.rs`: small pre-existing Clippy remediation only (duplicate match arm and cohesive-function allow); no key behavior change.
+- Documentation/contracts/status updated in `docs/features/vault-management.md`, `docs/features/interface-parity.md`, `docs/contracts/application-operations.md`, `docs/contracts/cli-commands.md`, `docs/migration/command-compatibility.md`, `docs/product/feature-catalog.md`, `docs/engineering/feature-traceability.md`, and `docs/engineering/validation-evidence.md`.
+
+### Exact behavior and limits
+
+- Confirmations are `DESTROY <databaseId>` then `DELETE REVISION <revision>`; this intentionally deviates from the legacy v2 vault/challenge contract.
+- File-backed frames: `passphrase`, `DESTROY <databaseId>`, `DELETE REVISION <revision>`.
+- Explicit `--artifact` values must parse as same-database owner/share key armor or recovery-kit metadata; arbitrary/foreign/malformed artifacts fail before deletion. Adjacent `.database-anchor` files are included. Standard recovery names next to the owner key are auto-discovered.
+- At least one same-database recovery kit must be explicit or discoverable in this initial implementation; if a user has lost every recovery kit, destruction currently fails closed rather than deleting the remaining installation. This is a usability limitation requiring an explicit product decision/override.
+- Multi-file destruction is not atomic. All scope is validated first; after deletion begins partial failure is reported truthfully and unlocked in-memory authority is cleared. No audit event exists because the audit surface is unimplemented.
+
+### Verification
+
+Final macOS arm64 gate evidence is recorded in `docs/engineering/validation-evidence.md`: fmt/check/clippy/test/release builds/boundary/docs/diff, frontend typecheck/lint/test/build, cargo audit, and cargo deny all passed within their stated limits. Full Rust results: 339 lib passed, 18 CLI black-box passed, 2 organization parity passed, 1 live MongoDB test ignored. Frontend: 188/188 tests passed. No cross-platform, MongoDB, PTY, fault-injection, TUI/desktop, or independent-review evidence exists for this workflow.

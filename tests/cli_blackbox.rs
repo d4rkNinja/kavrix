@@ -268,6 +268,157 @@ fn noninteractive_cli_initialization_never_persists_or_echoes_secret_canaries() 
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // Ordered end-to-end recovery evidence keeps setup, reset, verification, and canary scans explicit.
+fn public_auth_verify_and_recovery_reset_round_trip_without_secret_echo() {
+    let _serial = blackbox_serial();
+    let dir = TestDir::new();
+    let artifact_dir = dir.path().join("artifacts");
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&artifact_dir).expect("create artifact directory");
+    let master = "blackbox-master-passphrase-canary-002";
+    let recovery = "blackbox-recovery-passphrase-canary-002";
+    let replacement = "new-master-passphrase-canary-002";
+    let init = InitChild::spawn(
+        &artifact_dir,
+        &config_dir,
+        "default",
+        framed_input(master, recovery).as_bytes(),
+    );
+    let init_output = init.wait_with_output();
+    assert!(
+        init_output.status.success(),
+        "init stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&init_output.stdout),
+        String::from_utf8_lossy(&init_output.stderr)
+    );
+
+    let mut verify = Command::new(env!("CARGO_BIN_EXE_kavrix"))
+        .args([
+            "auth",
+            "verify",
+            "--json",
+            "--passphrase-stdin",
+            "--config-dir",
+            config_dir.to_str().expect("utf8 config path"),
+            "--profile",
+            "default",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn auth verify");
+    verify
+        .stdin
+        .as_ref()
+        .expect("verify stdin")
+        .write_all(format!("{master}\n").as_bytes())
+        .expect("write verify frame");
+    drop(verify.stdin.take());
+    let verify_output = verify.wait_with_output().expect("wait for auth verify");
+    assert!(
+        verify_output.status.success(),
+        "verify stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&verify_output.stdout),
+        String::from_utf8_lossy(&verify_output.stderr)
+    );
+    assert_output_has_no_canaries(&verify_output, &[master, recovery]);
+
+    let recovery_file = artifact_dir.join("kavrix.recovery");
+    let mut reset = Command::new(env!("CARGO_BIN_EXE_kavrix"))
+        .args([
+            "auth",
+            "recover",
+            "--json",
+            "--passphrase-stdin",
+            "--config-dir",
+            config_dir.to_str().expect("utf8 config path"),
+            "--profile",
+            "default",
+            "--recovery-file",
+            recovery_file.to_str().expect("utf8 recovery path"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn auth recover");
+    reset
+        .stdin
+        .as_ref()
+        .expect("recover stdin")
+        .write_all(format!("{recovery}\n{replacement}\n{replacement}\n").as_bytes())
+        .expect("write recovery frames");
+    drop(reset.stdin.take());
+    let reset_output = reset.wait_with_output().expect("wait for auth recover");
+    assert!(
+        reset_output.status.success(),
+        "recover stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&reset_output.stdout),
+        String::from_utf8_lossy(&reset_output.stderr)
+    );
+    let reset_stdout = String::from_utf8(reset_output.stdout.clone()).expect("recover stdout utf8");
+    assert!(reset_stdout.contains("recovery-owner-key-rotation-not-database-root-rotation"));
+    assert_output_has_no_canaries(&reset_output, &[master, recovery, replacement]);
+
+    let mut verify_new = Command::new(env!("CARGO_BIN_EXE_kavrix"))
+        .args([
+            "auth",
+            "verify",
+            "--json",
+            "--passphrase-stdin",
+            "--config-dir",
+            config_dir.to_str().expect("utf8 config path"),
+            "--profile",
+            "default",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn post-reset auth verify");
+    verify_new
+        .stdin
+        .as_ref()
+        .expect("post-reset stdin")
+        .write_all(format!("{replacement}\n").as_bytes())
+        .expect("write post-reset frame");
+    drop(verify_new.stdin.take());
+    let verify_new_output = verify_new
+        .wait_with_output()
+        .expect("wait for post-reset verify");
+    assert!(
+        verify_new_output.status.success(),
+        "post-reset verify stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&verify_new_output.stdout),
+        String::from_utf8_lossy(&verify_new_output.stderr)
+    );
+    assert_output_has_no_canaries(&verify_new_output, &[master, recovery, replacement]);
+
+    let mut leaks = Vec::new();
+    scan_files(dir.path(), &[master, recovery, replacement], &mut leaks);
+    assert!(leaks.is_empty(), "plaintext canary leaks: {leaks:?}");
+}
+
+#[test]
+fn hidden_frames_destroy_documents_exact_database_confirmations() {
+    let output = Command::new(env!("CARGO_BIN_EXE_kavrix"))
+        .args(["frames", "destroy"])
+        .output()
+        .expect("run kavrix frames destroy");
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("frames stdout utf8");
+    assert!(stdout.contains("DESTROY <databaseId>"));
+    assert!(stdout.contains("DELETE REVISION <revision>"));
+    assert!(!stdout.contains("<vaultId>"));
+}
+
+#[test]
 fn malformed_secret_frames_are_machine_errors_without_echoing_input() {
     let _serial = blackbox_serial();
     let dir = TestDir::new();
@@ -695,6 +846,11 @@ fn config_arg(config_dir: &Path) -> String {
     config_dir.to_str().expect("utf8 config path").to_owned()
 }
 
+fn run_with_owned_frames(args: &[String], frames: &[u8]) -> Output {
+    let borrowed = args.iter().map(String::as_str).collect::<Vec<_>>();
+    run_with_frames(&borrowed, frames)
+}
+
 fn frames_for(passphrase: &str, command_frames: &[&str]) -> Vec<u8> {
     let mut frames = format!("{passphrase}\n");
     for frame in command_frames {
@@ -702,6 +858,227 @@ fn frames_for(passphrase: &str, command_frames: &[&str]) -> Vec<u8> {
         frames.push('\n');
     }
     frames.into_bytes()
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // Destruction evidence requires ordered setup, refusal, execution, and artifact assertions.
+fn hidden_destroy_removes_file_backed_database_and_only_validated_artifacts() {
+    let _serial = blackbox_serial();
+    let dir = TestDir::new();
+    let config_dir = init_adapter_vault(&dir);
+    let artifact_dir = dir.path().join("artifacts");
+    let original_recovery = artifact_dir.join("kavrix.recovery");
+    let custom_recovery = artifact_dir.join("custom-recovery-copy");
+    std::fs::rename(&original_recovery, &custom_recovery).expect("rename recovery artifact");
+    std::fs::rename(
+        artifact_dir.join("kavrix.recovery.database-anchor"),
+        artifact_dir.join("custom-recovery-copy.database-anchor"),
+    )
+    .expect("rename recovery anchor artifact");
+
+    let config = config_arg(&config_dir);
+    let verify = run_with_frames(
+        &[
+            "auth",
+            "verify",
+            "--json",
+            "--passphrase-stdin",
+            "--config-dir",
+            &config,
+            "--profile",
+            "default",
+        ],
+        format!("{ADAPTER_MASTER}\n").as_bytes(),
+    );
+    assert!(
+        verify.status.success(),
+        "verify stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&verify.stdout),
+        String::from_utf8_lossy(&verify.stderr)
+    );
+    let verify_json: serde_json::Value =
+        serde_json::from_slice(&verify.stdout).expect("verify JSON output");
+    let database_id = verify_json["databaseId"]
+        .as_str()
+        .expect("database id in verify output")
+        .to_owned();
+    let revision = verify_json["databaseRevision"]
+        .as_u64()
+        .expect("database revision in verify output");
+    let database_confirmation = format!("DESTROY {database_id}");
+    let revision_confirmation = format!("DELETE REVISION {revision}");
+
+    let destroy_args = |extra_artifact: Option<&str>| {
+        let mut args = vec![
+            "destroy".to_owned(),
+            "--json".to_owned(),
+            "--passphrase-stdin".to_owned(),
+            "--confirmation-stdin".to_owned(),
+            "--config-dir".to_owned(),
+            config.clone(),
+            "--profile".to_owned(),
+            "default".to_owned(),
+        ];
+        if let Some(artifact) = extra_artifact {
+            args.push("--artifact".to_owned());
+            args.push(artifact.to_owned());
+        }
+        args
+    };
+    let correct_frames = frames_for(
+        ADAPTER_MASTER,
+        &[&database_confirmation, &revision_confirmation],
+    );
+
+    // A custom recovery kit in an undiscoverable location is a hard precondition:
+    // the command must not delete the database while complete artifact scope is unknown.
+    let missing_artifact = run_with_owned_frames(&destroy_args(None), &correct_frames);
+    assert!(
+        !missing_artifact.status.success(),
+        "destruction without the custom recovery artifact must fail"
+    );
+    assert!(artifact_dir.join("kavrix.vault").is_file());
+    assert!(artifact_dir.join("kavrix.key").is_file());
+    assert!(custom_recovery.is_file());
+
+    let custom_recovery_text = custom_recovery
+        .to_str()
+        .expect("utf8 recovery path")
+        .to_owned();
+    let arbitrary = artifact_dir.join("not-a-kavrix-artifact");
+    std::fs::write(&arbitrary, b"synthetic user content that must survive\n")
+        .expect("write arbitrary protected file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&arbitrary, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod arbitrary artifact");
+    }
+    let arbitrary_text = arbitrary.to_str().expect("utf8 arbitrary path").to_owned();
+    let mut foreign_scope_args = destroy_args(Some(&custom_recovery_text));
+    foreign_scope_args.push("--artifact".to_owned());
+    foreign_scope_args.push(arbitrary_text);
+    let foreign_scope = run_with_owned_frames(&foreign_scope_args, &correct_frames);
+    assert!(
+        !foreign_scope.status.success(),
+        "an arbitrary artifact must reject the entire destruction scope"
+    );
+    assert!(arbitrary.is_file());
+    assert!(artifact_dir.join("kavrix.vault").is_file());
+    assert!(custom_recovery.is_file());
+
+    let wrong_confirmation = frames_for(
+        ADAPTER_MASTER,
+        &["DESTROY wrong-database", &revision_confirmation],
+    );
+    let refused = run_with_owned_frames(
+        &destroy_args(Some(&custom_recovery_text)),
+        &wrong_confirmation,
+    );
+    assert!(
+        !refused.status.success(),
+        "wrong exact destruction confirmation must fail"
+    );
+    assert!(artifact_dir.join("kavrix.vault").is_file());
+    assert!(artifact_dir.join("kavrix.key").is_file());
+    assert!(custom_recovery.is_file());
+
+    let destroyed =
+        run_with_owned_frames(&destroy_args(Some(&custom_recovery_text)), &correct_frames);
+    assert!(
+        destroyed.status.success(),
+        "destroy stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&destroyed.stdout),
+        String::from_utf8_lossy(&destroyed.stderr)
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&destroyed.stdout).expect("destroy JSON receipt");
+    assert_eq!(receipt["complete"].as_bool(), Some(true));
+    assert_eq!(receipt["databaseId"].as_str(), Some(database_id.as_str()));
+    assert_eq!(receipt["databaseRevision"].as_u64(), Some(revision));
+    assert_eq!(receipt["profileRemoved"].as_bool(), Some(true));
+    assert_eq!(receipt["registryRemoved"].as_bool(), Some(true));
+
+    for path in [
+        artifact_dir.join("kavrix.vault"),
+        artifact_dir.join("kavrix.key"),
+        artifact_dir.join("kavrix.key.database-anchor"),
+        custom_recovery.clone(),
+        artifact_dir.join("custom-recovery-copy.database-anchor"),
+        config_dir.join("profiles.json"),
+    ] {
+        assert!(!path.exists(), "{} must be destroyed", path.display());
+    }
+    assert!(!config_dir.exists());
+    assert_output_has_no_canaries(&destroyed, &[ADAPTER_MASTER, ADAPTER_RECOVERY]);
+    let mut leaks = Vec::new();
+    scan_files(dir.path(), &[ADAPTER_MASTER, ADAPTER_RECOVERY], &mut leaks);
+    assert!(leaks.is_empty(), "plaintext canary leaks: {leaks:?}");
+}
+
+#[test]
+fn hidden_destroy_discovers_default_recovery_artifact() {
+    let _serial = blackbox_serial();
+    let dir = TestDir::new();
+    let config_dir = init_adapter_vault(&dir);
+    let artifact_dir = dir.path().join("artifacts");
+    let config = config_arg(&config_dir);
+    let verify = run_with_frames(
+        &[
+            "auth",
+            "verify",
+            "--json",
+            "--passphrase-stdin",
+            "--config-dir",
+            &config,
+            "--profile",
+            "default",
+        ],
+        format!("{ADAPTER_MASTER}\n").as_bytes(),
+    );
+    assert!(verify.status.success());
+    let verify_json: serde_json::Value =
+        serde_json::from_slice(&verify.stdout).expect("verify JSON output");
+    let database_id = verify_json["databaseId"].as_str().expect("database id");
+    let revision = verify_json["databaseRevision"]
+        .as_u64()
+        .expect("database revision");
+    let database_confirmation = format!("DESTROY {database_id}");
+    let revision_confirmation = format!("DELETE REVISION {revision}");
+    let output = run_with_frames(
+        &[
+            "destroy",
+            "--json",
+            "--passphrase-stdin",
+            "--confirmation-stdin",
+            "--config-dir",
+            &config,
+            "--profile",
+            "default",
+        ],
+        &frames_for(
+            ADAPTER_MASTER,
+            &[&database_confirmation, &revision_confirmation],
+        ),
+    );
+    assert!(
+        output.status.success(),
+        "destroy stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("destroy JSON receipt");
+    assert_eq!(receipt["complete"].as_bool(), Some(true));
+    assert!(!artifact_dir.join("kavrix.vault").exists());
+    assert!(!artifact_dir.join("kavrix.key").exists());
+    assert!(!artifact_dir.join("kavrix.recovery").exists());
+    assert!(
+        !artifact_dir
+            .join("kavrix.recovery.database-anchor")
+            .exists()
+    );
+    assert!(!config_dir.join("profiles.json").exists());
 }
 
 #[test]

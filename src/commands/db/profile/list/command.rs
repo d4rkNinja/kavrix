@@ -1,15 +1,15 @@
-//! Execution adapter for `kavrix db profile list`.
+//! Execution adapter.
 
 use clap::ArgMatches;
 
 use crate::core::context::AppContext;
-use crate::core::contracts::{CommandInvocation, CommandOutcome, FeatureArea};
+use crate::core::contracts::{CommandInvocation, CommandOutcome};
 use crate::core::errors::AppError;
 
 pub(crate) fn execute(
-    _matches: &ArgMatches,
+    matches: &ArgMatches,
     invocation: &CommandInvocation,
     context: &AppContext,
 ) -> Result<CommandOutcome, AppError> {
-    crate::commands::support::delegate(FeatureArea::Profile, invocation, context)
+    crate::commands::support::storage_ops::run_profile_list(matches, invocation, context)
 }

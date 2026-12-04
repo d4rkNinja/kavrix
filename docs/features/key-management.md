@@ -8,7 +8,7 @@ Users need owner access to encrypted vaults through protected keys without under
 
 ## Existing implementation status
 
-Legacy ships portable keys (`cvk1_`), recovery keys (`cvr1_`), owner/share key slots, strict ASCII key files, protected destinations, key verification/status/copy/rewrap/passphrase workflows, one-time share-key bootstrap, and binding checks. Rust routes are scaffolded only.
+Legacy ships portable keys (`cvk1_`), recovery keys (`cvr1_`), owner/share key slots, strict ASCII key files, protected destinations, key verification/status/copy/rewrap/passphrase workflows, one-time share-key bootstrap, and binding checks. Rust now implements centralized owner-key status, authenticated verification, passphrase rewrapping, protected copies, version-2 whole-database share creation, and first-use bootstrap consumption through shared services. Recovery-authenticated owner-key replacement is implemented through `KeyService::reset_passphrase_with_recovery` and exposed by public CLI `auth recover`, hidden `recovery use`, the TUI pre-launch recovery path, and desktop `key_recovery_reset`. It rotates the owner key/slot only, not database/vault roots or encrypted payloads. Portable `cvk1_`/`cvr1_` copy-string workflows remain deferred.
 
 ## Proposed improvements
 

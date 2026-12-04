@@ -183,6 +183,15 @@ pub trait ProtectedFileSystemPort: Send + Sync {
     /// Returns [`ProtectionError`] when the file cannot be safely removed.
     fn delete_regular_file(&self, path: &ProtectedPathBuf) -> Result<(), ProtectionError>;
 
+    /// Removes a directory only when it is already empty. This is a cleanup
+    /// primitive, not recursive deletion: implementations must never remove
+    /// directory contents or follow symlinks.
+    ///
+    /// # Errors
+    /// Returns [`ProtectionError`] when the path is not an empty real
+    /// directory or cannot be safely removed.
+    fn remove_empty_directory(&self, path: &ProtectedPathBuf) -> Result<(), ProtectionError>;
+
     /// Resolves the canonical form of a path for collision comparison:
     /// absolute, with the parent directory chain resolved through the platform
     /// realpath when it exists, and the final component preserved lexically.

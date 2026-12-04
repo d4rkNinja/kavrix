@@ -22,3 +22,7 @@ Unprotected portable key files are exactly 7 strict ASCII LF-terminated lines; p
 ## Compatibility rule
 
 Any format change is a versioned migration, never a silent reinterpretation. Known-answer vectors must cover positive, wrong-key, tamper, context-swap, truncation, malformed armor, canonical serialization, and rollback cases.
+
+## Implemented database-owner key armor correction
+
+The legacy inventory above refers to portable `cvk1_`/`cvr1_` copy-string ecosystems. The database owner/share key-file implementation added in this phase uses a distinct ten-line `KAVRIX DATABASE KEY` armor documented in `key-file-security.md`: exact version `1` or `2`, database/key identifiers, fixed protection label, canonical derivation, nonce, ciphertext, tag, maximum 256 KiB, and one trailing LF. Version 2 carries the local whole-database bootstrap payload described there. Do not conflate these files with the seven/seventeen-line portable-key copy armor formats, which remain deferred compatibility work.

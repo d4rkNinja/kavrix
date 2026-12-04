@@ -1,4 +1,4 @@
-import { useMemo, type FormEvent } from "react"
+import { useEffect, useMemo, type FormEvent } from "react"
 import { ShieldCheck, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -14,7 +14,7 @@ import { ONBOARDING_STEPS } from "../contracts"
 import { OnboardingFooter } from "../components/OnboardingFooter"
 import { OnboardingHeader } from "../components/OnboardingHeader"
 import { OnboardingStepper } from "../components/OnboardingStepper"
-import { SetupProgress } from "../components/SetupProgress"
+import { InitializationOverlay } from "../components/InitializationOverlay"
 import { useColorTheme } from "../hooks/use-color-theme"
 import { useOnboardingFlow } from "../hooks/use-onboarding-flow"
 import {
@@ -31,8 +31,10 @@ import { WelcomeStep } from "../steps/WelcomeStep"
 
 export function OnboardingScreen({
   service: providedService,
+  onCompleted,
 }: {
   service?: OnboardingService
+  onCompleted?: () => void
 }) {
   const service = useMemo(
     () => providedService ?? createTauriOnboardingService(),
@@ -47,6 +49,13 @@ export function OnboardingScreen({
   const currentStep = ONBOARDING_STEPS[currentStepIndex]
   const initializing = state.initialization.phase === "submitting"
   const completed = state.initialization.phase === "completed"
+
+  useEffect(() => {
+    if (completed && onCompleted) {
+      const timer = window.setTimeout(onCompleted, 1800)
+      return () => window.clearTimeout(timer)
+    }
+  }, [completed, onCompleted])
 
   function renderStep() {
     switch (state.currentStep) {
@@ -214,32 +223,38 @@ export function OnboardingScreen({
                 </CardHeader>
                 <CardContent className="flex flex-col gap-5 pt-6">
                   {renderStep()}
-                  {state.currentStep === "review" ? (
-                    <SetupProgress
-                      latestProgress={flow.latestProgress}
-                      subscriptionError={flow.progressSubscriptionError}
-                      active={initializing}
-                    />
-                  ) : null}
                 </CardContent>
               </Card>
             </div>
 
-            <Separator className="my-4 opacity-0" />
-            <OnboardingFooter
-              canGoBack={currentStepIndex > 0 && !completed}
-              primaryLabel={primaryLabel}
-              primaryDisabled={primaryDisabled}
-              primaryPending={validationPending || initializing}
-              initializing={initializing}
-              completionStep={state.currentStep === "completion"}
-              cancellation={state.initialization.cancellation}
-              onBack={flow.goBack}
-              onCancel={flow.cancelInitialization}
-            />
+            {!initializing ? (
+              <>
+                <Separator className="my-4 opacity-0" />
+                <OnboardingFooter
+                  canGoBack={currentStepIndex > 0 && !completed}
+                  primaryLabel={primaryLabel}
+                  primaryDisabled={primaryDisabled}
+                  primaryPending={validationPending || initializing}
+                  initializing={initializing}
+                  completionStep={state.currentStep === "completion"}
+                  cancellation={state.initialization.cancellation}
+                  onBack={flow.goBack}
+                  onCancel={flow.cancelInitialization}
+                />
+              </>
+            ) : null}
           </form>
         </div>
       </div>
+
+      {initializing ? (
+        <InitializationOverlay
+          latestProgress={flow.latestProgress}
+          subscriptionError={flow.progressSubscriptionError}
+          cancellation={state.initialization.cancellation}
+          onCancelRequest={() => void flow.cancelInitialization()}
+        />
+      ) : null}
     </main>
   )
 }

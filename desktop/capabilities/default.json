@@ -73,6 +73,17 @@
     "allow-note-pin",
     "allow-note-unpin",
     "allow-note-remove",
-    "allow-note-list-for-credential"
+    "allow-note-list-for-credential",
+    "allow-security-status",
+    "allow-security-inspect",
+    "allow-security-verify",
+    "allow-security-crypto-information",
+    "allow-security-integrity-status",
+    "allow-key-status",
+    "allow-key-verify",
+    "allow-key-change-passphrase",
+    "allow-key-copy-protected",
+    "allow-key-create-share",
+    "allow-key-recovery-reset"
   ]
 }

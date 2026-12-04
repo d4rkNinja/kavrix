@@ -71,6 +71,21 @@ The Rust init implements the modern database-container onboarding path only. The
 11. **`--datastore` spelling.** Rust additionally accepts `local` as a spelling of the local encrypted container alongside legacy `file` and `mongodb`.
 
 
+## Hidden `destroy` implementation and intentional modern deviations
+
+Hidden `kavrix destroy` is no longer a fail-closed scaffold for the modern Rust database-container path. The implemented scope is deliberately narrower and different from legacy 0.3.4 v2 destruction:
+
+- **Storage support:** authenticated local file-backed database containers only. MongoDB destruction is rejected as unsupported rather than deleting local keys while leaving server-side ciphertext behind.
+- **Scope:** the entire encrypted database container and every vault in it, the owner key file, revision anchors, cooperating lock artifacts, the selected profile registration, automatically discoverable standard recovery kits next to the owner key, and repeatable explicit `--artifact` key/share/recovery files validated as bound to the same database. Adjacent `.database-anchor` files are included only for validated artifacts. Arbitrary paths, malformed artifacts, artifacts bound to another database, or missing custom recovery kits fail closed before deletion.
+- **Confirmation:** the modern confirmations are exactly `DESTROY <databaseId>` and `DELETE REVISION <revision>`. This intentionally deviates from legacy `DESTROY <vaultId>` plus `DELETE REVISION <rev> <12-char-challenge>` because the modern operation destroys a database container, not one legacy v2 vault, and the current protected-stdin reader consumes all frames before a per-run challenge could be printed. The two confirmations remain byte-exact and are revalidated inside the serialized destruction critical section.
+- **Profile cleanup:** the selected profile is removed from `profiles.json`; when no profiles remain, the registry file, registry lock artifact, and now-empty configuration directory are removed. If other profiles remain, their registry is preserved and the current-profile selection is cleared rather than silently selecting another profile.
+- **In-memory authority:** the shared service clears its unlocked owner/database key state after a destruction attempt invalidates the database, including partial cleanup failure after deletion begins.
+- **Routing:** storage routing comes from the selected profile. Legacy direct database/key/vault/session/MongoDB routing flags are not accepted on the modern hidden route; use `--profile`/`--config-dir` and explicit `--artifact` scope instead.
+- **Non-interactive frames:** with `--passphrase-stdin --confirmation-stdin`, frames are `passphrase`, `DESTROY <databaseId>`, `DELETE REVISION <revision>` for file-backed storage. Interactive terminal use first prints a secret-free destruction preview and then prompts for the two exact confirmations.
+
+This is **not** legacy v2 byte/behavior parity: it does not implement the legacy per-run challenge, does not destroy MongoDB collections, and does not preserve the legacy JSON output shape. It is a Rust-native intentional deviation for modern multi-vault database containers. Black-box evidence currently exists only on macOS for file-backed fixtures; cross-platform and MongoDB behavior remain non-evidence/unsupported.
+
+
 ## Simplified credential surface (Rust credential-engine wiring)
 
 The credential routes below are now backed by the shared `CredentialService` instead of the fail-closed `UNIMPLEMENTED` delegate. New routes are simplified additions dispatching to the same operations as their legacy equivalents.
@@ -108,3 +123,21 @@ The credential routes below are now backed by the shared `CredentialService` ins
 9. **Note-route shape deviation.** The implemented secure-note routes (`note create|list|show|edit|rename|pin|unpin|remove`) are simplified additions whose positional semantics (note title/id references, `--credential` scoping) differ from legacy `note list|add|show|remove <item> --context … --service …`. The legacy-shaped `note add` adapter parses legacy-like arguments but still delegates to the fail-closed `UNIMPLEMENTED` path — it does not silently misroute. Legacy item-embedded notes remain opaque preserved data and are not projected into the unified note surface.
 10. **Note content input.** Note content enters only through `--content-stdin`/`--content-stdin-base64` protected frames appended after the standard frames; both flags together are a usage error. Content is never accepted as argv, matching the secret-input rules.
 11. **Organization and migration additions.** `folder create|list|tree|show|rename|edit|move|remove`, `tag create|list|show|rename|edit|assign|unassign|merge|remove`, `credential move`, the organization-aware `credential list` filters, and `migrate preview|apply` are new simplified routes with no legacy equivalent; they are documented in `docs/cli/cli-commands.md` and `docs/migration/organization-migration.md`. `mv` remains rename-only — it is not folder movement.
+
+## Security and key-management surface (implemented subset)
+
+The following routes are now backed by shared `KeyService`/`SecurityService` rather than fail-closed adapters:
+
+| Route | Behavior/disposition |
+| --- | --- |
+| `key status` / `key verify` | Structural redacted status and full authenticated owner-key/database/catalog/vault/anchor verification. |
+| `key change-passphrase` | Rewraps the v1 owner key only; output explicitly states `passphrase-rewrap-not-key-rotation`. |
+| `key copy` | Creates a verified protected owner-key copy; overwrite requires explicit intent and the copy remains same whole-database authority. |
+| `key rewrap` / `key share` | Hidden compatibility aliases/adapters for the same rewrap and share-key service operations. |
+| `auth status` / `auth verify` / `auth change-passphrase` / `auth recover` | Public simplified lifecycle routes over the same `KeyService` operations. `auth recover` performs recovery-authenticated owner-key replacement in place. |
+| `recovery use` | Hidden compatibility route for recovery-authenticated owner-key replacement. Unsupported legacy output, overwrite, vault, and direct datastore-routing flags fail closed instead of being silently honored. |
+| `db key create` | Creates a verified v2 whole-database share key with one-time bootstrap material. |
+| `security crypto` / `security status` / `security inspect` | Secret-free fixed-suite and structural inspection; no authentication claim. |
+| `security verify` / `security integrity` | Authenticated verification through the same key/database verification engine. |
+
+Recorded constraints: passphrases and MongoDB URIs are never argv or environment input; non-interactive input uses documented protected stdin frames while interactive input uses masked prompts. Remote routing is selected by profile/key-file options rather than inventing a separate key-service security model. These implementations are Rust-native behavior based on reviewed legacy formats, but byte-level CLI output compatibility and complete legacy `cvk1_`/`cvr1_` vector parity remain unresolved.

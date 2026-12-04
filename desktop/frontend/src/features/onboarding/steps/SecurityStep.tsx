@@ -1,11 +1,7 @@
 import { useState } from "react"
-import { FileKey, FolderOpen, TriangleAlert } from "lucide-react"
+import { FileKey, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
-import { FieldDescription, FieldError } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import type {
   OnboardingDraft,
   OnboardingPickerOutcome,
@@ -13,8 +9,7 @@ import type {
   OnboardingStepValidationState,
 } from "../contracts"
 import { firstIssueForField, unmappedIssues } from "../contracts/validation"
-import { describedBy } from "@/lib/utils"
-import { OnboardingTooltip } from "../components/OnboardingTooltip"
+import { ArtifactPathField } from "../components/ArtifactPathField"
 import { PassphraseStrength } from "../components/PassphraseStrength"
 import { SecretInput } from "../components/SecretInput"
 
@@ -75,51 +70,18 @@ export function SecurityStep({
         </div>
       </div>
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-1">
-          <Label htmlFor="owner-key-file">Owner key file</Label>
-          <OnboardingTooltip
-            label="About the owner key file"
-            content="The owner key controls access to everything in the encrypted database. It is stored in its own protected file and encrypted with the master passphrase you choose here."
-          />
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
-            id="owner-key-file"
-            value={draft.keyFile}
-            onChange={(event) => onDraftChange({ keyFile: event.target.value })}
-            placeholder="/path/to/kavrix/owner.key"
-            disabled={disabled}
-            aria-invalid={keyFileIssue ? true : undefined}
-            aria-describedby={describedBy(
-              "owner-key-file-help",
-              keyFileIssue ? "owner-key-file-error" : null,
-            )}
-            autoComplete="off"
-          />
-          <Button
-            type="button"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => {
-              void chooseKeyFile()
-            }}
-          >
-            <FolderOpen aria-hidden="true" />
-            Choose file
-          </Button>
-        </div>
-        <FieldDescription id="owner-key-file-help">
-          Choose a destination for a new protected file. Kavrix enforces
-          owner-only permissions and checks for conflicts before creation.
-        </FieldDescription>
-        {keyFileIssue ? (
-          <FieldError id="owner-key-file-error">{keyFileIssue.message}</FieldError>
-        ) : null}
-        {pickerMessage ? (
-          <p className="text-sm text-muted-foreground" role="status">{pickerMessage}</p>
-        ) : null}
-      </div>
+      <ArtifactPathField
+        inputId="owner-key-file"
+        label="Owner key file"
+        tooltipContent="The owner key controls access to everything in the encrypted database. It is stored in its own protected file and encrypted with the master passphrase you choose here."
+        value={draft.keyFile}
+        placeholder="/path/to/kavrix/owner.key"
+        disabled={disabled}
+        error={keyFileIssue?.message ?? null}
+        pickerMessage={pickerMessage}
+        onChange={(keyFile) => onDraftChange({ keyFile })}
+        onPickFile={chooseKeyFile}
+      />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SecretInput
@@ -167,7 +129,7 @@ export function SecurityStep({
         <Alert variant={validation.status === "invalid" ? "destructive" : "default"}>
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>
-            {validation.authoritative ? "Backend validation feedback" : "Preliminary form feedback"}
+            {validation.authoritative ? "Validation feedback" : "Preliminary form feedback"}
           </AlertTitle>
           <AlertDescription>{validation.message}</AlertDescription>
         </Alert>

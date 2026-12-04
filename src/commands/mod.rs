@@ -3,6 +3,7 @@
 pub(crate) mod add;
 pub(crate) mod agent;
 pub(crate) mod audit;
+pub(crate) mod auth;
 pub(crate) mod backup;
 pub(crate) mod context;
 pub(crate) mod credential;
@@ -33,6 +34,7 @@ pub(crate) mod recovery;
 pub(crate) mod remove;
 pub(crate) mod rm;
 pub(crate) mod run;
+pub(crate) mod security;
 pub(crate) mod service;
 pub(crate) mod session;
 pub(crate) mod stats;
@@ -60,6 +62,7 @@ pub(crate) fn root_command() -> clap::Command {
         .before_help("New here? Run `kavrix init` to set up your first vault, then `kavrix add <name>` to store a secret.\n")
 
         .subcommand(init::command())
+        .subcommand(auth::command())
         .subcommand(destroy::command())
         .subcommand(add::command())
         .subcommand(get::command())
@@ -77,6 +80,7 @@ pub(crate) fn root_command() -> clap::Command {
         .subcommand(has::command())
         .subcommand(mv::command())
         .subcommand(recovery::command())
+        .subcommand(security::command())
         .subcommand(vault::command())
         .subcommand(key::command())
         .subcommand(generate::command())
@@ -109,6 +113,14 @@ pub(crate) fn root_command() -> clap::Command {
 pub(crate) enum CommandRoute {
     /// `kavrix init`.
     Init,
+    /// `kavrix auth status`.
+    AuthStatus,
+    /// `kavrix auth verify`.
+    AuthVerify,
+    /// `kavrix auth change-passphrase`.
+    AuthChangePassphrase,
+    /// `kavrix auth recover`.
+    AuthRecover,
     /// `kavrix destroy`.
     Destroy,
     /// `kavrix add`.
@@ -193,6 +205,20 @@ pub(crate) enum CommandRoute {
     KeyCopy,
     /// `kavrix key rewrap`.
     KeyRewrap,
+    /// `kavrix key change-passphrase`.
+    KeyChangePassphrase,
+    /// `kavrix key share`.
+    KeyShare,
+    /// `kavrix security status`.
+    SecurityStatus,
+    /// `kavrix security inspect`.
+    SecurityInspect,
+    /// `kavrix security verify`.
+    SecurityVerify,
+    /// `kavrix security crypto`.
+    SecurityCrypto,
+    /// `kavrix security integrity`.
+    SecurityIntegrity,
     /// `kavrix generate`.
     Generate,
     /// `kavrix import env`.
@@ -426,6 +452,13 @@ pub(crate) enum CommandRoute {
 /// layout cannot drift apart.
 pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::Init, &["init"]),
+    (CommandRoute::AuthStatus, &["auth", "status"]),
+    (CommandRoute::AuthVerify, &["auth", "verify"]),
+    (
+        CommandRoute::AuthChangePassphrase,
+        &["auth", "change-passphrase"],
+    ),
+    (CommandRoute::AuthRecover, &["auth", "recover"]),
     (CommandRoute::Destroy, &["destroy"]),
     (CommandRoute::Add, &["add"]),
     (CommandRoute::Get, &["get"]),
@@ -486,6 +519,16 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::KeyVerify, &["key", "verify"]),
     (CommandRoute::KeyCopy, &["key", "copy"]),
     (CommandRoute::KeyRewrap, &["key", "rewrap"]),
+    (
+        CommandRoute::KeyChangePassphrase,
+        &["key", "change-passphrase"],
+    ),
+    (CommandRoute::KeyShare, &["key", "share"]),
+    (CommandRoute::SecurityStatus, &["security", "status"]),
+    (CommandRoute::SecurityInspect, &["security", "inspect"]),
+    (CommandRoute::SecurityVerify, &["security", "verify"]),
+    (CommandRoute::SecurityCrypto, &["security", "crypto"]),
+    (CommandRoute::SecurityIntegrity, &["security", "integrity"]),
     (CommandRoute::Generate, &["generate"]),
     (CommandRoute::ImportEnv, &["import", "env"]),
     (CommandRoute::ImportArchive, &["import", "archive"]),
@@ -645,6 +688,18 @@ pub(crate) fn execute_route(
 ) -> Result<CommandOutcome, AppError> {
     match route {
         CommandRoute::Init => crate::commands::init::execute(matches, invocation, context),
+        CommandRoute::AuthStatus => {
+            crate::commands::auth::status::execute(matches, invocation, context)
+        }
+        CommandRoute::AuthVerify => {
+            crate::commands::auth::verify::execute(matches, invocation, context)
+        }
+        CommandRoute::AuthChangePassphrase => {
+            crate::commands::auth::change_passphrase::execute(matches, invocation, context)
+        }
+        CommandRoute::AuthRecover => {
+            crate::commands::auth::recover::execute(matches, invocation, context)
+        }
         CommandRoute::Destroy => crate::commands::destroy::execute(matches, invocation, context),
         CommandRoute::Add => crate::commands::add::execute(matches, invocation, context),
         CommandRoute::Get => crate::commands::get::execute(matches, invocation, context),
@@ -744,6 +799,27 @@ pub(crate) fn execute_route(
         CommandRoute::KeyCopy => crate::commands::key::copy::execute(matches, invocation, context),
         CommandRoute::KeyRewrap => {
             crate::commands::key::rewrap::execute(matches, invocation, context)
+        }
+        CommandRoute::KeyChangePassphrase => {
+            crate::commands::key::change_passphrase::execute(matches, invocation, context)
+        }
+        CommandRoute::KeyShare => {
+            crate::commands::key::share::execute(matches, invocation, context)
+        }
+        CommandRoute::SecurityStatus => {
+            crate::commands::security::status::execute(matches, invocation, context)
+        }
+        CommandRoute::SecurityInspect => {
+            crate::commands::security::inspect::execute(matches, invocation, context)
+        }
+        CommandRoute::SecurityVerify => {
+            crate::commands::security::verify::execute(matches, invocation, context)
+        }
+        CommandRoute::SecurityCrypto => {
+            crate::commands::security::crypto::execute(matches, invocation, context)
+        }
+        CommandRoute::SecurityIntegrity => {
+            crate::commands::security::integrity::execute(matches, invocation, context)
         }
         CommandRoute::Generate => crate::commands::generate::execute(matches, invocation, context),
         CommandRoute::ImportEnv => {
@@ -1056,10 +1132,10 @@ mod tests {
 
     #[test]
     fn catalog_contains_exactly_the_approved_executable_surface() {
-        // 107 legacy-compatible routes + 48 additive credential, template, vault,
+        // 107 legacy-compatible routes + 59 additive auth, credential, template, vault,
         // folder, tag, secure-note, and migration routes recorded in the
         // compatibility and organization contracts.
-        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 155);
+        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 166);
     }
 
     #[test]

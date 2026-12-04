@@ -5,4 +5,7 @@ mod service;
 
 pub mod registry;
 
-pub(crate) use service::ProfileService;
+pub(crate) use service::{
+    ProfileError, ProfileErrorCategory, ProfileService, ProfileStorageInput, ProfileSummary,
+    RegisterProfileRequest,
+};

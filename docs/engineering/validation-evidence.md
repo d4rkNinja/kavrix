@@ -229,3 +229,134 @@ The feature should therefore be described as substantially implemented with stro
 ## Update rule
 
 Every implementation or verification change must update this register in the same change with exact commands, results, platform, and evidence limits. A failed or missing gate is evidence of a failed/blocked gate; never delete a gate or broaden a claim merely to make this register green.
+
+## Feature 10/11 in-progress evidence log
+
+Recorded during the security/key-management implementation cycle. Entries are evidence-bound and must not be generalized beyond their stated scope.
+
+### Passed before final integration repair
+
+- `infrastructure::key_lifecycle_test`: initial 6/6 file-store lifecycle tests passed locally; `share_key_first_unlock_creates_anchor_and_consumes_bootstrap_once` subsequently passed in 14.37 s.
+- `infrastructure::credential_integration_test`: 10/10 passed before later key/anchor integration edits.
+- Targeted onboarding/vault/migration set: 10/10 passed before later integration edits.
+- Manual CLI fixture: `kavrix init --json --non-interactive --passphrase-stdin` succeeded; `kavrix key verify --json` returned full authenticated verification with catalog, one vault, and anchor verification for a local file-backed fixture.
+- `python3 -B scripts/check-docs.py`: passed after security/key documentation updates.
+- `python3 -B scripts/check-module-boundaries.py`: passed after security/key implementation.
+- `cargo audit --file Cargo.lock`: exited 0 with four allowed warnings. Noted advisories: unmaintained `chrono 0.4.45` and `paste 1.0.15`; unsound `lru 0.12.5` advisories RUSTSEC-2026-0253 and RUSTSEC-2026-0002, both transitive with patched upgrades available. These warnings are not cryptography-specific and require dependency triage before release claims.
+- `cargo deny --locked check all`: exited 0 with existing/default-feature warnings, including direct `argon2` default features and numerous transitive Tauri/MongoDB feature warnings.
+
+### Explicit blockers/not-yet evidence
+
+- Full `cargo fmt/check/clippy/test/build` gates were not complete when this log entry was written because interface implementation was still converging.
+- Adversarial tests were added in `src/infrastructure/security_key_adversarial_test.rs` but initially could not execute because concurrent TUI implementation had compile errors; they must be rerun after integration.
+- MongoDB integration evidence is absent because no transaction-capable MongoDB endpoint was available locally (`127.0.0.1:27017` closed). This is an environmental blocker, not waived scope.
+- Raw security/key IPC probes, frontend gates, native build, cross-platform evidence, performance measurements, and independent final security review remain required before completion.
+
+
+### 2026-12-04 integrated Feature 10/11 gate snapshot
+
+Host: macOS arm64 development machine. Synthetic secrets only; artifacts below `target/kavrix-test-tmp/`.
+
+Passed on the final integrated tree after security/key, CLI, TUI, desktop IPC, and adversarial-test integration:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo check --locked --all-targets`: passed.
+- `cargo clippy --locked --all-targets -- -D warnings`: passed with zero warnings.
+- `cargo test --locked`: passed — 328 lib tests plus 14 CLI black-box tests and 2 organization parity tests; one live MongoDB test remains ignored without `KAVRIX_MONGOD`.
+- `cargo test --locked key_lifecycle_test --lib`: passed 8/8 after adding final database verification following rewrap/copy.
+- `cargo test --locked key_security_ipc_round_trip_and_transport_boundaries --lib`: passed, proving registered raw mock-runtime IPC round trip, malformed/unknown-field rejection, confirmation enforcement, ACL remote-origin denial, and output/event secret-canary absence for security/key commands.
+- `python3 -B scripts/check-module-boundaries.py`: passed.
+- `python3 -B scripts/check-docs.py`: passed.
+- `cargo build --locked --release`: passed.
+- `npm --prefix desktop/frontend run typecheck`: passed.
+- `npm --prefix desktop/frontend run lint`: passed.
+- `npm --prefix desktop/frontend run test`: passed 15 files / 183 tests.
+- `npm --prefix desktop/frontend run build`: passed. Existing >500 kB chunk warning remains a performance/packaging review signal, not a security proof.
+- `cargo audit --file Cargo.lock`: exit 0 with four allowed warnings (`chrono`, `paste`, and two `lru` unsound advisories). These are dependency-review debt and must be triaged before release claims.
+- `cargo deny --locked check all`: exit 0; advisories/bans/licenses/sources pass with pre-existing feature warnings.
+
+Manual CLI file-backed lifecycle evidence on macOS, using `target/kavrix-test-tmp/manual-security-cli/`:
+
+- `key change-passphrase`: returned verified `passphrase-rewrap-not-key-rotation` receipt.
+- `key copy`: returned verified `protected-copy-same-database-authority` receipt.
+- `db key create`: returned verified version-2 `whole-database-share-key-one-time-bootstrap` receipt.
+- `security verify`: returned full authenticated verification: catalog verified, one vault verified, revision anchor verified, database revision 2.
+- `security status`: returned redacted cryptographic-suite and structural key metadata without secrets.
+- Owner key, copied key, share key, recovery kit, and anchors were mode `0600`; vault file retained protected ownership in the fixture.
+- Release-binary wall-clock measurements for `security verify` on this development host were approximately 0.633 s on first invocation and 0.095 s on a repeated invocation. These are coarse operational observations dominated by fixed Argon2id work and process startup, not calibrated benchmarks.
+
+Adversarial/compatibility evidence now passing in the full suite includes strict armor grammar/bounds, malicious KDF rejection before derivation, noncanonical encoding rejection, malformed authenticated payload rejection, owner-binding tamper rejection, revision rollback/fork/exact-vault-set rejection, v2 bootstrap round trip/cross-database rejection, legacy fixture byte-compatible opening/reserialization, wrong-passphrase behavior, protected-copy overwrite behavior, first-share bootstrap consumption, and output/error secret-canary scans.
+
+### Remaining Feature 10/11 non-evidence
+
+- No transaction-capable MongoDB integration evidence: local `127.0.0.1:27017` was unavailable and the live replica-set test remains environment-gated/ignored.
+- No real interactive PTY TUI evidence. TUI is unit/integration tested; no human or scripted terminal workflow matrix exists.
+- No production embedded-webview, visual/accessibility, packaging, native-picker, Windows, or Linux evidence.
+- No true fuzz target or corpus-duration evidence. The implemented adversarial matrix and deterministic malformed/tampered cases are strong negative coverage but are not a substitute for sustained fuzzing.
+- No independent final security-review completion evidence yet at the time this snapshot was written.
+- No cross-interface automated operation parity harness using identical live requests across CLI/TUI/desktop.
+- Coarse wall-clock measurements only; no allocation or hotspot profiling.
+
+
+### 2026-12-04 security-review remediation snapshot
+
+Following the independent security review, the current tree includes additional concurrency remediations and targeted macOS file-backend evidence:
+
+- File-backed `create_vault_transactional` and `update_database` now hold `<data>.lock` across read/check/publish. Held-lock regression passes.
+- Runtime credential/vault mutations hold `<data-file>.transition.lock` across commit and anchor publication. Held-lock payload-mutation regression passes.
+- Share bootstrap reconciliation re-reads database/vault state inside the transition lock before accepting/consuming bootstrap. Held-lock first-use regression passes within `share_key_first_unlock_creates_anchor_and_consumes_bootstrap_once`.
+- Vault removal revalidates final/active/default/confirmation/revision predicates inside the serialized mutation, with default-vault registry state read under `profiles.json.lock`. Deterministic stale-active and stale-confirmation regression passes.
+- Profile registry writers rendezvous on `profiles.json.lock`. Held-lock default-vault regression passes.
+- Protected-key overwrite rejects non-key vault/anchor artifacts and preserves their bytes; valid same-database owner-key overwrite succeeds.
+- Key rewrap/copy/share acquire database transition locks; copy/share destinations use destination-scoped cooperating-process locks.
+- Zero-length pre-metadata crash-window locks are adoptable while malformed non-empty locks remain busy; unit coverage added.
+- Onboarding collision validation now includes both `<data>.lock` and `<data>.transition.lock`.
+- Targeted evidence: `key_lifecycle_test` copy/share/lock cases pass individually; `credential_integration_test` transition/removal/registry-lock cases pass individually; concurrent vault creation never reports a lost successful create in the added test.
+
+Final gate output for this exact tree: `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, `cargo clippy --locked --all-targets -- -D warnings`, `python3 -B scripts/check-module-boundaries.py`, and `python3 -B scripts/check-docs.py` passed. `cargo test --locked` passed with 334 lib tests, 14 CLI black-box tests, and 2 organization-parity tests; one live MongoDB test remains ignored. `cargo build --locked --release` passed. Residual non-evidence remains: MongoDB cross-key/database-scoped locking and live MongoDB operation evidence, deterministic race injection for pre-lock bootstrap refresh, independent review of these latest remediations, non-Unix platforms, production webview, interactive TUI, sustained fuzzing, and automated cross-interface parity.
+
+
+### 2026-12-04 final focused re-review verdict
+
+A final read-only security re-review of the concurrency remediations concluded:
+
+- Vault-removal stale predicates are fixed for cooperating processes.
+- Bootstrap pre-lock snapshot acceptance is fixed for file-backed storage.
+- Registry split writers are serialized.
+- No new critical or high deadlock/correctness issue was visible in the inspected scope.
+
+The review also recorded two low residual items: a very narrow lock-adoption race in the microseconds between another process's lock-file creation and flock acquisition, and a stale default-vault write if vault removal interposes between `set_default` catalog resolution and registry write. Accepted/open limitations remain MongoDB cross-key/cross-host locking and non-cooperating same-user writers. These are availability/residual-risk items, not proof of silent ciphertext compromise.
+
+After full-test remediation, the CLI incomplete-installation gate now treats *lock-only* remnants as retryable because the initialization attempt itself revalidates/adopts the lock and fails closed if a live holder exists. Partial key/datastore/recovery/anchor artifacts remain non-retryable manual-inspection state.
+
+## 2026-12-05 hidden file-backed database destruction snapshot
+
+Scope: hidden `kavrix destroy` for authenticated modern file-backed database containers (`OP-VAULT-011`/`KAV-VAULT-008`). The operation deletes the encrypted database/all vaults, owner key, validated same-database key/share/recovery artifacts and adjacent anchors, lock artifacts, and the selected profile registration; when the registry becomes empty it also removes the registry and an empty configuration directory. MongoDB destruction, legacy v2 destroy parity, TUI/desktop destruction, interactive PTY evidence, and non-macOS evidence remain absent.
+
+Targeted evidence on macOS arm64 with synthetic secrets under `target/kavrix-test-tmp/`:
+
+- `cargo test --locked hidden_destroy --test cli_blackbox -- --nocapture`: **2/2 passed** — default `kavrix.recovery` auto-discovery destruction, custom recovery `--artifact` destruction, missing custom-artifact refusal, wrong exact-confirmation refusal, arbitrary non-Kavrix artifact refusal, artifact/profile/registry/config cleanup assertions, and plaintext-canary scans.
+- `cargo test --locked hidden_frames_destroy --test cli_blackbox -- --nocapture`: passed — `frames destroy` documents `passphrase, DESTROY <databaseId>, DELETE REVISION <revision>` and no legacy vault/challenge contract.
+- `cargo test --locked catalog_contains_exactly_the_approved_executable_surface --lib -- --nocapture`: passed.
+- Release smoke: `target/release/kavrix destroy --help` shows only supported profile/confirmation/artifact options; unsupported legacy direct routing flags are not advertised.
+
+Final gate sweep for the current tree on macOS arm64:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo check --locked --all-targets`: passed.
+- `cargo clippy --locked --all-targets -- -D warnings`: passed with zero warnings.
+- `cargo test --locked`: passed — **339 lib tests, 0 failed, 1 ignored** (live MongoDB test remains environment-gated), **18 CLI black-box tests passed**, **2 organization-parity tests passed**, doc-tests trivially passed.
+- `cargo build --locked --release`: passed.
+- `cargo build --locked --release --features custom-protocol`: passed; `target/release/kavrix` reports `kavrix 0.1.0`, size approximately 17 MiB, SHA256 `8bcbc0a3442d86d827539111d902772370af2c1dcad7bcc3198df5277988dc74`.
+- `python3 -B scripts/check-module-boundaries.py`: passed.
+- `python3 -B scripts/check-docs.py`: passed.
+- `git diff --check`: passed.
+- `npm --prefix desktop/frontend ci`: passed.
+- `npm --prefix desktop/frontend run typecheck`: passed.
+- `npm --prefix desktop/frontend run lint`: exited successfully with pre-existing warnings (39 warning lines; no errors).
+- `npm --prefix desktop/frontend run test`: passed — **16 files, 188 tests**.
+- `npm --prefix desktop/frontend run build`: passed; existing >500 kB chunk warning remains a packaging/performance review signal.
+- `cargo audit --file Cargo.lock`: exit 0 with the existing four allowed warnings (`chrono`/`paste` unmaintained and two transitive `lru` unsound advisories); release triage remains required.
+- `cargo deny --locked check all`: `advisories ok, bans ok, licenses ok, sources ok` with pre-existing default-feature warnings.
+
+Non-evidence/limits: no interactive terminal confirmation PTY test, no crash/partial-deletion fault-injection matrix, no MongoDB destruction behavior, no Windows/Linux evidence, no TUI/desktop adapter, no audit-event emission because the audit surface is unimplemented, and no independent security-review subagent sign-off for this destruction workflow. Multi-file destruction is not atomic; partial failure is reported rather than rolled back.

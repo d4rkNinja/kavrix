@@ -35,7 +35,7 @@ import { useOnboardingProgress } from "./use-onboarding-progress"
 const FORM_CHECK_MESSAGE =
   "Resolve the checks below to continue. They are preliminary — the Kavrix backend performs the authoritative validation."
 const BACKEND_VALIDATION_UNAVAILABLE_MESSAGE =
-  "The backend cannot validate this step right now. You can keep reviewing the steps, but initialization stays disabled until backend validation succeeds."
+  "Validation is unavailable right now. You can keep reviewing the steps, but initialization stays disabled until validation succeeds."
 const PREVIEW_UNAVAILABLE_MESSAGE =
   "The backend cannot check the setup plan right now, so initialization is disabled — this window will not pretend the plan is valid."
 
@@ -334,7 +334,7 @@ export function useOnboardingFlow(service: OnboardingService) {
         issues: result.issues,
         message: result.valid
           ? null
-          : "The backend rejected the setup plan. Review the highlighted fields before continuing.",
+          : "The setup plan is invalid. Review the highlighted fields before continuing.",
       })
       return result.valid
     } catch (error) {
@@ -414,7 +414,7 @@ export function useOnboardingFlow(service: OnboardingService) {
           issues: result.issues,
           message: result.valid
             ? null
-            : "The backend rejected this step. Review the highlighted fields before continuing.",
+            : "This step is invalid. Review the highlighted fields before continuing.",
           strength,
           outcome: result.valid ? "complete" : "invalid",
           advance: result.valid,

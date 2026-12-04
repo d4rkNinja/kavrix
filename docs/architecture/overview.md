@@ -46,7 +46,7 @@ repositories, ports, and domain types.
 
 The command tree preserves the pinned legacy 106-leaf executable inventory.
 A static catalog in `src/commands/mod.rs` is the registration source of truth;
-tests prove all 106 routes resolve and have dedicated folders. Hidden legacy
+tests prove all 166 executable routes resolve and have dedicated folders. Hidden legacy
 commands remain hidden. There are no command aliases.
 
 `cli` parses once with clap, extracts the canonical leaf path, resolves the

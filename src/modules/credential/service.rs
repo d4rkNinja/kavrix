@@ -39,18 +39,26 @@ use crate::modules::credential::organization::{
 use crate::modules::credential::templates::{
     BUILTIN_TEMPLATES, builtin_template, validate_builtin_templates,
 };
+use crate::modules::database::anchor::{
+    logical_anchor_from_bootstrap, observed_anchor_metadata, publish_current_anchor,
+    same_anchor_metadata, verify_current_anchor_exact,
+};
 use crate::modules::database::crypto::{
     DatabaseAad, VAULT_PAYLOAD_DIGEST_DOMAIN, metadata_digest, seal_envelope,
 };
 use crate::modules::database::documents::{DatabaseDocument, VaultDocument};
 use crate::modules::database::factory::{verify_and_open_vault, verify_catalog, verify_owner_slot};
-use crate::modules::database::keyfile::{KEYFILE_MAX_BYTES, open_key_file};
+use crate::modules::database::keyfile::{
+    KEYFILE_MAX_BYTES, KeyFilePayloadKind, open_key_file_rich, serialize_local_share_key_file,
+};
 use crate::modules::database::store::{DatabaseStoreFactoryPort, DatabaseStorePort, StoreError};
 use crate::modules::profile::access::{read_registry, registry_path, resolve_profile};
 use crate::modules::profile::registry::{ProfileEntry, ProfileStorage};
 use crate::modules::vault::payload::{VaultAad, vault_seal};
 use crate::security::crypto::{CryptoPrimitives, KEY_BYTES};
-use crate::security::protection::ProtectedFileSystemPort;
+use crate::security::protection::{
+    LockGuard, LockPort, ProtectedFileSystemPort, ProtectionErrorKind,
+};
 use crate::security::secrets::{SecretString, constant_time_eq};
 use crate::shared::identifiers::prefixed_uuid4_from_bytes;
 use crate::shared::paths::ProtectedPathBuf;
@@ -118,7 +126,7 @@ fn fresh_uuid(crypto: &dyn CryptoPrimitives, prefix: &str) -> Result<String, Cre
 /// this invocation. A MongoDB URI is never persisted in the profile; when one
 /// is supplied for unlock it is held only in this zeroizing in-memory routing
 /// value and dropped on lock/drop.
-enum StorageRouting {
+pub(crate) enum StorageRouting {
     File {
         data_file: String,
     },
@@ -137,13 +145,15 @@ impl std::fmt::Debug for StorageRouting {
     }
 }
 
-struct UnlockedState {
-    profile_id: String,
-    database_id: String,
-    vault_id: String,
-    database_root: Zeroizing<[u8; KEY_BYTES]>,
-    vault_root: Zeroizing<[u8; KEY_BYTES]>,
-    routing: StorageRouting,
+pub(crate) struct UnlockedState {
+    pub(crate) profile_id: String,
+    pub(crate) database_id: String,
+    pub(crate) vault_id: String,
+    pub(crate) key_file: String,
+    pub(crate) database_root: Zeroizing<[u8; KEY_BYTES]>,
+    pub(crate) vault_root: Zeroizing<[u8; KEY_BYTES]>,
+    pub(crate) routing: StorageRouting,
+    pub(crate) config_dir: Option<String>,
 }
 
 impl std::fmt::Debug for UnlockedState {
@@ -188,6 +198,17 @@ pub(crate) struct VaultMigrationBackupReceipt {
     pub vault_revision: u64,
     pub bytes: u64,
     pub readback_verified: bool,
+}
+
+/// Internal restoration annotation consumed by the central mutation snapshot
+/// engine. Interfaces never control whether snapshots are created.
+#[derive(Debug, Clone)]
+pub(crate) struct SnapshotMutationContext {
+    pub(crate) change_category: String,
+    pub(crate) change_summary: String,
+    pub(crate) changed_fields: Vec<String>,
+    pub(crate) changed_fields_override: bool,
+    pub(crate) restored_from_version: Option<String>,
 }
 
 /// Secret-free access status.
@@ -550,11 +571,12 @@ type AuthenticatedVaultParts<'a> = (
 /// Shared credential service. Concrete cryptography/filesystem/storage are
 /// injected by bootstrap; feature logic never constructs infrastructure.
 pub(crate) struct CredentialService {
-    crypto: Arc<dyn CryptoPrimitives>,
-    fs: Arc<dyn ProtectedFileSystemPort>,
-    stores: Arc<dyn DatabaseStoreFactoryPort>,
-    clock: Arc<dyn Clock>,
-    state: Mutex<Option<UnlockedState>>,
+    pub(crate) crypto: Arc<dyn CryptoPrimitives>,
+    pub(crate) fs: Arc<dyn ProtectedFileSystemPort>,
+    pub(crate) stores: Arc<dyn DatabaseStoreFactoryPort>,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) locking: Arc<dyn LockPort>,
+    pub(crate) state: Mutex<Option<UnlockedState>>,
     clipboard: Mutex<Option<Arc<dyn ClipboardPort>>>,
     deferred: DeferredFeatureService,
 }
@@ -566,12 +588,14 @@ impl CredentialService {
         fs: Arc<dyn ProtectedFileSystemPort>,
         stores: Arc<dyn DatabaseStoreFactoryPort>,
         clock: Arc<dyn Clock>,
+        locking: Arc<dyn LockPort>,
     ) -> Self {
         Self {
             crypto,
             fs,
             stores,
             clock,
+            locking,
             state: Mutex::new(None),
             clipboard: Mutex::new(None),
             deferred: DeferredFeatureService::new(FeatureArea::Credential),
@@ -586,7 +610,7 @@ impl CredentialService {
         }
     }
 
-    fn open_store<'a>(
+    pub(crate) fn open_store<'a>(
         &'a self,
         routing: &'a StorageRouting,
     ) -> Result<Box<dyn DatabaseStorePort + 'a>, CredentialError> {
@@ -613,6 +637,145 @@ impl CredentialService {
                 )
                 .map_err(CredentialError::from_store),
         }
+    }
+
+    /// Opens storage without borrowing the routing secret beyond this call. The
+    /// returned file store may borrow the composed filesystem/self, but never
+    /// the unlock-state mutex guard. Mongo construction copies what it needs
+    /// into the client and does not retain the URI reference.
+    pub(crate) fn open_store_independent(
+        &self,
+        routing: &StorageRouting,
+    ) -> Result<Box<dyn DatabaseStorePort + '_>, CredentialError> {
+        match routing {
+            StorageRouting::File { data_file } => {
+                let path =
+                    ProtectedPathBuf::new(data_file).map_err(|_| CredentialError::Storage)?;
+                Ok(self.stores.file_store(self.fs.as_ref(), path))
+            }
+            StorageRouting::MongoDb {
+                uri,
+                database,
+                database_collection,
+                vault_collection,
+                allow_insecure_transport,
+            } => self
+                .stores
+                .mongo_store(
+                    uri.expose_secret(),
+                    database,
+                    database_collection,
+                    vault_collection,
+                    *allow_insecure_transport,
+                )
+                .map_err(CredentialError::from_store),
+        }
+    }
+
+    /// Acquires the local transition lock that must span a revisioned storage
+    /// commit and its revision-anchor/bootstrap publication. File backends key
+    /// the lock to the encrypted container so onboarding and runtime mutations
+    /// rendezvous on the same artifact. MongoDB commits are transaction-capable
+    /// server-side, so the local anchor/key-file path is the shared rendezvous.
+    pub(crate) fn acquire_revision_transition_lock(
+        &self,
+        routing: &StorageRouting,
+        key_file: &str,
+    ) -> Result<Box<dyn LockGuard>, CredentialError> {
+        let path_text = match routing {
+            StorageRouting::File { data_file } => format!("{data_file}.transition.lock"),
+            StorageRouting::MongoDb { .. } => {
+                format!("{key_file}.database-anchor.transition.lock")
+            }
+        };
+        let path = ProtectedPathBuf::new(path_text).map_err(|_| CredentialError::Storage)?;
+        let metadata = format!(
+            "{{\"ownerPid\":{},\"purpose\":\"database-revision-transition\"}}\n",
+            std::process::id()
+        );
+        self.locking
+            .try_acquire(&path, metadata.as_bytes())
+            .map_err(|error| match error.kind() {
+                ProtectionErrorKind::Busy | ProtectionErrorKind::Exists => {
+                    CredentialError::Conflict
+                }
+                _ => CredentialError::Storage,
+            })
+    }
+
+    fn acquire_profile_revision_transition_lock(
+        &self,
+        profile: &ProfileEntry,
+    ) -> Result<Box<dyn LockGuard>, CredentialError> {
+        let path_text = match &profile.storage {
+            ProfileStorage::File { data_file } => format!("{data_file}.transition.lock"),
+            ProfileStorage::MongoDb { .. } => {
+                format!("{}.database-anchor.transition.lock", profile.key_file)
+            }
+        };
+        let path = ProtectedPathBuf::new(path_text).map_err(|_| CredentialError::Storage)?;
+        let metadata = format!(
+            "{{\"ownerPid\":{},\"purpose\":\"database-revision-transition\"}}\n",
+            std::process::id()
+        );
+        self.locking
+            .try_acquire(&path, metadata.as_bytes())
+            .map_err(|error| match error.kind() {
+                ProtectionErrorKind::Busy | ProtectionErrorKind::Exists => {
+                    CredentialError::Conflict
+                }
+                _ => CredentialError::Storage,
+            })
+    }
+
+    /// Re-reads the authenticated database state after a committed mutation
+    /// and publishes the matching local revision anchor. Failure means the
+    /// store mutation may already be committed; callers must invalidate the
+    /// runtime context and report ambiguity rather than implying rollback.
+    pub(crate) fn publish_anchor_after_commit(
+        &self,
+        state: &UnlockedState,
+        store: &mut Box<dyn DatabaseStorePort + '_>,
+    ) -> Result<(), CredentialError> {
+        let database = store
+            .read_database(&state.database_id)
+            .map_err(CredentialError::from_store)?
+            .ok_or(CredentialError::Authentication)?;
+        let vaults = store
+            .list_vaults(&database.id)
+            .map_err(CredentialError::from_store)?;
+        let observed =
+            observed_anchor_metadata(&database, &vaults).map_err(|_| CredentialError::Malformed)?;
+        publish_current_anchor(
+            self.crypto.as_ref(),
+            self.fs.as_ref(),
+            &state.key_file,
+            &state.database_root,
+            &observed,
+        )
+        .map_err(|_| CredentialError::StorageAmbiguous)
+    }
+
+    /// Verifies that the trusted local anchor exactly matches the currently
+    /// authenticated database state. Missing, stale, forked, or regressed
+    /// anchors fail closed.
+    pub(crate) fn verify_anchor_for_state(
+        &self,
+        key_file: &str,
+        database: &DatabaseDocument,
+        vaults: &[VaultDocument],
+        database_root: &[u8; KEY_BYTES],
+    ) -> Result<(), CredentialError> {
+        let observed =
+            observed_anchor_metadata(database, vaults).map_err(|_| CredentialError::Malformed)?;
+        verify_current_anchor_exact(
+            self.crypto.as_ref(),
+            self.fs.as_ref(),
+            key_file,
+            database_root,
+            &observed,
+        )
+        .map_err(|_| CredentialError::Authentication)
     }
 
     fn open_profile_store(
@@ -666,10 +829,166 @@ impl CredentialService {
         }
     }
 
+    /// Reconciles trusted revision-anchor state for owner keys and consumes
+    /// the one-time bootstrap embedded in a version-2 local-share key. An
+    /// existing invalid anchor is never overwritten by bootstrap material;
+    /// bootstrap healing is create-only and requires exact equality with the
+    /// fully authenticated observed database state.
+    #[allow(clippy::too_many_arguments)] // Authenticated bootstrap reconciliation needs the store, key, anchor, and secret context together.
+    fn reconcile_key_file_anchor(
+        &self,
+        profile: &ProfileEntry,
+        store: &mut Box<dyn DatabaseStorePort + '_>,
+        opened_key: &crate::modules::database::keyfile::OpenedKeyFile,
+        database: &DatabaseDocument,
+        vaults: &[VaultDocument],
+        database_root: &[u8; KEY_BYTES],
+        passphrase: &SecretString,
+    ) -> Result<(), CredentialError> {
+        // Read-only owner/share verification does not need to exclude concurrent
+        // readers: any mutation that wins the race changes the anchor and fails
+        // exact verification closed. The transition lock is required only when
+        // unconsumed bootstrap material may heal an anchor or be rewritten away.
+        let transition_lock = if matches!(
+            &opened_key.payload_kind,
+            KeyFilePayloadKind::LocalShare { bootstrap: Some(_) }
+        ) {
+            Some(self.acquire_profile_revision_transition_lock(profile)?)
+        } else {
+            None
+        };
+        let observed =
+            observed_anchor_metadata(database, vaults).map_err(|_| CredentialError::Malformed)?;
+        if transition_lock.is_some() {
+            // The first storage snapshot was necessarily taken before lock
+            // acquisition. Refresh it inside the serialized section and require
+            // bit-exact logical equality; otherwise a mutation won the race and
+            // bootstrap snapshot acceptance must fail closed.
+            let fresh_database = store
+                .read_database(&database.id)
+                .map_err(CredentialError::from_store)?
+                .ok_or(CredentialError::Authentication)?;
+            let fresh_vaults = store
+                .list_vaults(&database.id)
+                .map_err(CredentialError::from_store)?;
+            let fresh_observed = observed_anchor_metadata(&fresh_database, &fresh_vaults)
+                .map_err(|_| CredentialError::Malformed)?;
+            if !same_anchor_metadata(&fresh_observed, &observed) {
+                return Err(CredentialError::Authentication);
+            }
+        }
+        let anchor_path_text = format!("{}.database-anchor", profile.key_file);
+        let anchor_path = ProtectedPathBuf::new(&anchor_path_text)
+            .map_err(|_| CredentialError::Authentication)?;
+        let anchor_read = self.fs.read_owner_only_file(
+            &anchor_path,
+            crate::modules::database::documents::REVISION_ANCHOR_MAX_BYTES,
+        );
+        match (&opened_key.payload_kind, anchor_read) {
+            (KeyFilePayloadKind::Owner, Ok(bytes)) => {
+                let trusted =
+                    crate::modules::database::anchor::verify_anchor_file_against_observed(
+                        self.crypto.as_ref(),
+                        database_root,
+                        &bytes,
+                        &observed,
+                        true,
+                    )
+                    .map_err(|_| CredentialError::Authentication)?;
+                if !same_anchor_metadata(&trusted, &observed) {
+                    return Err(CredentialError::Authentication);
+                }
+            }
+            (KeyFilePayloadKind::LocalShare { bootstrap }, Ok(bytes)) => {
+                let trusted =
+                    crate::modules::database::anchor::verify_anchor_file_against_observed(
+                        self.crypto.as_ref(),
+                        database_root,
+                        &bytes,
+                        &observed,
+                        true,
+                    )
+                    .map_err(|_| CredentialError::Authentication)?;
+                if !same_anchor_metadata(&trusted, &observed) {
+                    return Err(CredentialError::Authentication);
+                }
+                if bootstrap.is_some() {
+                    self.consume_local_share_bootstrap(profile, opened_key, passphrase)?;
+                }
+            }
+            (KeyFilePayloadKind::LocalShare { bootstrap }, Err(read_error))
+                if read_error.kind() == ProtectionErrorKind::NotFound =>
+            {
+                let Some(bootstrap) = bootstrap else {
+                    return Err(CredentialError::Authentication);
+                };
+                let logical = logical_anchor_from_bootstrap(bootstrap)
+                    .map_err(|_| CredentialError::Authentication)?;
+                if !same_anchor_metadata(&logical, &observed) {
+                    return Err(CredentialError::Authentication);
+                }
+                publish_current_anchor(
+                    self.crypto.as_ref(),
+                    self.fs.as_ref(),
+                    &profile.key_file,
+                    database_root,
+                    &observed,
+                )
+                .map_err(|_| CredentialError::Authentication)?;
+                self.consume_local_share_bootstrap(profile, opened_key, passphrase)?;
+            }
+            (KeyFilePayloadKind::Owner | KeyFilePayloadKind::LocalShare { .. }, Err(_)) => {
+                return Err(CredentialError::Authentication);
+            }
+        }
+        self.verify_anchor_for_state(&profile.key_file, database, vaults, database_root)
+    }
+
+    fn consume_local_share_bootstrap(
+        &self,
+        profile: &ProfileEntry,
+        opened_key: &crate::modules::database::keyfile::OpenedKeyFile,
+        passphrase: &SecretString,
+    ) -> Result<(), CredentialError> {
+        let serialized = serialize_local_share_key_file(
+            self.crypto.as_ref(),
+            opened_key.portable_key.expose_secret(),
+            &opened_key.database_id,
+            &opened_key.key_slot_id,
+            passphrase.expose_secret().as_bytes(),
+            None,
+        )
+        .map_err(|_| CredentialError::Crypto)?;
+        let key_path = ProtectedPathBuf::new(&profile.key_file)
+            .map_err(|_| CredentialError::Authentication)?;
+        self.fs
+            .replace_owner_only_file(&key_path, &serialized)
+            .map_err(|_| CredentialError::Authentication)?;
+        let readback = self
+            .fs
+            .read_owner_only_file(&key_path, KEYFILE_MAX_BYTES)
+            .map_err(|_| CredentialError::Authentication)?;
+        let consumed = open_key_file_rich(
+            self.crypto.as_ref(),
+            &readback,
+            passphrase.expose_secret().as_bytes(),
+        )
+        .map_err(|_| CredentialError::Authentication)?;
+        if matches!(
+            consumed.payload_kind,
+            KeyFilePayloadKind::LocalShare { bootstrap: None }
+        ) {
+            Ok(())
+        } else {
+            Err(CredentialError::Authentication)
+        }
+    }
+
     /// Unlocks owner access for this invocation-scoped service instance.
+    #[allow(clippy::too_many_lines)] // Sequential unlock stages keep fail-closed authentication ordering explicit.
     pub(crate) fn unlock(&self, request: &UnlockRequest) -> Result<AccessStatus, CredentialError> {
         validate_builtin_templates()?;
-        if !(16..=1_048_576).contains(&request.passphrase.expose_secret().len()) {
+        if request.passphrase.expose_secret().len() > 1_048_576 {
             return Err(CredentialError::Authentication);
         }
         let registry_file =
@@ -685,12 +1004,14 @@ impl CredentialService {
             .fs
             .read_owner_only_file(&key_path, KEYFILE_MAX_BYTES)
             .map_err(|_| CredentialError::Authentication)?;
-        let (portable_key, key_database_id, key_slot_id) = open_key_file(
+        let opened_key = open_key_file_rich(
             self.crypto.as_ref(),
             &key_bytes,
             request.passphrase.expose_secret().as_bytes(),
         )
         .map_err(|_| CredentialError::Authentication)?;
+        let key_database_id = opened_key.database_id.clone();
+        let key_slot_id = opened_key.key_slot_id.clone();
         if key_database_id
             != profile
                 .database_id
@@ -714,7 +1035,7 @@ impl CredentialService {
         let root = verify_owner_slot(
             self.crypto.as_ref(),
             &database,
-            portable_key.expose_secret(),
+            opened_key.portable_key.expose_secret(),
         )
         .map_err(|_| CredentialError::Authentication)?;
         if root.len() != KEY_BYTES {
@@ -746,6 +1067,15 @@ impl CredentialService {
         let (vault_root, plaintext) =
             verify_and_open_vault(self.crypto.as_ref(), &database, &vault, &database_root)
                 .map_err(|_| CredentialError::Authentication)?;
+        self.reconcile_key_file_anchor(
+            &profile,
+            &mut store,
+            &opened_key,
+            &database,
+            &vaults,
+            &database_root,
+            &request.passphrase,
+        )?;
         let payload_json: Value = serde_json::from_slice(plaintext.expose_secret())
             .map_err(|_| CredentialError::Malformed)?;
         parse_structured_payload(&payload_json)?;
@@ -755,9 +1085,11 @@ impl CredentialService {
             profile_id: profile.id.clone(),
             database_id: database.id.clone(),
             vault_id: vault.id.clone(),
+            key_file: profile.key_file.clone(),
             database_root,
             vault_root,
             routing,
+            config_dir: request.config_dir.clone(),
         });
         drop(guard);
         self.status()
@@ -789,7 +1121,7 @@ impl CredentialService {
         })
     }
 
-    fn assert_vault_scope(
+    pub(crate) fn assert_vault_scope(
         state: &UnlockedState,
         requested: Option<&str>,
     ) -> Result<(), CredentialError> {
@@ -927,7 +1259,7 @@ impl CredentialService {
         })
     }
 
-    fn group_for_item<'a>(
+    pub(crate) fn group_for_item<'a>(
         payload: &'a StructuredVaultPayload,
         item: &LegacyItem,
     ) -> Result<&'a crate::modules::credential::legacy::LegacyGroup, CredentialError> {
@@ -1103,11 +1435,26 @@ impl CredentialService {
             &dyn CryptoPrimitives,
         ) -> Result<T, CredentialError>,
     ) -> Result<(T, u64), CredentialError> {
+        self.mutate_with_snapshot_context(requested_vault, None, operation)
+    }
+
+    pub(crate) fn mutate_with_snapshot_context<T>(
+        &self,
+        requested_vault: Option<&str>,
+        snapshot_context: Option<&SnapshotMutationContext>,
+        operation: impl FnOnce(
+            &mut StructuredVaultPayload,
+            &str,
+            &dyn CryptoPrimitives,
+        ) -> Result<T, CredentialError>,
+    ) -> Result<(T, u64), CredentialError> {
         let mut guard = self.state.lock().map_err(|_| CredentialError::Internal)?;
         let Some(state) = guard.as_mut() else {
             return Err(CredentialError::Locked);
         };
         Self::assert_vault_scope(state, requested_vault)?;
+        let _transition_lock =
+            self.acquire_revision_transition_lock(&state.routing, &state.key_file)?;
         let (mut store, database, vault, mut payload, vault_root) =
             self.authenticated_payload(state)?;
         let before = Zeroizing::new(
@@ -1115,8 +1462,16 @@ impl CredentialService {
                 .map_err(|_| CredentialError::Malformed)?
                 .into_bytes(),
         );
+        let before_snapshot_payload = payload.clone();
         let timestamp = now_string(self.clock.as_ref());
         let output = operation(&mut payload, &timestamp, self.crypto.as_ref())?;
+        crate::modules::credential::history::record_automatic_snapshots(
+            &before_snapshot_payload,
+            &mut payload,
+            &timestamp,
+            self.crypto.as_ref(),
+            snapshot_context,
+        )?;
         validate_structured_payload(&payload)?;
         let next_revision = vault
             .revision
@@ -1144,12 +1499,18 @@ impl CredentialService {
             updated_at,
         )?;
         let update_result = store.update_vault(&updated_vault, vault.revision);
-        drop(store);
         if let Err(error) = update_result {
+            drop(store);
             if error == StoreError::Ambiguous {
                 *guard = None;
             }
             return Err(CredentialError::from_store(error));
+        }
+        let anchor_result = self.publish_anchor_after_commit(state, &mut store);
+        drop(store);
+        if anchor_result.is_err() {
+            *guard = None;
+            return Err(CredentialError::StorageAmbiguous);
         }
         Ok((output, next_revision))
     }
@@ -2882,4 +3243,12 @@ impl FeatureService for CredentialService {
     ) -> Result<CommandOutcome, AppError> {
         self.execute_operation(invocation, context)
     }
+}
+
+/// Narrow crate-visible wrapper used only by the authenticated history engine.
+pub(crate) fn reveal_value_public(
+    definition: &LegacyFieldDefinition,
+    value: &Value,
+) -> Result<RevealedFieldValue, CredentialError> {
+    reveal_value(definition, value)
 }

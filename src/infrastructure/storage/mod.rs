@@ -103,6 +103,7 @@ impl DatabaseStorePort for FileDatabaseStore<'_> {
         expected_revision: u64,
         vault: &VaultDocument,
     ) -> Result<(), StoreError> {
+        let _mutation_lock = self.acquire_mutation_lock()?;
         let mut container = self.read_container()?.ok_or(StoreError::Invalid)?;
         if container.database.revision != expected_revision
             || database.revision != expected_revision + 1
@@ -126,6 +127,7 @@ impl DatabaseStorePort for FileDatabaseStore<'_> {
         database: &DatabaseDocument,
         expected_revision: u64,
     ) -> Result<(), StoreError> {
+        let _mutation_lock = self.acquire_mutation_lock()?;
         let mut container = self.read_container()?.ok_or(StoreError::Invalid)?;
         if container.database.id != database.id
             || container.database.revision != expected_revision
@@ -184,6 +186,34 @@ impl DatabaseStorePort for FileDatabaseStore<'_> {
             return Err(StoreError::Conflict);
         }
         *existing = vault.clone();
+        self.write_container(&container, false)
+    }
+
+    fn delete_vault_transactional(
+        &mut self,
+        database: &DatabaseDocument,
+        expected_database_revision: u64,
+        vault_id: &str,
+        expected_vault_revision: u64,
+    ) -> Result<(), StoreError> {
+        let _mutation_lock = self.acquire_mutation_lock()?;
+        let mut container = self.read_container()?.ok_or(StoreError::Invalid)?;
+        if container.database.id != database.id
+            || container.database.revision != expected_database_revision
+            || database.revision != expected_database_revision + 1
+        {
+            return Err(StoreError::Conflict);
+        }
+        let position = container
+            .vaults
+            .iter()
+            .position(|vault| vault.database_id == database.id && vault.id == vault_id)
+            .ok_or(StoreError::Conflict)?;
+        if container.vaults[position].revision != expected_vault_revision {
+            return Err(StoreError::Conflict);
+        }
+        container.vaults.remove(position);
+        container.database = database.clone();
         self.write_container(&container, false)
     }
 
@@ -516,6 +546,73 @@ impl DatabaseStorePort for MongoDatabaseStore {
             return Err(StoreError::Conflict);
         }
         Ok(())
+    }
+
+    fn delete_vault_transactional(
+        &mut self,
+        database: &DatabaseDocument,
+        expected_database_revision: u64,
+        vault_id: &str,
+        expected_vault_revision: u64,
+    ) -> Result<(), StoreError> {
+        use mongodb::bson::doc;
+        use mongodb::options::{ReadConcern, WriteConcern};
+        let mut session = self
+            .client
+            .start_session()
+            .run()
+            .map_err(|error| map_error(&error))?;
+        session
+            .start_transaction()
+            .read_concern(ReadConcern::snapshot())
+            .write_concern(
+                WriteConcern::builder()
+                    .w(mongodb::options::Acknowledgment::Majority)
+                    .journal(true)
+                    .build(),
+            )
+            .run()
+            .map_err(|_| StoreError::Unsupported)?;
+        let result = (|| -> Result<(), StoreError> {
+            let mut db_document = bson_document(&database_document_to_json(database))?;
+            db_document.insert("_id", database.id.clone());
+            let updated = self
+                .databases()
+                .update_one(
+                    doc! { "_id": database.id.clone(), "revision": i64::try_from(expected_database_revision).map_err(|_| StoreError::Invalid)? },
+                    doc! { "$set": db_document },
+                )
+                .session(&mut session)
+                .run()
+                .map_err(|error| map_error(&error))?;
+            if updated.matched_count != 1 {
+                return Err(StoreError::Conflict);
+            }
+            let deleted = self
+                .vaults()
+                .delete_one(doc! {
+                    "_id": format!("{}:{}", database.id, vault_id),
+                    "databaseId": database.id.clone(),
+                    "revision": i64::try_from(expected_vault_revision).map_err(|_| StoreError::Invalid)?,
+                })
+                .session(&mut session)
+                .run()
+                .map_err(|error| map_error(&error))?;
+            if deleted.deleted_count != 1 {
+                return Err(StoreError::Conflict);
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => session
+                .commit_transaction()
+                .run()
+                .map_err(|_| StoreError::Ambiguous),
+            Err(error) => {
+                let _ = session.abort_transaction().run();
+                Err(error)
+            }
+        }
     }
 
     fn list_vaults(&mut self, database_id: &str) -> Result<Vec<VaultDocument>, StoreError> {

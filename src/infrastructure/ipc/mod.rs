@@ -5,7 +5,10 @@
 //! protected byte ownership and exact authorization context.
 
 pub mod credential;
+pub mod key;
 pub mod organization;
+pub mod security;
+pub mod storage;
 pub mod tauri;
 
 #[cfg(test)]

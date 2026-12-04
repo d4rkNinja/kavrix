@@ -191,9 +191,16 @@ impl LocalLocking {
         file.seek(std::io::SeekFrom::Start(0))
             .and_then(|_| file.read_to_end(&mut bytes))
             .map_err(|e| io_failed("reading lock", &e))?;
-        let pid = lock_holder_pid(&bytes).ok_or_else(busy)?;
-        if pid_is_alive(pid) {
-            return Err(busy());
+        // Metadata is written and synced before a guard is returned. Therefore
+        // a zero-length lock whose flock was free cannot belong to a live
+        // owner; it is the crash window between create_new and metadata write.
+        // Nonempty malformed/foreign metadata remains busy rather than being
+        // deleted because its provenance cannot be proven.
+        if !bytes.is_empty() {
+            let pid = lock_holder_pid(&bytes).ok_or_else(busy)?;
+            if pid_is_alive(pid) {
+                return Err(busy());
+            }
         }
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
@@ -324,6 +331,20 @@ mod tests {
         drop(guard);
         let reacquired = locking.try_acquire(&path, metadata.as_bytes());
         assert!(reacquired.is_ok(), "lock must be acquirable after drop");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn zero_length_crash_window_lock_is_adopted() {
+        let dir = test_dir("empty-crash-window");
+        let locking = LocalLocking::new();
+        let path = ProtectedPathBuf::new(dir.join("store.lock")).expect("path");
+        std::fs::write(path.as_path(), b"").expect("plant empty lock");
+        let metadata = format!("{{\"ownerPid\":{}}}", std::process::id());
+        let guard = locking
+            .try_acquire(&path, metadata.as_bytes())
+            .expect("empty pre-metadata crash artifact must be adoptable");
+        drop(guard);
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 

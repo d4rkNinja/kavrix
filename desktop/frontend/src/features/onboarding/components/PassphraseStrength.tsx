@@ -46,7 +46,7 @@ export function PassphraseStrength({
         <div className="mt-3 flex flex-col gap-2" role="status">
           <Skeleton className="h-2 w-full motion-reduce:animate-none" />
           <span className="text-xs text-muted-foreground">
-            Waiting for backend validation…
+            Checking passphrase…
           </span>
         </div>
       ) : strength !== null ? (
@@ -80,7 +80,7 @@ export function PassphraseStrength({
         </div>
       ) : status === "invalid" && authoritative ? (
         <p className="mt-2 text-xs leading-5 text-muted-foreground" role="status">
-          The backend rejected this passphrase. Strength details were not returned;
+          This passphrase is invalid. Strength details were not returned;
           resolve the inline validation feedback.
         </p>
       ) : status === "invalid" ? (
@@ -98,7 +98,7 @@ export function PassphraseStrength({
         </p>
       ) : (
         <p className="mt-2 text-xs leading-5 text-muted-foreground">
-          Strength feedback appears here after backend validation.
+          Strength feedback appears here after validation.
         </p>
       )}
     </section>

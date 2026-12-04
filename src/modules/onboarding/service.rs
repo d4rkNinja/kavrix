@@ -829,7 +829,7 @@ pub struct OnboardingEngine<'a> {
     pub clock: &'a dyn crate::core::types::time::Clock,
 }
 
-fn validate_identifier(value: &str, field: &str) -> Result<(), OnboardingError> {
+pub(crate) fn validate_identifier(value: &str, field: &str) -> Result<(), OnboardingError> {
     if value.is_empty() || value.len() > 128 {
         return Err(validation(format!("{field} must be 1-128 characters")));
     }
@@ -846,11 +846,17 @@ fn validate_identifier(value: &str, field: &str) -> Result<(), OnboardingError> 
     Ok(())
 }
 
-fn validate_passphrase(passphrase: &SecretString, field: &str) -> Result<(), OnboardingError> {
+fn validate_passphrase(
+    passphrase: &SecretString,
+    field: &str,
+    minimum_bytes: usize,
+) -> Result<(), OnboardingError> {
     let text = passphrase.expose_secret();
     let bytes = text.as_bytes();
-    if bytes.len() < 16 {
-        return Err(validation(format!("{field} must be at least 16 bytes")));
+    if bytes.len() < minimum_bytes {
+        return Err(validation(format!(
+            "{field} must be at least {minimum_bytes} bytes"
+        )));
     }
     if bytes.len() > 1_048_576 {
         return Err(validation(format!("{field} exceeds the maximum length")));
@@ -878,7 +884,11 @@ fn validate_label(value: &str, field: &str) -> Result<(), OnboardingError> {
     Ok(())
 }
 
-fn validate_mongo_name(value: &str, field: &str, max: usize) -> Result<(), OnboardingError> {
+pub(crate) fn validate_mongo_name(
+    value: &str,
+    field: &str,
+    max: usize,
+) -> Result<(), OnboardingError> {
     if value.is_empty() || value.len() > max {
         return Err(validation(format!("{field} must be 1-{max} characters")));
     }
@@ -902,7 +912,9 @@ fn recovery_anchor_path_for(recovery_file: &str) -> String {
 }
 
 fn lock_path_for(data_file: &str) -> String {
-    format!("{data_file}.lock")
+    // Initialization holds the transition-level lock for the whole multi-step
+    // storage/anchor sequence. Individual store mutations use `<data>.lock`.
+    format!("{data_file}.transition.lock")
 }
 
 impl OnboardingEngine<'_> {
@@ -936,8 +948,8 @@ impl OnboardingEngine<'_> {
 
     /// Validates the full initialization request without side effects.
     fn validate_passphrase_inputs(request: &InitializationRequest) -> Result<(), OnboardingError> {
-        validate_passphrase(&request.master_passphrase, "master passphrase")?;
-        validate_passphrase(&request.recovery_passphrase, "recovery passphrase")?;
+        validate_passphrase(&request.master_passphrase, "master passphrase", 8)?;
+        validate_passphrase(&request.recovery_passphrase, "recovery passphrase", 16)?;
         if request.master_passphrase.expose_secret()
             != request.master_passphrase_confirmation.expose_secret()
         {
@@ -1053,7 +1065,8 @@ impl OnboardingEngine<'_> {
         ];
         if let StorageSelection::File { data_file } = &request.storage {
             artifact_paths.push(("data file", data_file.clone()));
-            artifact_paths.push(("data lock", lock_path_for(data_file)));
+            artifact_paths.push(("data mutation lock", format!("{data_file}.lock")));
+            artifact_paths.push(("data transition lock", lock_path_for(data_file)));
         }
         if let Ok(registry) = self.registry_path(request.config_dir.as_deref()) {
             let operational = self
@@ -1217,7 +1230,7 @@ impl OnboardingEngine<'_> {
         &self,
         passphrase: &SecretString,
     ) -> Result<(), OnboardingError> {
-        validate_passphrase(passphrase, "master passphrase")
+        validate_passphrase(passphrase, "master passphrase", 8)
     }
 
     /// Validates a passphrase and its confirmation without side effects.
@@ -1232,7 +1245,7 @@ impl OnboardingEngine<'_> {
         } else {
             "master passphrase"
         };
-        validate_passphrase(passphrase, field)?;
+        validate_passphrase(passphrase, field, if recovery { 16 } else { 8 })?;
         if passphrase.expose_secret() != confirmation.expose_secret() {
             return Err(validation(format!("{field} confirmation does not match")));
         }
@@ -1248,7 +1261,7 @@ impl OnboardingEngine<'_> {
         recovery: &SecretString,
         master: &SecretString,
     ) -> Result<(), OnboardingError> {
-        validate_passphrase(recovery, "recovery passphrase")?;
+        validate_passphrase(recovery, "recovery passphrase", 16)?;
         if recovery.expose_secret() == master.expose_secret() {
             return Err(validation("master and recovery passphrases must differ"));
         }
@@ -1722,15 +1735,39 @@ impl OnboardingEngine<'_> {
         })
     }
 
-    /// Full initialization. Ordered exactly as the contract requires:
-    /// validate, lock, keys, owner key file, database, vault, recovery,
-    /// read-back verification, registry publication, profile selection.
-    #[allow(clippy::too_many_lines)]
+    /// Full first-installation initialization. Ordered exactly as the contract
+    /// requires: validate, lock, keys, owner key file, database, vault,
+    /// recovery, read-back verification, registry publication, profile
+    /// selection. It refuses to proceed when any profile is already registered.
     pub fn onboarding_initialize(
         &self,
         request: &InitializationRequest,
         cancellation: &dyn CancellationToken,
         progress: Option<&mut ProgressSink>,
+    ) -> Result<InitializationReceipt, OnboardingError> {
+        self.onboarding_initialize_inner(request, cancellation, progress, false)
+    }
+
+    /// Initializes one additional database/profile while preserving existing
+    /// registry entries. This is the profile-management reuse entry point; it
+    /// remains a complete onboarding initialization rather than a reduced or
+    /// bypassed variant.
+    pub fn onboarding_initialize_additional_profile(
+        &self,
+        request: &InitializationRequest,
+        cancellation: &dyn CancellationToken,
+        progress: Option<&mut ProgressSink>,
+    ) -> Result<InitializationReceipt, OnboardingError> {
+        self.onboarding_initialize_inner(request, cancellation, progress, true)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn onboarding_initialize_inner(
+        &self,
+        request: &InitializationRequest,
+        cancellation: &dyn CancellationToken,
+        progress: Option<&mut ProgressSink>,
+        additional_profile: bool,
     ) -> Result<InitializationReceipt, OnboardingError> {
         let mut sequence = 0u32;
         let mut emit = |stage: &'static str, progress: &mut Option<&mut ProgressSink>| {
@@ -1795,7 +1832,21 @@ impl OnboardingEngine<'_> {
         // cross-interface lock and before any artifact creation. Onboarding is
         // initial setup, not a profile-management mutation operation.
         let initial_registry = self.read_registry(&registry_path)?;
-        if !initial_registry.profiles.is_empty() {
+        let requested_profile_id = request
+            .profile_id
+            .clone()
+            .unwrap_or_else(|| "default".into());
+        if initial_registry
+            .profiles
+            .iter()
+            .any(|profile| profile.id == requested_profile_id)
+        {
+            return Err(onb_error(
+                FailureCategory::ExistingInstallation,
+                "profile id is already registered",
+            ));
+        }
+        if !additional_profile && !initial_registry.profiles.is_empty() {
             return Err(onb_error(
                 FailureCategory::ExistingInstallation,
                 "Kavrix is already configured; initialization will not overwrite it",
@@ -2304,9 +2355,34 @@ impl OnboardingEngine<'_> {
             .profile_id
             .clone()
             .unwrap_or_else(|| "default".into());
+        let registry_lock_path =
+            self.protected(&format!("{}.lock", registry_path.as_path().display()))?;
+        let registry_lock_metadata = format!(
+            "{{\"ownerPid\":{},\"purpose\":\"profile-registry-onboarding\"}}\n",
+            std::process::id()
+        );
+        let _registry_mutation_lock = self
+            .locking
+            .try_acquire(&registry_lock_path, registry_lock_metadata.as_bytes())
+            .map_err(|_| {
+                onb_error(
+                    FailureCategory::Conflict,
+                    "profile registry mutation is locked",
+                )
+            })?;
         let publication = (|| -> Result<(), OnboardingError> {
             let mut registry = self.read_registry(&registry_path)?;
-            if !registry.profiles.is_empty() {
+            if registry
+                .profiles
+                .iter()
+                .any(|profile| profile.id == profile_id)
+            {
+                return Err(onb_error(
+                    FailureCategory::ExistingInstallation,
+                    "profile registry changed during initialization; refusing to replace existing configuration",
+                ));
+            }
+            if !additional_profile && !registry.profiles.is_empty() {
                 return Err(onb_error(
                     FailureCategory::ExistingInstallation,
                     "profile registry changed during initialization; refusing to replace existing configuration",
@@ -2336,11 +2412,26 @@ impl OnboardingEngine<'_> {
             });
             registry.current = Some(profile_id.clone());
             let bytes = registry_to_bytes(&registry);
-            self.fs
-                .create_owner_only_file(&registry_path, &bytes)
-                .map_err(|_| {
-                    onb_error(FailureCategory::Ambiguous, "registry publication conflict")
-                })?;
+            match self.fs.inspect_path(&registry_path) {
+                Ok(PathOccupant::Vacant) => self
+                    .fs
+                    .create_owner_only_file(&registry_path, &bytes)
+                    .map_err(|_| {
+                        onb_error(FailureCategory::Ambiguous, "registry publication conflict")
+                    })?,
+                Ok(PathOccupant::ProtectedFile { .. }) => self
+                    .fs
+                    .replace_owner_only_file(&registry_path, &bytes)
+                    .map_err(|_| {
+                        onb_error(FailureCategory::Ambiguous, "registry publication conflict")
+                    })?,
+                _ => {
+                    return Err(onb_error(
+                        FailureCategory::UnsafeDestination,
+                        "profile registry path is unsafe",
+                    ));
+                }
+            }
             Ok(())
         })();
         // Publication failure is post-mutation: the datastore is fully

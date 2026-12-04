@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Database, FolderOpen, LoaderCircle, TriangleAlert } from "lucide-react"
+import { Database, LoaderCircle, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -18,7 +18,7 @@ import {
   unmappedIssues,
 } from "../contracts/validation"
 import { describedBy } from "@/lib/utils"
-import { OnboardingTooltip } from "../components/OnboardingTooltip"
+import { ArtifactPathField } from "../components/ArtifactPathField"
 import { SecretInput } from "../components/SecretInput"
 import { StorageSelector } from "../components/StorageSelector"
 
@@ -93,56 +93,18 @@ export function StorageStep({
       />
 
       {draft.storageType === "local" ? (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-1">
-            <Label htmlFor="storage-data-file">Encrypted container file</Label>
-            <OnboardingTooltip
-              label="About the encrypted container file"
-              content="A single protected file that will hold the encrypted database on this device. It is created during initialization, not when you choose the path."
-            />
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              id="storage-data-file"
-              value={draft.localDataFile}
-              onChange={(event) =>
-                onDraftChange({ localDataFile: event.target.value })
-              }
-              placeholder="/path/to/kavrix/container.kvx"
-              disabled={disabled}
-              aria-invalid={dataFileIssue ? true : undefined}
-              aria-describedby={describedBy(
-                "storage-data-file-help",
-                dataFileIssue ? "storage-data-file-error" : null,
-              )}
-              autoComplete="off"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => {
-                void chooseDataFile()
-              }}
-            >
-              <FolderOpen aria-hidden="true" />
-              Choose file
-            </Button>
-          </div>
-          <FieldDescription id="storage-data-file-help">
-            Choose a destination for a new protected file. Kavrix checks
-            ownership, permissions, and conflicts before creation — nothing is
-            written until initialization.
-          </FieldDescription>
-          {dataFileIssue ? (
-            <FieldError id="storage-data-file-error">{dataFileIssue.message}</FieldError>
-          ) : null}
-          {pickerMessage ? (
-            <p className="text-sm text-muted-foreground" role="status">
-              {pickerMessage}
-            </p>
-          ) : null}
-        </div>
+        <ArtifactPathField
+          inputId="storage-data-file"
+          label="Encrypted container file"
+          tooltipContent="A single protected file that will hold the encrypted database on this device. It is created during initialization, not when you choose the path."
+          value={draft.localDataFile}
+          placeholder="/path/to/kavrix/container.kvx"
+          disabled={disabled}
+          error={dataFileIssue?.message ?? null}
+          pickerMessage={pickerMessage}
+          onChange={(localDataFile) => onDraftChange({ localDataFile })}
+          onPickFile={chooseDataFile}
+        />
       ) : (
         <div className="flex flex-col gap-5 rounded-xl border bg-card p-4">
           <div className="flex items-start gap-3">
@@ -315,7 +277,7 @@ export function StorageStep({
         <Alert variant={validation.status === "invalid" ? "destructive" : "default"}>
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>
-            {validation.authoritative ? "Backend validation feedback" : "Preliminary form feedback"}
+            {validation.authoritative ? "Validation feedback" : "Preliminary form feedback"}
           </AlertTitle>
           <AlertDescription>{validation.message}</AlertDescription>
         </Alert>

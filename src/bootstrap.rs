@@ -19,10 +19,10 @@ use crate::modules::note::NoteService;
 use crate::modules::onboarding::application::OnboardingService;
 use crate::modules::{
     agent::AgentService, audit::AuditService, backup::BackupService, credential::CredentialService,
-    database::DatabaseService, execution::ExecutionService, grant::GrantService,
+    database::DatabaseService, execution::ExecutionService, grant::GrantService, key::KeyService,
     policy::PolicyService, profile::ProfileService, recovery::RecoveryService,
-    session::SessionService, transfer::TransferService, utility::UtilityService,
-    vault::VaultService,
+    security::SecurityService, session::SessionService, transfer::TransferService,
+    utility::UtilityService, vault::VaultService,
 };
 use crate::presentation::terminal::ColorPolicy;
 
@@ -65,8 +65,6 @@ fn detect_environment() -> RuntimeEnvironment {
 #[must_use]
 pub fn bootstrap() -> AppContext {
     let registry = ServiceRegistry::phase_one_deferred();
-    let registry = composed_service!(registry, FeatureArea::Vault, VaultService);
-    let registry = composed_service!(registry, FeatureArea::Profile, ProfileService);
     let registry = composed_service!(registry, FeatureArea::Policy, PolicyService);
     let registry = composed_service!(registry, FeatureArea::Grant, GrantService);
     let registry = composed_service!(registry, FeatureArea::Session, SessionService);
@@ -75,7 +73,6 @@ pub fn bootstrap() -> AppContext {
     let registry = composed_service!(registry, FeatureArea::Audit, AuditService);
     let registry = composed_service!(registry, FeatureArea::Backup, BackupService);
     let registry = composed_service!(registry, FeatureArea::Recovery, RecoveryService);
-    let registry = composed_service!(registry, FeatureArea::Database, DatabaseService);
     let registry = composed_service!(registry, FeatureArea::Transfer, TransferService);
     let registry = composed_service!(registry, FeatureArea::Utility, UtilityService);
 
@@ -89,30 +86,64 @@ pub fn bootstrap() -> AppContext {
         filesystem.clone(),
         stores.clone(),
         clock.clone(),
+        locking.clone(),
     );
     credential_service.set_clipboard_port(Arc::new(LocalClipboard::new()));
     let credential = Arc::new(credential_service);
     let folders = Arc::new(FolderService::new(credential.clone()));
     let tags = Arc::new(TagService::new(credential.clone()));
     let notes = Arc::new(NoteService::new(credential.clone()));
+    let vault_service = Arc::new(VaultService::new(credential.clone()));
     let registry = registry
+        .with_service(FeatureArea::Vault, vault_service.clone())
+        .with_vault_service(vault_service.clone())
         .with_service(FeatureArea::Credential, credential.clone())
         .with_credential_service(credential.clone())
         .with_folder_service(folders)
         .with_tag_service(tags)
         .with_note_service(notes);
     let onboarding = Arc::new(OnboardingService::new(
-        crypto,
-        filesystem,
-        locking,
-        stores,
+        crypto.clone(),
+        filesystem.clone(),
+        locking.clone(),
+        stores.clone(),
         clock.clone(),
     ));
+    let profile = Arc::new(ProfileService::new(
+        crypto.clone(),
+        filesystem.clone(),
+        locking.clone(),
+        stores.clone(),
+        onboarding.clone(),
+        clock.clone(),
+    ));
+    let database = Arc::new(DatabaseService::new(filesystem.clone(), stores.clone()));
+    let key = Arc::new(KeyService::new(
+        crypto.clone(),
+        filesystem.clone(),
+        stores.clone(),
+        clock.clone(),
+        locking.clone(),
+    ));
+    let security = Arc::new(SecurityService::new(key.clone()));
     let registry = registry
+        .with_service(FeatureArea::Key, key.clone())
+        .with_key_service(key.clone())
+        .with_service(FeatureArea::Security, security.clone())
+        .with_security_service(security.clone())
+        .with_service(FeatureArea::Profile, profile.clone())
+        .with_service(FeatureArea::Database, database.clone())
+        .with_profile_service(profile.clone())
+        .with_database_service(database.clone())
         .with_onboarding_service(onboarding.clone())
         .with_desktop_launcher(Arc::new(TauriDesktopLauncher::new(
             onboarding,
             credential.clone(),
+            profile.clone(),
+            database.clone(),
+            vault_service.clone(),
+            key.clone(),
+            security.clone(),
         )));
 
     AppContext::builder()

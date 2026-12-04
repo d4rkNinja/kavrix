@@ -147,6 +147,21 @@ temporary locations.
 Do not weaken validation, tests, cryptographic parameters, permissions,
 schemas, resource bounds, or assertions merely to make a gate pass.
 
+## Build artifact hygiene
+
+Build output can grow quickly because this single package compiles debug,
+test, and release artifacts into `target/`. Before creating a fresh desktop or
+release build, measure project-local build usage with `du -sh target
+desktop/frontend/dist` and remove stale project-local artifacts when they are
+no longer needed: `cargo clean`, `desktop/frontend/dist`,
+`desktop/frontend/node_modules/.vite`, and temporary app bundles under
+`target/desktop-test/`. Do not clean while compilation, tests, or a running
+desktop binary are using those artifacts. Never treat user vaults, key files,
+recovery kits, profiles, or global shared dependency caches such as
+`~/.cargo` or the npm cache as disposable build artifacts. After cleaning,
+rebuild only the artifacts required for the requested verification and record
+the before/after disk usage when the cleanup was user-visible.
+
 ## Documentation and release discipline
 
 Documentation must distinguish implemented, verified, deferred, and planned

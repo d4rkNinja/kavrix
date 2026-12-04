@@ -317,6 +317,7 @@ pub(crate) fn run_view(
 }
 
 /// `kavrix vault list`.
+#[allow(dead_code)]
 pub(crate) fn run_vault_list(
     matches: &ArgMatches,
     invocation: &CommandInvocation,
@@ -345,6 +346,7 @@ pub(crate) fn run_vault_list(
 }
 
 /// `kavrix vault status`.
+#[allow(dead_code)]
 pub(crate) fn run_vault_status(
     matches: &ArgMatches,
     invocation: &CommandInvocation,

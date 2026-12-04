@@ -772,8 +772,12 @@ pub(crate) fn validate_structured_payload(
             let Some(object) = snapshot.as_object() else {
                 return Err(malformed());
             };
-            if object.len() != 4
-                || object.get("version").and_then(Value::as_u64) != Some(1)
+            let snapshot_schema_version = object
+                .get("version")
+                .and_then(Value::as_u64)
+                .ok_or(CredentialError::Malformed)?;
+            if !matches!(snapshot_schema_version, 1 | 2)
+                || (snapshot_schema_version == 1 && object.len() != 4)
                 || !object
                     .get("createdAt")
                     .and_then(Value::as_str)
@@ -812,6 +816,11 @@ pub(crate) fn validate_structured_payload(
             {
                 return Err(malformed());
             }
+            crate::modules::credential::history::validate_snapshot_object(
+                snapshot,
+                &snapshot_item,
+                &payload.vault_id,
+            )?;
             let count = per_item.entry(snapshot_item.id.clone()).or_insert(0);
             *count += 1;
             if *count > 100 {

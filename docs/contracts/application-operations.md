@@ -73,6 +73,7 @@ Every implementation task must expand the row for its operation into a complete 
 | `OP-VAULT-008` | Vault | `vault_unlock` | `KAV-VAULT-003` | CLI/TUI/Desktop | Legacy passphrase/key unlock exists; precise model planned | bounded key lifetime |
 | `OP-VAULT-009` | Vault | `vault_inspect_integrity` | `KAV-VAULT-004` | CLI/TUI/Desktop | Legacy doctor/health shipped | includes revision/tamper evidence where applicable |
 | `OP-VAULT-010` | Vault | `vault_count_credentials` | `KAV-VAULT-005` | CLI/TUI/Desktop | Legacy metadata subsets shipped | safe counts only |
+| `OP-VAULT-011` | Vault | `database_destroy` | `KAV-VAULT-008` | hidden CLI | Rust implemented subset | authenticated file-backed entire-database/profile/artifact destruction; exact database/revision confirmations; MongoDB/TUI/desktop destruction unsupported |
 | `OP-STOR-001` | Storage | `storage_initialize_default` | `KAV-STOR-001/004` | CLI/TUI/Desktop onboarding | Legacy shipped; Rust scaffolded | beginner path hides profile complexity |
 | `OP-STOR-002` | Storage | `storage_profile_list` | `KAV-STOR-003` | CLI/TUI/Desktop advanced | Legacy shipped | redacted metadata only |
 | `OP-STOR-003` | Storage | `storage_profile_show` | `KAV-STOR-003` | CLI/TUI/Desktop advanced | Legacy shipped | never display credential-bearing URI secrets |
@@ -185,6 +186,24 @@ Every implementation task must expand the row for its operation into a complete 
 | `OP-SYS-010` | System | `system_shutdown` | `KAV-SYS-007` | TUI/Desktop/internal | Planned | best-effort cleanup |
 | `OP-UI-001` | Interfaces | `ui_launch_tui` | `KAV-UI-002` | CLI | Legacy TUI shipped in Ink; Ratatui rewrite planned | interactive terminal only |
 | `OP-UI-002` | Interfaces | `ui_launch_desktop` | `KAV-UI-003/005` | CLI/desktop launcher | Implemented for onboarding shell; production/platform evidence incomplete | must not activate in non-interactive use |
+
+
+## Expanded operation contracts
+
+### `OP-VAULT-011` — `database_destroy`
+
+- **Owning service:** `VaultService` (`src/modules/vault/service.rs`); CLI code is only input/output adaptation.
+- **Feature/interface:** `KAV-VAULT-008`; hidden `kavrix destroy` CLI only. TUI and desktop must not expose destruction until they use this same typed service operation.
+- **Typed inputs:** an already authenticated unlock in the invoking service instance; optional configuration-directory identity; repeatable artifact paths; exact database and revision confirmation strings. The passphrase is collected only by the interface's normal protected input path and is never part of the confirmation request.
+- **Preview response:** profile/database/vault identifiers, current database revision, vault count, storage target, exact deletion scope, validated recovery artifacts, warnings, and the two required confirmation strings. Interfaces must display or otherwise supply this preview before confirmation.
+- **Validation and authorization:** owner authentication must already have succeeded. Only file-backed database containers are supported. Explicit artifacts are bounded in count and path shape, must be regular protected files, and must parse as Kavrix owner/share key armor or recovery-kit metadata bound to the same database. Unknown, malformed, foreign, or missing custom recovery artifacts fail closed before deletion. At least one same-database recovery kit must be explicitly supplied or automatically discovered by the bounded owner-key-directory naming rules.
+- **Confirmation:** exact `DESTROY <databaseId>` and exact `DELETE REVISION <revision>`. Both are revalidated after the database transition/mutation locks are acquired. A revision change therefore prevents deletion.
+- **Concurrency/transaction boundary:** the database transition lock and file-container mutation lock serialize against cooperating Kavrix database mutations. The profile registry mutation uses the registry lock. Multi-file destruction is not a single atomic transaction: all scope is validated before the first delete, deletion is best-effort in the validated scope, and partial failure is reported truthfully rather than rolled back or hidden.
+- **Deletion scope:** encrypted database file, owner key, revision anchors, validated same-database key/share/recovery artifacts and adjacent anchors, cooperating lock artifacts, and the selected profile registration. If the registry becomes empty, its file/lock and an empty configuration directory are removed. Other profiles are never removed.
+- **Postcondition:** in-memory unlocked owner/database authority is cleared after deletion begins, including partial cleanup failure. A complete receipt reports deleted/remaining artifact paths and profile/registry/config-directory cleanup facts without secrets.
+- **Audit/activity:** no audit event is currently emitted because the audit/activity application surface is not implemented. This is an explicit gap, not a claim of audit coverage.
+- **Errors:** authentication failure, validation/unsupported storage, confirmation required, revision/lock conflict, malformed registry/artifact, storage failure, or ambiguous partial destruction. Error output must not echo passphrases or artifact contents.
+- **Cancellation/platform evidence:** there is no rollback or crash-recovery transaction across independently deleted files. Current black-box evidence is macOS file-backed only; MongoDB, Windows, Linux, TUI, and desktop behavior are unsupported or unproven.
 
 ## Shared invariants
 

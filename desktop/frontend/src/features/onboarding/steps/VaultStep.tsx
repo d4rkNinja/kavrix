@@ -82,7 +82,7 @@ export function VaultStep({
         <Alert variant={validation.status === "invalid" ? "destructive" : "default"}>
           <Vault aria-hidden="true" />
           <AlertTitle>
-            {validation.authoritative ? "Backend validation feedback" : "Preliminary form feedback"}
+            {validation.authoritative ? "Validation feedback" : "Preliminary form feedback"}
           </AlertTitle>
           <AlertDescription>{validation.message}</AlertDescription>
         </Alert>

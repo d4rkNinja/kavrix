@@ -1,6 +1,8 @@
 //! Presentation-only TUI state. No business rules live here; every mutation
 //! is dispatched through the shared `CredentialService` in `app.rs`.
 
+use std::cell::Cell;
+
 use zeroize::Zeroizing;
 
 use crate::modules::credential::domain::{
@@ -10,7 +12,9 @@ use crate::modules::credential::domain::{
 use crate::modules::credential::folders::FolderTreeNode;
 use crate::modules::credential::service::{CredentialTemplateDetail, CredentialTemplateMetadata};
 use crate::modules::credential::tags::TagDetails;
+use crate::modules::key::{KeyOperationReceipt, KeyVerification};
 use crate::modules::note::{NoteFormat, NoteMetadata};
+use crate::modules::security::{SecurityInspection, SecurityVerification};
 use crate::security::secrets::SecretString;
 
 use super::note_editor::NoteTextEditor;
@@ -23,6 +27,8 @@ pub(crate) const MAX_VALUE_CHARS: usize = 65_536;
 pub(crate) const MAX_DESCRIPTION_CHARS: usize = 512;
 /// Hard input bound for the command-palette filter line.
 pub(crate) const MAX_PALETTE_QUERY_CHARS: usize = 128;
+/// Hard input bound matching the shared key-service destination path limit.
+pub(crate) const MAX_KEY_PATH_CHARS: usize = 4096;
 /// Credential list page size. The offset is always a multiple of this size.
 pub(crate) const PAGE_SIZE: usize = 100;
 
@@ -84,6 +90,14 @@ pub(crate) enum TextAction {
     RenameNote,
     /// Comma-separated tags for the selected standalone note.
     EditNoteTags,
+    /// Protected destination path for a key copy or share-key workflow.
+    KeyFlowDestinationPath,
+    /// Current owner/key-file passphrase for a key workflow.
+    KeyFlowCurrentPassphrase,
+    /// New or share/destination passphrase for a key workflow.
+    KeyFlowNewPassphrase,
+    /// Confirmation of the new/share/destination passphrase.
+    KeyFlowConfirmPassphrase,
 }
 
 /// Action approved through an explicit confirmation dialog.
@@ -109,6 +123,12 @@ pub(crate) enum ConfirmAction {
     CopyNote,
     /// Authorize loading sensitive note content into the editor.
     EditNoteContent,
+    /// Authorize authenticated passphrase rewrapping (not key rotation).
+    ConfirmKeyPassphraseChange,
+    /// Authorize creating another protected key with the same database authority.
+    ConfirmKeyCopy,
+    /// Authorize creating a whole-database share key.
+    ConfirmKeyShare,
 }
 
 /// Single-line text input dialog with an optional mask.
@@ -269,6 +289,22 @@ pub(crate) enum TuiAction {
     ViewCredentialNotes,
     /// Clear the attached-credential note filter.
     ClearNoteFilter,
+    /// Open the security and key-management view.
+    OpenSecurityView,
+    /// Return from the security view to its originating content view.
+    CloseSecurityView,
+    /// Reload the read-only security inspection.
+    RefreshSecurity,
+    /// Verify the protected key file and database binding with a passphrase.
+    VerifyKeyFile,
+    /// Run the full authenticated security/integrity verification.
+    VerifyIntegrity,
+    /// Change the passphrase protecting the owner key file.
+    ChangeKeyPassphrase,
+    /// Create another protected copy of the owner key.
+    CopyProtectedKey,
+    /// Create a whole-database share key with one-time bootstrap material.
+    CreateShareKey,
 }
 
 /// One static command-palette row. Titles and keywords are trusted static
@@ -304,6 +340,54 @@ pub(crate) const PALETTE_ENTRIES: &[PaletteEntry] = &[
         title: "Refresh credential list",
         keywords: "reload reread",
         key_hint: "R",
+    },
+    PaletteEntry {
+        action: TuiAction::OpenSecurityView,
+        title: "Open security and key management",
+        keywords: "security keys crypto status verify passphrase share",
+        key_hint: "S",
+    },
+    PaletteEntry {
+        action: TuiAction::CloseSecurityView,
+        title: "Back to previous view",
+        keywords: "security close back credentials notes",
+        key_hint: "Esc",
+    },
+    PaletteEntry {
+        action: TuiAction::RefreshSecurity,
+        title: "Refresh security status",
+        keywords: "security reload inspect status",
+        key_hint: "R",
+    },
+    PaletteEntry {
+        action: TuiAction::VerifyIntegrity,
+        title: "Verify security and database integrity",
+        keywords: "security verify integrity anchor vaults",
+        key_hint: "v",
+    },
+    PaletteEntry {
+        action: TuiAction::VerifyKeyFile,
+        title: "Verify protected key file",
+        keywords: "key verify passphrase binding",
+        key_hint: "V",
+    },
+    PaletteEntry {
+        action: TuiAction::ChangeKeyPassphrase,
+        title: "Change key passphrase",
+        keywords: "key passphrase rewrap rotate warning",
+        key_hint: "c",
+    },
+    PaletteEntry {
+        action: TuiAction::CopyProtectedKey,
+        title: "Copy protected key",
+        keywords: "key copy destination protected authority",
+        key_hint: "p",
+    },
+    PaletteEntry {
+        action: TuiAction::CreateShareKey,
+        title: "Create whole-database share key",
+        keywords: "key share bootstrap whole database warning",
+        key_hint: "s",
     },
     PaletteEntry {
         action: TuiAction::RenameCredential,
@@ -655,21 +739,34 @@ pub(crate) fn prev_page_offset(offset: usize, limit: usize) -> Option<usize> {
 pub(crate) fn action_available(state: &AppState, action: TuiAction) -> bool {
     let details_focused = state.effective_mode() == Mode::Details;
     match action {
-        TuiAction::Quit
-        | TuiAction::LockAndExit
-        | TuiAction::ShowHelp
+        TuiAction::Quit | TuiAction::LockAndExit | TuiAction::ShowHelp => true,
+        TuiAction::CloseSecurityView
+        | TuiAction::RefreshSecurity
+        | TuiAction::VerifyIntegrity
+        | TuiAction::VerifyKeyFile
+        | TuiAction::ChangeKeyPassphrase
+        | TuiAction::CopyProtectedKey
+        | TuiAction::CreateShareKey => state.org.view == View::Security,
+        TuiAction::OpenSecurityView
         | TuiAction::StartSearch
         | TuiAction::RefreshList
         | TuiAction::CreateCredential
         | TuiAction::CyclePane
         | TuiAction::ToggleNotesView
-        | TuiAction::CreateNote => true,
-        TuiAction::NextPage => next_page_offset(state.offset, state.total, PAGE_SIZE).is_some(),
-        TuiAction::PrevPage => prev_page_offset(state.offset, PAGE_SIZE).is_some(),
+        | TuiAction::CreateNote => state.org.view != View::Security,
+        TuiAction::NextPage => {
+            state.org.view != View::Security
+                && next_page_offset(state.offset, state.total, PAGE_SIZE).is_some()
+        }
+        TuiAction::PrevPage => {
+            state.org.view != View::Security && prev_page_offset(state.offset, PAGE_SIZE).is_some()
+        }
         TuiAction::RenameCredential
         | TuiAction::EditDescription
         | TuiAction::DuplicateCredential
-        | TuiAction::RemoveCredential => state.selected_summary().is_some(),
+        | TuiAction::RemoveCredential => {
+            state.org.view != View::Security && state.selected_summary().is_some()
+        }
         TuiAction::AddCustomField => details_focused && state.details.is_some(),
         TuiAction::EditFieldValue
         | TuiAction::ClearFieldValue
@@ -859,6 +956,8 @@ pub(crate) enum View {
     Credentials,
     /// Secure-note list and details.
     Notes,
+    /// Security inspection and key-management workflows.
+    Security,
 }
 
 /// Which pane holds focus in the credentials view.
@@ -1196,6 +1295,147 @@ impl NoteEditor {
     }
 }
 
+/// Key-management workflow currently collecting masked input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyFlowKind {
+    /// `KeyService::verify` for the protected owner key file.
+    VerifyKeyFile,
+    /// `SecurityService::verify_integrity` for the full database check.
+    VerifyIntegrity,
+    /// `KeyService::change_passphrase`; rewraps protection, not key material.
+    ChangePassphrase,
+    /// `KeyService::copy_protected_key`.
+    CopyProtectedKey,
+    /// `KeyService::create_share_key`.
+    CreateShareKey,
+}
+
+/// Current masked-input step of a key-management workflow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyFlowStep {
+    /// Non-secret protected destination path.
+    DestinationPath,
+    /// Current owner/key-file passphrase.
+    CurrentPassphrase,
+    /// New, destination, or share passphrase.
+    NewPassphrase,
+    /// Confirmation of the new/destination/share passphrase.
+    ConfirmPassphrase,
+}
+
+impl KeyFlowStep {
+    /// Next text-input step for this flow kind, or `None` when input is complete.
+    #[must_use]
+    pub(crate) fn next(self, kind: KeyFlowKind) -> Option<Self> {
+        match self {
+            Self::DestinationPath => Some(Self::CurrentPassphrase),
+            Self::CurrentPassphrase => match kind {
+                KeyFlowKind::VerifyKeyFile | KeyFlowKind::VerifyIntegrity => None,
+                KeyFlowKind::ChangePassphrase
+                | KeyFlowKind::CopyProtectedKey
+                | KeyFlowKind::CreateShareKey => Some(Self::NewPassphrase),
+            },
+            Self::NewPassphrase => Some(Self::ConfirmPassphrase),
+            Self::ConfirmPassphrase => None,
+        }
+    }
+}
+
+/// Collected workflow secrets. Every field is zeroizing and `Debug` is
+/// intentionally absent so collected passphrases cannot leak through
+/// structural output.
+#[derive(Default)]
+pub(crate) struct KeyFlowSecrets {
+    pub(crate) current: Option<Zeroizing<String>>,
+    pub(crate) new_value: Option<Zeroizing<String>>,
+    pub(crate) new_value_confirmation: Option<Zeroizing<String>>,
+}
+
+/// In-progress key workflow. The destination path is operational metadata;
+/// passphrases remain masked and are never rendered.
+#[derive(Default)]
+pub(crate) struct KeyFlow {
+    pub(crate) kind: Option<KeyFlowKind>,
+    pub(crate) step: Option<KeyFlowStep>,
+    pub(crate) destination: String,
+    pub(crate) secrets: KeyFlowSecrets,
+}
+
+impl KeyFlow {
+    /// Starts a workflow at its first input step.
+    #[must_use]
+    pub(crate) fn new(kind: KeyFlowKind, step: KeyFlowStep) -> Self {
+        Self {
+            kind: Some(kind),
+            step: Some(step),
+            destination: String::new(),
+            secrets: KeyFlowSecrets::default(),
+        }
+    }
+}
+
+impl std::fmt::Debug for KeyFlow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("KeyFlow")
+            .field("kind", &self.kind)
+            .field("step", &self.step)
+            .field("destination", &"<redacted>")
+            .field("secrets", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Security-view presentation state. Inspection and verification results are
+/// service projections only; collected workflow secrets live in `KeyFlow`.
+#[derive(Debug, Default)]
+pub(crate) struct SecurityUiState {
+    /// Latest read-only inspection, when the service could provide one.
+    pub(crate) inspection: Option<SecurityInspection>,
+    /// Last inspection/service error, already safe for the status surface.
+    pub(crate) error: Option<String>,
+    /// Last successful `KeyService::verify` result.
+    pub(crate) key_verification: Option<KeyVerification>,
+    /// Last successful `SecurityService::verify_integrity` result.
+    pub(crate) integrity_verification: Option<SecurityVerification>,
+    /// Last successful key mutation/copy/share receipt.
+    pub(crate) operation_receipt: Option<KeyOperationReceipt>,
+    /// Active masked-input workflow.
+    pub(crate) flow: Option<KeyFlow>,
+    /// Vertical scroll offset for the security overview.
+    pub(crate) scroll: Cell<usize>,
+    /// Maximum scroll offset computed by the last render pass.
+    pub(crate) scroll_max: Cell<usize>,
+    /// Content view to restore when leaving security.
+    pub(crate) return_view: View,
+}
+
+impl SecurityUiState {
+    /// Scrolls by a signed row delta, clamped to the rendered maximum.
+    pub(crate) fn scroll_by(&self, delta: isize) {
+        let current = self.scroll.get();
+        let max = self.scroll_max.get();
+        let next = if delta.is_negative() {
+            current.saturating_sub(delta.unsigned_abs())
+        } else {
+            current.saturating_add(delta.unsigned_abs()).min(max)
+        };
+        self.scroll.set(next.min(max));
+    }
+
+    /// Moves to the first or last rendered row.
+    pub(crate) fn scroll_to_edge(&self, bottom: bool) {
+        self.scroll
+            .set(if bottom { self.scroll_max.get() } else { 0 });
+    }
+
+    /// Clamps the persisted offset after a resize/render pass.
+    pub(crate) fn clamp_scroll(&self, max: usize) {
+        self.scroll_max.set(max);
+        self.scroll.set(self.scroll.get().min(max));
+    }
+}
+
 /// Root presentation state for the credential manager screen.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // Independent UI flags, not a state machine.
@@ -1243,6 +1483,8 @@ pub(crate) struct AppState {
     pub(crate) lock_requested: bool,
     /// Folder/tag/note organization presentation state.
     pub(crate) org: OrgState,
+    /// Security inspection, verification results, and key-flow state.
+    pub(crate) security: SecurityUiState,
 }
 
 impl AppState {
@@ -1271,6 +1513,7 @@ impl AppState {
             quit: false,
             lock_requested: false,
             org: OrgState::default(),
+            security: SecurityUiState::default(),
         }
     }
 
@@ -1782,5 +2025,70 @@ mod tests {
                 .any(|entry| entry.action == TuiAction::RemoveCredential)
         );
         assert!(filter_palette(&entries, "zzzz-no-such-action").is_empty());
+    }
+
+    #[test]
+    fn security_actions_are_context_gated() {
+        let mut state = AppState::new(None);
+        assert!(action_available(&state, TuiAction::OpenSecurityView));
+        assert!(!action_available(&state, TuiAction::RefreshSecurity));
+        assert!(!action_available(&state, TuiAction::VerifyIntegrity));
+        assert!(!action_available(&state, TuiAction::ChangeKeyPassphrase));
+
+        state.org.view = super::View::Security;
+        assert!(!action_available(&state, TuiAction::OpenSecurityView));
+        for action in [
+            TuiAction::CloseSecurityView,
+            TuiAction::RefreshSecurity,
+            TuiAction::VerifyIntegrity,
+            TuiAction::VerifyKeyFile,
+            TuiAction::ChangeKeyPassphrase,
+            TuiAction::CopyProtectedKey,
+            TuiAction::CreateShareKey,
+        ] {
+            assert!(action_available(&state, action), "{action:?}");
+        }
+        assert!(!action_available(&state, TuiAction::CreateCredential));
+        assert!(!action_available(&state, TuiAction::StartSearch));
+        assert!(!action_available(&state, TuiAction::RefreshList));
+    }
+
+    #[test]
+    fn key_flow_steps_follow_each_workflow_shape() {
+        use super::{KeyFlowKind, KeyFlowStep};
+        assert_eq!(
+            KeyFlowStep::CurrentPassphrase.next(KeyFlowKind::VerifyKeyFile),
+            None
+        );
+        assert_eq!(
+            KeyFlowStep::CurrentPassphrase.next(KeyFlowKind::VerifyIntegrity),
+            None
+        );
+        assert_eq!(
+            KeyFlowStep::CurrentPassphrase.next(KeyFlowKind::ChangePassphrase),
+            Some(KeyFlowStep::NewPassphrase)
+        );
+        assert_eq!(
+            KeyFlowStep::DestinationPath.next(KeyFlowKind::CopyProtectedKey),
+            Some(KeyFlowStep::CurrentPassphrase)
+        );
+        assert_eq!(
+            KeyFlowStep::ConfirmPassphrase.next(KeyFlowKind::CreateShareKey),
+            None
+        );
+    }
+
+    #[test]
+    fn key_flow_debug_never_contains_destination_or_secrets() {
+        use super::{KeyFlow, KeyFlowKind, KeyFlowStep};
+        let mut flow = KeyFlow::new(KeyFlowKind::CopyProtectedKey, KeyFlowStep::DestinationPath);
+        flow.destination = "/tmp/key-destination-canary".to_owned();
+        flow.secrets.current = Some(zeroize::Zeroizing::new("current-canary".to_owned()));
+        flow.secrets.new_value = Some(zeroize::Zeroizing::new("new-canary".to_owned()));
+        let rendered = format!("{flow:?}");
+        assert!(!rendered.contains("key-destination-canary"));
+        assert!(!rendered.contains("current-canary"));
+        assert!(!rendered.contains("new-canary"));
+        assert!(rendered.contains("<redacted>"));
     }
 }

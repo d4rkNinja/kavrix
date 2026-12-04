@@ -188,7 +188,7 @@ export function ReviewStep({
       <section className="rounded-xl border border-dashed p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h3 className="text-sm font-medium">Validate with the backend</h3>
+            <h3 className="text-sm font-medium">Validate setup plan</h3>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
               The backend checks the complete setup plan, including your secrets,
               and returns only non-secret results.
@@ -212,7 +212,7 @@ export function ReviewStep({
         {backendPhase !== "available" ? (
           <Alert className="mt-4">
             <TriangleAlert aria-hidden="true" />
-            <AlertTitle>Backend validation unavailable</AlertTitle>
+            <AlertTitle>Validation unavailable</AlertTitle>
             <AlertDescription>
               Initialization cannot run without the backend. The summary above is
               what you entered — it is not proof of a valid or completed setup.
@@ -236,7 +236,7 @@ export function ReviewStep({
           <Alert className="mt-4" variant={validation.status === "invalid" ? "destructive" : "default"}>
             <TriangleAlert aria-hidden="true" />
             <AlertTitle>
-              {validation.authoritative ? "Backend validation feedback" : "Validation unavailable or incomplete"}
+              {validation.authoritative ? "Validation feedback" : "Validation unavailable or incomplete"}
             </AlertTitle>
             <AlertDescription>{validation.message}</AlertDescription>
           </Alert>

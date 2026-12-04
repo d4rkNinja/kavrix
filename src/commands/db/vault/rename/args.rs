@@ -7,14 +7,19 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
         name: "rename",
         about: "Rename a vault inside the encrypted catalog.",
         hidden: false,
-        positionals: &[crate::commands::support::PositionalSpec::required(
-            "vaultId",
-        )],
+        positionals: &[
+            crate::commands::support::PositionalSpec::required("vaultId"),
+            crate::commands::support::PositionalSpec::required("newName"),
+        ],
         templates: &[
             crate::commands::support::OptionTemplate::DatabaseOwnerRouting,
             crate::commands::support::OptionTemplate::DatabaseSecrets,
         ],
-        options: &[],
+        options: &[crate::commands::support::flag(
+            "json",
+            "json",
+            "Emit machine-readable output.",
+        )],
         trailing: None,
         usage: None,
     };

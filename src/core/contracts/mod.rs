@@ -36,6 +36,10 @@ pub enum FeatureArea {
     Recovery,
     /// Database container administration and migration.
     Database,
+    /// Encryption key lifecycle operations.
+    Key,
+    /// Security inspection and integrity verification.
+    Security,
     /// Import, export, and archive transfer operations.
     Transfer,
     /// Diagnostics, terminal interfaces, self-update, and reference output.
@@ -44,7 +48,7 @@ pub enum FeatureArea {
 
 impl FeatureArea {
     /// Every feature family represented in the Phase 1 service registry.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Vault,
         Self::Credential,
         Self::Profile,
@@ -57,6 +61,8 @@ impl FeatureArea {
         Self::Backup,
         Self::Recovery,
         Self::Database,
+        Self::Key,
+        Self::Security,
         Self::Transfer,
         Self::Utility,
     ];
@@ -231,6 +237,11 @@ pub struct ServiceRegistry {
     folder_service: Option<Arc<dyn Any + Send + Sync>>,
     tag_service: Option<Arc<dyn Any + Send + Sync>>,
     note_service: Option<Arc<dyn Any + Send + Sync>>,
+    profile_service: Option<Arc<dyn Any + Send + Sync>>,
+    database_service: Option<Arc<dyn Any + Send + Sync>>,
+    vault_service: Option<Arc<dyn Any + Send + Sync>>,
+    key_service: Option<Arc<dyn Any + Send + Sync>>,
+    security_service: Option<Arc<dyn Any + Send + Sync>>,
     desktop_launcher: Option<Arc<dyn DesktopLauncher>>,
 }
 
@@ -253,6 +264,11 @@ impl ServiceRegistry {
             folder_service: None,
             tag_service: None,
             note_service: None,
+            profile_service: None,
+            database_service: None,
+            vault_service: None,
+            key_service: None,
+            security_service: None,
             desktop_launcher: None,
         }
     }
@@ -395,6 +411,126 @@ impl ServiceRegistry {
             .ok_or_else(|| AppError::internal("The note service is not composed."))
     }
 
+    /// Injects the typed profile service.
+    #[must_use]
+    pub fn with_profile_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.profile_service = Some(service);
+        self
+    }
+
+    /// Returns the typed profile service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn profile_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.profile_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The profile service is not composed."))
+    }
+
+    /// Injects the typed vault service.
+    #[must_use]
+    pub fn with_vault_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.vault_service = Some(service);
+        self
+    }
+
+    /// Returns the typed vault service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn vault_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.vault_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The vault service is not composed."))
+    }
+
+    /// Injects the typed database service.
+    #[must_use]
+    pub fn with_database_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.database_service = Some(service);
+        self
+    }
+
+    /// Returns the typed database service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn database_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.database_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The database service is not composed."))
+    }
+
+    /// Injects the typed key lifecycle service.
+    #[must_use]
+    pub fn with_key_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.key_service = Some(service);
+        self
+    }
+
+    /// Returns the typed key lifecycle service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn key_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.key_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The key lifecycle service is not composed."))
+    }
+
+    /// Injects the typed security inspection service.
+    #[must_use]
+    pub fn with_security_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.security_service = Some(service);
+        self
+    }
+
+    /// Returns the typed security inspection service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn security_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.security_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The security service is not composed."))
+    }
+
     /// Injects the desktop launcher implementation.
     #[must_use]
     pub fn with_desktop_launcher(mut self, launcher: Arc<dyn DesktopLauncher>) -> Self {
@@ -432,6 +568,10 @@ impl fmt::Debug for ServiceRegistry {
             .field("areas", &self.services.keys().collect::<Vec<_>>())
             .field("onboarding_composed", &self.onboarding_service.is_some())
             .field("credential_composed", &self.credential_service.is_some())
+            .field("profile_composed", &self.profile_service.is_some())
+            .field("database_composed", &self.database_service.is_some())
+            .field("key_composed", &self.key_service.is_some())
+            .field("security_composed", &self.security_service.is_some())
             .field(
                 "desktop_launcher_composed",
                 &self.desktop_launcher.is_some(),

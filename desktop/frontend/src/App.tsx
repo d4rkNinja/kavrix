@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { KeyRound, LayoutTemplate, Lock, NotebookText } from "lucide-react"
+import { Database, KeyRound, LayoutTemplate, Lock, NotebookText, ShieldCheck } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -15,6 +15,13 @@ import {
   type CredentialAccessStatus,
 } from "@/features/credentials"
 import { SecureNotesScreen, createTauriNoteService } from "@/features/notes"
+import { StorageScreen, createTauriStorageService } from "@/features/storage"
+import {
+  RecoveryResetDialog,
+  SecurityScreen,
+  createKeyRecoveryResetClient,
+  createTauriSecurityService,
+} from "@/features/security"
 import { cn } from "@/lib/utils"
 
 type Phase =
@@ -27,8 +34,15 @@ function App() {
   const onboardingService = useMemo(() => createTauriOnboardingService(), [])
   const credentialService = useMemo(() => createTauriCredentialService(), [])
   const noteService = useMemo(() => createTauriNoteService(), [])
+  const storageService = useMemo(() => createTauriStorageService(), [])
+  const securityService = useMemo(() => createTauriSecurityService(), [])
+  const recoveryResetClient = useMemo(() => createKeyRecoveryResetClient(), [])
   const [phase, setPhase] = useState<Phase>({ kind: "loading" })
-  const [view, setView] = useState<"credentials" | "notes" | "templates">("credentials")
+  const [view, setView] = useState<"credentials" | "notes" | "templates" | "storage" | "security">("credentials")
+  const [forgotOpen, setForgotOpen] = useState(false)
+  // Bumped after a successful recovery reset so the unlock form remounts with
+  // cleared secret state — the old passphrase no longer unlocks the vault.
+  const [unlockNonce, setUnlockNonce] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -60,21 +74,50 @@ function App() {
 
   if (phase.kind === "loading") {
     return (
-      <div className="flex min-h-svh items-center justify-center">
-        <Skeleton className="h-10 w-48" aria-label="Loading" />
+      <div className="flex min-h-svh flex-col items-center justify-center gap-4 bg-background px-6 text-center">
+        <div className="flex size-14 items-center justify-center rounded-2xl border bg-card shadow-sm">
+          <Lock className="size-7 text-primary" aria-hidden="true" />
+        </div>
+        <div className="space-y-1">
+          <h1 className="text-xl font-semibold tracking-tight">Kavrix</h1>
+          <p className="text-sm text-muted-foreground">Preparing your secure vault…</p>
+        </div>
+        <Skeleton className="h-2 w-56" aria-label="Loading" />
       </div>
     )
   }
   if (phase.kind === "onboarding") {
-    return <OnboardingScreen />
+    return (
+      <OnboardingScreen
+        onCompleted={() => setPhase({ kind: "locked" })}
+      />
+    )
   }
   if (phase.kind === "locked") {
     return (
-      <UnlockScreen
-        service={credentialService}
-        vaultId={phase.vaultId}
-        onUnlocked={(status) => setPhase({ kind: "unlocked", status })}
-      />
+      <>
+        <UnlockScreen
+          key={unlockNonce}
+          service={credentialService}
+          vaultId={phase.vaultId}
+          onForgotPassphrase={() => setForgotOpen(true)}
+          onUnlocked={(status) => setPhase({ kind: "unlocked", status })}
+        />
+        <RecoveryResetDialog
+          open={forgotOpen}
+          client={recoveryResetClient}
+          onOpenChange={setForgotOpen}
+          onPickFile={async (purpose) => {
+            try {
+              const result = await onboardingService.pickFile({ purpose })
+              return result.path
+            } catch {
+              return null
+            }
+          }}
+          onRecovered={() => setUnlockNonce((nonce) => nonce + 1)}
+        />
+      </>
     )
   }
 
@@ -107,6 +150,8 @@ function App() {
             ["credentials", "Credentials", KeyRound],
             ["notes", "Secure Notes", NotebookText],
             ["templates", "Templates", LayoutTemplate],
+            ["storage", "Storage", Database],
+            ["security", "Security", ShieldCheck],
           ] as const
         ).map(([id, label, Icon]) => (
           <Button
@@ -136,8 +181,16 @@ function App() {
           />
         ) : view === "notes" ? (
           <SecureNotesScreen service={noteService} />
-        ) : (
+        ) : view === "templates" ? (
           <CredentialTemplatesScreen service={credentialService} />
+        ) : view === "security" ? (
+          <SecurityScreen service={securityService} />
+        ) : (
+          <StorageScreen
+            service={storageService}
+            onProfileChanged={() => setPhase({ kind: "locked" })}
+            onVaultChanged={(vaultId) => setPhase({ kind: "locked", vaultId })}
+          />
         )}
       </main>
     </div>

@@ -19,20 +19,36 @@ use crate::modules::credential::domain::FieldValueInput;
 use crate::modules::credential::service::{
     CreateCredentialRequest, CredentialService, TemplateValueInput, UnlockRequest,
 };
+use crate::modules::key::KeyService;
 use crate::modules::onboarding::service::{
     InitializationRequest, NeverCancelled, OnboardingEngine, StorageSelection,
 };
+use crate::modules::security::SecurityService;
 use crate::security::secrets::SecretString;
 
 use super::credential::DesktopCredentialState;
 use super::organization::DesktopOrganizationState;
+use super::security::DesktopKeySecurityState;
 use super::tauri::credential_organization_invoke_handler;
 
 const MASTER: &str = "ipc-probe-master-passphrase-canary-001";
 const RECOVERY: &str = "ipc-probe-recovery-passphrase-canary-001";
 const CREDENTIAL_SECRET: &str = "ipc-probe-credential-secret-canary-001";
 const NOTE_SECRET: &str = "ipc-probe-note-content-canary-001";
-const CANARIES: [&str; 4] = [MASTER, RECOVERY, CREDENTIAL_SECRET, NOTE_SECRET];
+const NEW_MASTER: &str = "ipc-probe-new-master-passphrase-canary-001";
+const COPY_PASSPHRASE: &str = "ipc-probe-copy-passphrase-canary-001";
+const SHARE_PASSPHRASE: &str = "ipc-probe-share-passphrase-canary-001";
+const RESET_PASSPHRASE: &str = "ipc-probe-reset-passphrase-canary-001";
+const CANARIES: [&str; 8] = [
+    MASTER,
+    RECOVERY,
+    CREDENTIAL_SECRET,
+    NOTE_SECRET,
+    NEW_MASTER,
+    COPY_PASSPHRASE,
+    SHARE_PASSPHRASE,
+    RESET_PASSPHRASE,
+];
 
 fn test_dir(tag: &str) -> PathBuf {
     static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -99,7 +115,13 @@ fn initialized_service(dir: &Path) -> Arc<CredentialService> {
             None,
         )
         .expect("initialize disposable vault");
-    let service = Arc::new(CredentialService::new(crypto, fs, stores, clock));
+    let service = Arc::new(CredentialService::new(
+        crypto,
+        fs,
+        stores,
+        clock,
+        Arc::new(crate::infrastructure::locking::LocalLocking::new()),
+    ));
     unlock_service(&service, dir);
     service
 }
@@ -115,33 +137,54 @@ struct ProbeFixture {
 
 impl ProbeFixture {
     fn new(tag: &str) -> Self {
+        Self::with_credential(tag, true)
+    }
+
+    fn fresh(tag: &str) -> Self {
+        Self::with_credential(tag, false)
+    }
+
+    fn with_credential(tag: &str, create_probe_credential: bool) -> Self {
         let dir = test_dir(tag);
         let service = initialized_service(&dir);
-        let created = service
-            .create_credential(CreateCredentialRequest {
-                vault_id: None,
-                template_id: "generic-secret".into(),
-                name: "ipc-probe-credential".into(),
-                description: None,
-                folder: None,
-                tags: vec![],
-                expires_at: None,
-                rotation_interval_days: None,
-                template_values: vec![TemplateValueInput {
-                    key: "value".into(),
-                    value: FieldValueInput::Secret(SecretString::new(CREDENTIAL_SECRET.to_owned())),
-                }],
-                custom_fields: vec![],
-            })
-            .expect("create probe credential");
+        let created = create_probe_credential.then(|| {
+            service
+                .create_credential(CreateCredentialRequest {
+                    vault_id: None,
+                    template_id: "generic-secret".into(),
+                    name: "ipc-probe-credential".into(),
+                    description: None,
+                    folder: None,
+                    tags: vec![],
+                    expires_at: None,
+                    rotation_interval_days: None,
+                    template_values: vec![TemplateValueInput {
+                        key: "value".into(),
+                        value: FieldValueInput::Secret(SecretString::new(
+                            CREDENTIAL_SECRET.to_owned(),
+                        )),
+                    }],
+                    custom_fields: vec![],
+                })
+                .expect("create probe credential")
+        });
         let vault_id = service
             .status()
             .expect("credential status")
             .vault_id
             .expect("unlocked vault id");
+        let key_service = Arc::new(KeyService::new(
+            Arc::new(RustCryptoPrimitives::new()),
+            Arc::new(LocalProtectedFileSystem::new()),
+            Arc::new(LocalDatabaseStoreFactory::new()),
+            Arc::new(crate::core::types::time::SystemClock),
+            Arc::new(crate::infrastructure::locking::LocalLocking::new()),
+        ));
+        let security_service = Arc::new(SecurityService::new(key_service.clone()));
         let app = tauri::test::mock_builder()
             .manage(DesktopCredentialState::new(service.clone()))
             .manage(DesktopOrganizationState::new(service.clone()))
+            .manage(DesktopKeySecurityState::new(key_service, security_service))
             .invoke_handler(credential_organization_invoke_handler())
             .build(tauri::generate_context!(
                 "desktop/tauri.conf.json",
@@ -158,7 +201,7 @@ impl ProbeFixture {
             _app: app,
             webview,
             vault_id,
-            credential_id: created.credential_id,
+            credential_id: created.map_or_else(String::new, |created| created.credential_id),
         }
     }
 }
@@ -537,4 +580,186 @@ fn raw_ipc_transport_shape_and_acl_probes() {
         "remote rejection must be an ACL denial: {remote}"
     );
     assert_no_canaries(&remote, "remote ACL denial");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // Ordered raw-probe sequence keeps transport and lifecycle evidence explicit.
+fn key_security_ipc_round_trip_and_transport_boundaries() {
+    let fixture = ProbeFixture::fresh("key-security");
+    let config_dir = fixture.dir.join("config").to_string_lossy().into_owned();
+    let context = json!({ "context": { "configDir": config_dir } });
+
+    for command in [
+        "security_status",
+        "security_inspect",
+        "security_integrity_status",
+        "key_status",
+    ] {
+        let response = invoke(&fixture, command, Some(context.clone()))
+            .unwrap_or_else(|error| panic!("{command} must succeed: {error}"));
+        assert_no_canaries(&response, command);
+    }
+    let crypto = invoke(&fixture, "security_crypto_information", None)
+        .expect("cryptographic information succeeds");
+    assert_eq!(crypto["authenticatedEncryption"], "xchacha20-poly1305-ietf");
+    assert_no_canaries(&crypto, "cryptographic information");
+
+    let key_verify = invoke(
+        &fixture,
+        "key_verify",
+        Some(json!({ "context": { "configDir": config_dir }, "passphrase": MASTER })),
+    )
+    .expect("key verification succeeds");
+    assert_eq!(key_verify["passphraseAuthenticated"], true);
+    assert_eq!(key_verify["anchorVerified"], true);
+    assert_no_canaries(&key_verify, "key verification");
+
+    let security_verify = invoke(
+        &fixture,
+        "security_verify",
+        Some(json!({ "context": { "configDir": config_dir }, "passphrase": MASTER })),
+    )
+    .expect("security verification succeeds");
+    assert_eq!(security_verify["result"], "verified");
+    assert_eq!(security_verify["revisionAnchorVerified"], true);
+    assert_no_canaries(&security_verify, "security verification");
+
+    let unconfirmed = invoke(
+        &fixture,
+        "key_create_share",
+        Some(json!({
+            "context": { "configDir": config_dir },
+            "currentPassphrase": MASTER,
+            "destination": fixture.dir.join("share.key").to_string_lossy(),
+            "sharePassphrase": SHARE_PASSPHRASE,
+            "sharePassphraseConfirmation": SHARE_PASSPHRASE
+        })),
+    )
+    .expect_err("share creation without confirmation must fail closed");
+    assert_eq!(unconfirmed["category"], "confirmation-required");
+    assert_no_canaries(&unconfirmed, "unconfirmed share error");
+
+    let changed = invoke(
+        &fixture,
+        "key_change_passphrase",
+        Some(json!({
+            "context": { "configDir": config_dir },
+            "currentPassphrase": MASTER,
+            "newPassphrase": NEW_MASTER,
+            "newPassphraseConfirmation": NEW_MASTER,
+            "confirmRewrap": true
+        })),
+    )
+    .expect("passphrase rewrap succeeds");
+    assert_eq!(changed["semantics"], "passphrase-rewrap-not-key-rotation");
+    assert_no_canaries(&changed, "passphrase rewrap receipt");
+
+    let copied = invoke(
+        &fixture,
+        "key_copy_protected",
+        Some(json!({
+            "context": { "configDir": config_dir },
+            "currentPassphrase": NEW_MASTER,
+            "destination": fixture.dir.join("copy.key").to_string_lossy(),
+            "destinationPassphrase": COPY_PASSPHRASE,
+            "destinationPassphraseConfirmation": COPY_PASSPHRASE,
+            "overwrite": false,
+            "confirmSameAuthority": true,
+            "confirmOverwrite": false
+        })),
+    )
+    .expect("protected copy succeeds");
+    assert_eq!(
+        copied["semantics"],
+        "protected-copy-same-database-authority"
+    );
+    assert_no_canaries(&copied, "protected copy receipt");
+
+    let shared = invoke(
+        &fixture,
+        "key_create_share",
+        Some(json!({
+            "context": { "configDir": config_dir },
+            "currentPassphrase": NEW_MASTER,
+            "destination": fixture.dir.join("share.key").to_string_lossy(),
+            "sharePassphrase": SHARE_PASSPHRASE,
+            "sharePassphraseConfirmation": SHARE_PASSPHRASE,
+            "confirmWholeDatabaseAccess": true
+        })),
+    )
+    .expect("share key succeeds");
+    assert_eq!(
+        shared["semantics"],
+        "whole-database-share-key-one-time-bootstrap"
+    );
+    assert_no_canaries(&shared, "share-key receipt");
+
+    let unconfirmed_reset = invoke(
+        &fixture,
+        "key_recovery_reset",
+        Some(json!({
+            "context": { "configDir": config_dir },
+            "recoveryFile": fixture.dir.join("kavrix.recovery").to_string_lossy(),
+            "recoveryPassphrase": RECOVERY,
+            "newPassphrase": RESET_PASSPHRASE,
+            "newPassphraseConfirmation": RESET_PASSPHRASE
+        })),
+    )
+    .expect_err("owner replacement without confirmation must fail closed");
+    assert_eq!(unconfirmed_reset["category"], "confirmation-required");
+    assert_no_canaries(&unconfirmed_reset, "unconfirmed recovery reset error");
+
+    let reset = invoke(
+        &fixture,
+        "key_recovery_reset",
+        Some(json!({
+            "context": { "configDir": config_dir },
+            "recoveryFile": fixture.dir.join("kavrix.recovery").to_string_lossy(),
+            "recoveryPassphrase": RECOVERY,
+            "newPassphrase": RESET_PASSPHRASE,
+            "newPassphraseConfirmation": RESET_PASSPHRASE,
+            "confirmOwnerReplacement": true
+        })),
+    )
+    .expect("recovery-authenticated owner replacement succeeds");
+    assert_eq!(reset["verified"], true);
+    assert_eq!(
+        reset["semantics"],
+        "recovery-owner-key-rotation-not-database-root-rotation"
+    );
+    assert_no_canaries(&reset, "recovery reset receipt");
+
+    let old_key_rejected = invoke(
+        &fixture,
+        "key_verify",
+        Some(json!({ "context": { "configDir": config_dir }, "passphrase": NEW_MASTER })),
+    )
+    .expect_err("old owner passphrase must fail after recovery owner replacement");
+    assert_no_canaries(&old_key_rejected, "old-key rejection");
+    let new_key_verify = invoke(
+        &fixture,
+        "key_verify",
+        Some(json!({ "context": { "configDir": config_dir }, "passphrase": RESET_PASSPHRASE })),
+    )
+    .expect("replacement owner passphrase verifies");
+    assert_eq!(new_key_verify["passphraseAuthenticated"], true);
+    assert_no_canaries(&new_key_verify, "replacement key verification");
+
+    let unknown = invoke(
+        &fixture,
+        "key_status",
+        Some(json!({ "context": { "configDir": config_dir, "unexpected": true } })),
+    )
+    .expect_err("unknown nested context fields must be rejected");
+    assert_no_canaries(&unknown, "unknown-field transport error");
+
+    let remote = invoke_body(
+        &fixture.webview,
+        "security_status",
+        Some(json!({ "context": {} })),
+        "https://remote-attacker.example/",
+    )
+    .expect_err("remote origin must not receive key/security command access");
+    assert!(remote.to_string().contains("not allowed"));
+    assert_no_canaries(&remote, "remote key/security ACL denial");
 }
