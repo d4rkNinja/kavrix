@@ -1840,12 +1840,12 @@ fn handle_editor_paste(state: &mut AppState, text: String) {
     if editor.is_preview() {
         return;
     }
-    let sanitized = super::note_editor::sanitize_note_paste(&text);
+    let sanitized = Zeroizing::new(super::note_editor::sanitize_note_paste(&text));
     if sanitized.is_empty() {
         return;
     }
     editor.clear_discard_armed();
-    match editor.editor.insert_paste(&sanitized) {
+    match editor.editor.insert_paste(sanitized.as_str()) {
         super::note_editor::EditResult::ExceedsBound => {
             state.set_status(
                 "Paste exceeds the note size limit; not inserted.".to_owned(),

@@ -921,7 +921,7 @@ pub(crate) struct TemplateValidationResponse {
     issues: Vec<CredentialValidationIssueResponse>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "kind")]
 pub(crate) enum RevealedEnvironmentValue {
     #[serde(rename = "text")]
@@ -930,14 +930,14 @@ pub(crate) enum RevealedEnvironmentValue {
     Secret { value: String },
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RevealedEnvironmentEntryResponse {
     key: String,
     value: RevealedEnvironmentValue,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "kind")]
 pub(crate) enum RevealedFieldResponse {
     #[serde(rename = "empty")]
@@ -960,6 +960,48 @@ pub(crate) enum RevealedFieldResponse {
     EnvironmentMap {
         entries: Vec<RevealedEnvironmentEntryResponse>,
     },
+}
+
+/*
+ * These response types carry revealed plaintext across the IPC boundary.
+ * Their Debug implementations are deliberately redacted so an accidental
+ * debug print cannot disclose secret values.
+ */
+impl std::fmt::Debug for RevealedFieldResponse {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = match self {
+            Self::Empty => "empty",
+            Self::Text { .. } => "text",
+            Self::Secret { .. } => "secret",
+            Self::Number { .. } => "number",
+            Self::Boolean { .. } => "boolean",
+            Self::MultipleText { .. } => "texts",
+            Self::MultipleSecret { .. } => "secrets",
+            Self::RecoveryCodes { .. } => "recoveryCodes",
+            Self::EnvironmentMap { .. } => "environmentMap",
+        };
+        write!(formatter, "RevealedFieldResponse(REDACTED, kind={kind})")
+    }
+}
+
+impl std::fmt::Debug for RevealedEnvironmentValue {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = match self {
+            Self::Text { .. } => "text",
+            Self::Secret { .. } => "secret",
+        };
+        write!(formatter, "RevealedEnvironmentValue(REDACTED, kind={kind})")
+    }
+}
+
+impl std::fmt::Debug for RevealedEnvironmentEntryResponse {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "RevealedEnvironmentEntryResponse(REDACTED, key_len={})",
+            self.key.len()
+        )
+    }
 }
 
 fn revealed_response(value: RevealedFieldValue) -> RevealedFieldResponse {

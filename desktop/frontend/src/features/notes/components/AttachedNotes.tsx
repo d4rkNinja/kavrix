@@ -35,7 +35,7 @@ import { NoteEditorDialog } from "./NoteEditorDialog"
 import { NoteRenameDialog } from "./NoteRenameDialog"
 
 type PendingAction =
-  | { kind: "reveal" | "copy" | "remove"; note: NoteMetadata }
+  | { kind: "reveal" | "copy" | "edit" | "remove"; note: NoteMetadata }
   | null
 
 /**
@@ -107,6 +107,8 @@ export function AttachedNotes({
         // The viewer opens only now that the confirmation has closed, so the
         // two modal layers never compete for the accessibility tree.
         setViewing(action.note)
+      } else if (action.kind === "edit") {
+        await openEditor(action.note)
       } else if (action.kind === "copy") {
         await service.copy({
           reference: action.note.id,
@@ -143,13 +145,25 @@ export function AttachedNotes({
     }
   }
 
+  /*
+   * Editing a sensitive note loads plaintext into the editor, so it requires
+   * the same explicit risk confirmation as reveal (matching the TUI gate).
+   * Previously revealed viewer content is never reused for editing without a
+   * fresh confirmation — display authorization does not imply edit
+   * authorization.
+   */
+  function requestEdit(note: NoteMetadata) {
+    if (note.sensitivity === "sensitive") {
+      setPending({ kind: "edit", note })
+      return
+    }
+    void openEditor(note)
+  }
+
   async function openEditor(note: NoteMetadata) {
     setError(null)
     try {
-      const content =
-        revealed?.noteId === note.id
-          ? revealed.content
-          : await service.reveal({ reference: note.id, credential: credentialRef, confirmed: true })
+      const content = await service.reveal({ reference: note.id, credential: credentialRef, confirmed: true })
       setEditing(note)
       setEditingContent(content)
     } catch (cause) {
@@ -198,7 +212,7 @@ export function AttachedNotes({
               <ContextMenuTrigger render={row} />
               <ContextMenuContent>
                 <ContextMenuItem onClick={() => openViewer(note)}>Open</ContextMenuItem>
-                <ContextMenuItem onClick={() => void openEditor(note)}>
+                <ContextMenuItem onClick={() => requestEdit(note)}>
                   <Pencil /> Edit…
                 </ContextMenuItem>
                 <ContextMenuItem onClick={() => setRenaming(note)}>Rename…</ContextMenuItem>
@@ -238,7 +252,14 @@ export function AttachedNotes({
         existing={editing}
         initialContent={editingContent}
         credential={credentialRef}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          /*
+           * Drop parent plaintext copies on every close path so drafts do not
+           * remain referable in component state after the editor closes.
+           */
+          setEditing(null)
+          setEditingContent("")
+        }}
         onSaved={() => void refresh()}
       />
       <NoteRenameDialog
@@ -285,7 +306,7 @@ export function AttachedNotes({
                   {viewing.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
                   {viewing.pinned ? "Unpin" : "Pin"}
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => void openEditor(viewing)}>
+                <Button type="button" variant="outline" size="sm" onClick={() => requestEdit(viewing)}>
                   <Pencil className="size-4" /> Edit
                 </Button>
                 <Button type="button" variant="outline" size="sm" onClick={() => setPending({ kind: "copy", note: viewing })}>
@@ -304,14 +325,16 @@ export function AttachedNotes({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {pending?.kind === "reveal" ? "Reveal secure note?" : pending?.kind === "copy" ? "Copy secure note?" : "Remove secure note?"}
+              {pending?.kind === "reveal" ? "Reveal secure note?" : pending?.kind === "copy" ? "Copy secure note?" : pending?.kind === "edit" ? "Edit sensitive note?" : "Remove secure note?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {pending?.kind === "reveal"
                 ? "Plaintext will be shown in this window and cleared from view after a short interval."
-                : pending?.kind === "copy"
-                  ? "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."
-                  : "The note will be archived inside the encrypted vault. This destructive action requires explicit confirmation."}
+                : pending?.kind === "edit"
+                  ? "Plaintext will be loaded into the editor and visible on screen while you edit. Make sure your screen is private before continuing."
+                  : pending?.kind === "copy"
+                    ? "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."
+                    : "The note will be archived inside the encrypted vault. This destructive action requires explicit confirmation."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

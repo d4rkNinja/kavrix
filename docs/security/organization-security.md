@@ -49,13 +49,24 @@ Documented residual copies for note content and organization metadata: the decry
 - Recursive folder removal tombstones credentials rather than deleting them, exactly matching credential-removal semantics — organization cleanup cannot destroy secret material or its recoverability properties.
 - Migration application is atomic in one compare-and-write mutation with post-mutation verification; the backup artifact is create-only owner-only and verified by readback before mutation begins.
 
-## Open security review items (not yet verified)
+## Independent security review outcome (`.devin/agents/handoffs/security-review-04-05.md`)
 
-Recorded honestly from the feature handoff; none of these is closed:
+The review found no critical findings. Remediated before close-out:
 
-1. Plaintext lifetime in IPC reveal responses and desktop JS editor/viewer state (copies in the webview layer are unmeasured).
-2. Tauri command capability granularity for organization commands (per-command permissions exist; whether reveal/copy need separate narrower capabilities is undecided).
-3. Audit behavior for organization mutations — currently no dedicated audit events; audit surface scaffolded.
-4. Legacy embedded-note handling during/after migration (opaque preservation is deliberate, but user visibility is absent).
-5. Whether attached-note inheritance is consistently enforced on every interface path (engine-enforced; interface regression coverage thin).
-6. Clipboard behavior parity for note copy across platforms (no real OS-clipboard evidence; recording-fake coverage only).
+- Desktop sensitive-note edit now requires the same explicit risk confirmation as reveal in both the standalone screen and attached-notes section; previously revealed viewer content is never reused for editing without fresh confirmation (matching the TUI gate).
+- Desktop sensitivity downgrade no longer self-confirms: the editor presents the consequences and requires a distinct explicit approval before `confirmSensitivityDowngrade` reaches the engine.
+- Desktop editor plaintext drafts are dropped from React state on every close path (save, cancel, dismiss), including parent screen copies. This is reference dropping, not memory erasure — JavaScript provides no zeroization.
+- Plaintext-bearing `Debug` was removed/redacted on IPC reveal response types so accidental debug logging cannot disclose secrets.
+- TUI paste sanitization buffers are zeroized.
+
+## Accepted limitations and release-blocking decisions
+
+Recorded honestly; none of these is closed:
+
+1. **Renderer-attested confirmation (release-blocking decision).** Desktop confirmation bits are renderer-supplied booleans; compromised renderer code could mint them. The service fails closed on missing flags, but this is not independent Rust mediation of the user gesture. The review recommends treating native/Rust-mediated confirmation (or platform reauthentication) as a release blocker for secret-bearing desktop operations; until decided, desktop authorization assurance is weaker than CLI/TUI and must not be claimed otherwise.
+2. **Plaintext lifetime residuals.** IPC reveal responses create non-zeroizable copies in serde values, Tauri transport serialization, and JS strings — inherent to the reveal feature but incompletely documented in earlier revisions. React state clearing drops references only. TUI rendering creates per-line display copies and `replace_range` reallocation remnants despite zeroizing ownership; terminal scrollback/frame buffers remain disclosure surfaces after explicit display.
+3. **Capability granularity defects.** `folder_update` also performs moves although `folder_move` is a separate capability; unsupported template mutation commands remain registered (typed fail-closed) as unnecessary attack surface.
+4. **Audit surface.** No dedicated audit events exist for credential, folder, tag, note, or migration mutations; removal operations tombstone/archive. The unified audit surface remains a verification blocker for the target operation contract.
+5. **Migration recovery posture.** Post-write verification failure occurs after publication with no restore workflow for the migration-scoped backup; errors do not yet state operator recovery options explicitly.
+6. **Legacy embedded-note visibility.** Migration copies legacy item/group notes into unified secure notes preserving originals; malformed unparseable legacy notes surface as per-note conflicts and are skipped (never silently dropped).
+7. **Clipboard parity.** No real OS-clipboard evidence for note copy on any platform; recording-fake coverage only.

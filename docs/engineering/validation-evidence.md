@@ -204,7 +204,7 @@ Scope: folders, managed tags, secure notes, credential moves, organization-aware
 - No cross-platform evidence (macOS only); no Windows/Linux claims.
 - No performance/benchmark evidence for large trees or high tag/note counts.
 - No CLI-vs-direct-engine parity harness: engine services are `pub(crate)`, so `tests/org_parity.rs` proves CLI executable consistency and six-process concurrent-mutation integrity (typed conflicts, no corruption, no lost successful mutations) rather than direct CLI-vs-engine comparison; structural parity for TUI/desktop holds because all interfaces dispatch through the same services, but that reasoning is architectural, not executable evidence.
-- No independent security review of plaintext lifetime in IPC reveal responses and desktop JS editor state (open item in `docs/security/organization-security.md`).
+- Independent adversarial security review completed (`.devin/agents/handoffs/security-review-04-05.md`); highs remediated, but the renderer-attestation release decision, plaintext-lifetime residuals, capability granularity defects, missing audit surface, and migration recovery posture remain open — see `docs/security/organization-security.md`. Feature 04/05 must not be called release-complete while these stand.
 - Migration backup format is migration-scoped with no restore workflow; skipped malformed legacy notes cannot be re-migrated because the completion marker prevents re-application.
 
 ## Explicit non-evidence and remaining blockers

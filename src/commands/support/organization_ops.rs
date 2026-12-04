@@ -933,8 +933,10 @@ pub(crate) fn run_note_copy(
             "autoClearSeconds": NOTE_COPY_AUTO_CLEAR_SECONDS,
         }));
     }
-    Ok(text_outcome("copied note content to clipboard
-"))
+    Ok(text_outcome(
+        "copied note content to clipboard
+",
+    ))
 }
 
 pub(crate) fn run_note_remove(

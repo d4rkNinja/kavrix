@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -47,6 +48,7 @@ export function NoteEditorDialog({
   const [preview, setPreview] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [downgradePending, setDowngradePending] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -59,10 +61,35 @@ export function NoteEditorDialog({
     setPinned(existing?.pinned ?? false)
     setPreview(false)
     setError(null)
+    setDowngradePending(false)
   }, [open, existing, initialContent])
+
+  /*
+   * Plaintext lifecycle: the draft is dropped from React state on every close
+   * path (cancel, save, overlay dismiss) rather than remaining referable in
+   * the mounted component tree. This is reference dropping, not memory
+   * erasure — JavaScript provides no zeroization — but it minimizes how long
+   * plaintext stays reachable in hook state and devtools inspection.
+   */
+  useEffect(() => {
+    if (open) return
+    setContent("")
+    setPreview(false)
+    setDowngradePending(false)
+  }, [open])
 
   async function save() {
     if (busy) return
+    /*
+     * Sensitivity downgrade is a distinct authorization decision: unchecking
+     * the sensitive box must not silently self-confirm. The operator sees the
+     * consequences and must explicitly approve before the engine receives
+     * confirmSensitivityDowngrade.
+     */
+    if (existing?.sensitivity === "sensitive" && !sensitive && !downgradePending) {
+      setDowngradePending(true)
+      return
+    }
     setBusy(true)
     setError(null)
     const tagList = tags.slice(0, 100)
@@ -163,6 +190,19 @@ export function NoteEditorDialog({
             </label>
           </div>
           {credential ? <p className="text-xs text-muted-foreground">Credential-attached notes inherit folder and tag organization from their credential.</p> : null}
+          {downgradePending ? (
+            <Alert variant="destructive">
+              <AlertTitle>Remove sensitive protection?</AlertTitle>
+              <AlertDescription>
+                Downgrading this note to standard removes the confirmation gate from future reveal and copy operations.
+                Anyone with vault access will be able to read it without additional authorization.
+              </AlertDescription>
+              <div className="mt-2 flex gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => { setDowngradePending(false); setSensitive(true) }}>Keep sensitive</Button>
+                <Button type="button" variant="destructive" size="sm" onClick={() => void save()}>Confirm downgrade</Button>
+              </div>
+            </Alert>
+          ) : null}
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
         </div>
         <DialogFooter>

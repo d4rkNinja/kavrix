@@ -38,6 +38,7 @@ import { NoteRenameDialog } from "../components/NoteRenameDialog"
 type ConfirmAction =
   | { kind: "reveal"; note: NoteMetadata }
   | { kind: "copy"; note: NoteMetadata }
+  | { kind: "edit"; note: NoteMetadata }
   | { kind: "remove"; note: NoteMetadata }
   | null
 
@@ -115,6 +116,8 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
     try {
       if (action.kind === "reveal") {
         await reveal(action.note)
+      } else if (action.kind === "edit") {
+        await openEditor(action.note)
       } else if (action.kind === "copy") {
         await service.copy({ reference: action.note.id, confirmed: true, autoClearSeconds: 45 })
       } else {
@@ -140,12 +143,26 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
     }
   }
 
-  async function edit(note: NoteMetadata) {
+  /*
+   * Editing a sensitive note loads plaintext into the editor, so it carries the
+   * same authorization weight as reveal. The TUI requires an explicit risk
+   * confirmation before the edit buffer is populated; the desktop matches that
+   * gate here instead of silently self-confirming the reveal. Previously
+   * revealed content is never reused for editing without a fresh confirmation,
+   * because the reveal timeout display does not imply edit authorization.
+   */
+  function edit(note: NoteMetadata) {
+    if (note.sensitivity === "sensitive") {
+      setConfirmAction({ kind: "edit", note })
+      return
+    }
+    void openEditor(note)
+  }
+
+  async function openEditor(note: NoteMetadata) {
     setError(null)
     try {
-      let content = ""
-      if (revealed?.noteId === note.id) content = revealed.content
-      else content = await service.reveal({ reference: note.id, confirmed: true })
+      const content = await service.reveal({ reference: note.id, confirmed: true })
       setEditing(note)
       setEditingContent(content)
       setEditorOpen(true)
@@ -212,7 +229,7 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
                     <ContextMenuTrigger render={row} />
                     <ContextMenuContent>
                       <ContextMenuItem onClick={() => selectNote(note)}>Open</ContextMenuItem>
-                      <ContextMenuItem onClick={() => void edit(note)}>Edit…</ContextMenuItem>
+                      <ContextMenuItem onClick={() => edit(note)}>Edit…</ContextMenuItem>
                       <ContextMenuItem onClick={() => setRenaming(note)}>Rename…</ContextMenuItem>
                       <ContextMenuSeparator />
                       <ContextMenuItem disabled={revealed?.noteId === note.id} onClick={() => setConfirmAction({ kind: "reveal", note })}>
@@ -251,7 +268,7 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
                 </div>
                 <div className="flex flex-wrap gap-1">
                   <Button type="button" variant="outline" size="sm" onClick={() => void togglePin(selected)}>{selected.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />} {selected.pinned ? "Unpin" : "Pin"}</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => void edit(selected)}>Edit</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => edit(selected)}>Edit</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => setConfirmAction({ kind: "copy", note: selected })}><Copy className="size-4" /> Copy</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => setConfirmAction({ kind: "remove", note: selected })}><Trash2 className="size-4" /> Remove</Button>
                 </div>
@@ -277,7 +294,22 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
           )}
         </ScrollArea>
       </div>
-      <NoteEditorDialog open={editorOpen} service={service} existing={editing} initialContent={editingContent} onClose={() => setEditorOpen(false)} onSaved={() => void refresh()} />
+      <NoteEditorDialog
+        open={editorOpen}
+        service={service}
+        existing={editing}
+        initialContent={editingContent}
+        onClose={() => {
+          /*
+           * Parent plaintext copies are dropped on every close path so drafts
+           * do not remain referable in screen state after the editor closes.
+           */
+          setEditorOpen(false)
+          setEditingContent("")
+          setEditing(null)
+        }}
+        onSaved={() => void refresh()}
+      />
       {/*
        * Renaming never carries a credential reference here, matching every
        * other operation in this screen: note identifiers are unique, so the
@@ -300,14 +332,16 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirmAction?.kind === "reveal" ? "Reveal secure note?" : confirmAction?.kind === "copy" ? "Copy secure note?" : "Remove secure note?"}
+              {confirmAction?.kind === "reveal" ? "Reveal secure note?" : confirmAction?.kind === "copy" ? "Copy secure note?" : confirmAction?.kind === "edit" ? "Edit sensitive note?" : "Remove secure note?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirmAction?.kind === "reveal"
                 ? "Plaintext will be shown in this window and cleared from view after a short interval. Clipboard and screen privacy remain your responsibility."
-                : confirmAction?.kind === "copy"
-                  ? "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."
-                  : "The note will be archived inside the encrypted vault. This destructive action requires explicit confirmation."}
+                : confirmAction?.kind === "edit"
+                  ? "Plaintext will be loaded into the editor and visible on screen while you edit. Make sure your screen is private before continuing."
+                  : confirmAction?.kind === "copy"
+                    ? "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."
+                    : "The note will be archived inside the encrypted vault. This destructive action requires explicit confirmation."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
