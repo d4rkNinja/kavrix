@@ -235,3 +235,28 @@ dirty-protection, format toggle, safe markdown preview. 76/76 TUI tests.
   OS-clipboard behavior, MongoDB-backed organization/migration, non-macOS
   platforms, performance benchmarks, independent plaintext-lifetime security
   review of IPC reveal responses and JS editor state.
+
+---
+
+## Final validation evidence (commit `2daebf9`, end of completion cycle)
+
+Executed against the final integrated tree:
+
+- `cargo fmt --all -- --check` — clean
+- `cargo clippy --locked --all-targets -- -D warnings` — clean
+- `cargo test --locked` — **302 lib + 14 CLI black-box + 2 org-parity tests pass, 0 failed**, 1 ignored (live-MongoDB test). One earlier full-run flake in the concurrent-initialization black-box test did not reproduce in two subsequent full runs and in isolation; it is timing-sensitive concurrency evidence, monitored not weakened.
+- `cargo build --locked --release` — pass (1m27s)
+- `python3 -B scripts/check-module-boundaries.py` — pass
+- `python3 -B scripts/check-docs.py` — pass
+- `npm --prefix desktop/frontend run typecheck|lint|test|build` — pass; **169/169 frontend tests** (lint retains the accepted baseline of pre-existing `set-state-in-effect` warnings)
+- `cargo deny --locked check all` + `cargo audit` — pass after pin-project-lite bump; remaining advisories are pre-existing transitive (chrono/paste unmaintained, lru unsound) with no fix in the transitive closure — documented, not regressions.
+
+Independent security review of plaintext lifetimes, authorization
+consistency, Tauri capabilities, and migration security was commissioned at
+the end of the cycle (see `.devin/agents/handoffs/security-review-04-05.md`
+when present). Its findings are the authoritative continuation input for any
+residual security work before Feature 04/05 can be called verified-complete.
+
+Commits: `cbe669d` (desktop core), `c45b3e2` (Ratatui workflows),
+`2daebf9` (migration, context menus, editor, probes, parity, docs, fixes).
+All work is local on `main-rust`; nothing pushed.
