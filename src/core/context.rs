@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::core::contracts::{FeatureArea, FeatureService, ServiceRegistry};
 use crate::core::lifecycle::{LifecycleContext, LifecyclePhase};
+use crate::core::project_config::{ProjectConfigSource, UnavailableProjectConfig};
 use crate::core::types::RuntimeEnvironment;
 use crate::core::types::time::{Clock, SystemClock, Timestamp};
 
@@ -51,6 +52,7 @@ pub struct AppContext {
     clock: Arc<dyn Clock>,
     services: ServiceRegistry,
     config: Arc<dyn NonSecretConfig>,
+    project_config: Arc<dyn ProjectConfigSource>,
     redaction: Arc<dyn RedactionBoundary>,
     lifecycle: LifecycleContext,
     environment: RuntimeEnvironment,
@@ -81,6 +83,12 @@ impl AppContext {
         &self.config
     }
 
+    /// Strict project-file configuration source.
+    #[must_use]
+    pub fn project_config(&self) -> &Arc<dyn ProjectConfigSource> {
+        &self.project_config
+    }
+
     /// Redaction policy selected for this invocation.
     #[must_use]
     pub fn redaction(&self) -> &Arc<dyn RedactionBoundary> {
@@ -106,6 +114,7 @@ impl std::fmt::Debug for AppContext {
             .debug_struct("AppContext")
             .field("services", &self.services)
             .field("config", &self.config)
+            .field("project_config", &self.project_config)
             .field("redaction", &self.redaction)
             .field("lifecycle", &self.lifecycle)
             .field("environment", &self.environment)
@@ -120,6 +129,7 @@ pub struct AppContextBuilder {
     clock: Option<Arc<dyn Clock>>,
     services: Option<ServiceRegistry>,
     config: Option<Arc<dyn NonSecretConfig>>,
+    project_config: Option<Arc<dyn ProjectConfigSource>>,
     redaction: Option<Arc<dyn RedactionBoundary>>,
     environment: Option<RuntimeEnvironment>,
 }
@@ -157,6 +167,13 @@ impl AppContextBuilder {
         self
     }
 
+    /// Injects the strict project-file configuration source.
+    #[must_use]
+    pub fn with_project_config(mut self, config: Arc<dyn ProjectConfigSource>) -> Self {
+        self.project_config = Some(config);
+        self
+    }
+
     /// Injects the redaction policy. Production callers should almost always
     /// keep the masked default.
     #[must_use]
@@ -189,6 +206,9 @@ impl AppContextBuilder {
             config: self
                 .config
                 .unwrap_or_else(|| Arc::new(DefaultNonSecretConfig) as Arc<dyn NonSecretConfig>),
+            project_config: self.project_config.unwrap_or_else(|| {
+                Arc::new(UnavailableProjectConfig) as Arc<dyn ProjectConfigSource>
+            }),
             redaction: self.redaction.unwrap_or_else(|| {
                 Arc::new(DefaultRedactionBoundary) as Arc<dyn RedactionBoundary>
             }),

@@ -13,11 +13,11 @@ pub(crate) fn execute(
     invocation: &CommandInvocation,
     context: &AppContext,
 ) -> Result<CommandOutcome, AppError> {
-    let (credentials, _frames) = unlock(matches, context, 0)?;
+    unlock(matches, context, 0)?;
     let backup_file = explicit(matches, "backup-file")
         .ok_or_else(|| usage("a --backup-file destination is required"))?;
     let vault_id = explicit(matches, "vault");
-    let service = MigrationService::new(credentials);
+    let service = context.services().migration_service::<MigrationService>()?;
     let confirmed = if flag(matches, "confirm") {
         true
     } else {

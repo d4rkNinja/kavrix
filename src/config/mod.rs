@@ -5,6 +5,8 @@
 //! the composition root. Future loaders must validate permissions through the
 //! filesystem infrastructure port before trusting file contents.
 
+pub(crate) mod project;
+
 use std::path::PathBuf;
 
 use crate::shared::paths::ProtectedPathBuf;

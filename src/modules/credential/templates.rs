@@ -4,7 +4,6 @@
 //! template persistence is deliberately not part of this milestone; custom
 //! fields are stored inline on the credential item instead.
 
-#![allow(dead_code)] // Shared crate-visible service/API surface is consumed by interface adapters in later composition tasks.
 use serde_json::{Value, json};
 
 use crate::modules::credential::domain::{

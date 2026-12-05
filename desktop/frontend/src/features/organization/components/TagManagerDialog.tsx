@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import type { CSSProperties } from "react"
 import { GitMerge, Pencil, Trash2 } from "lucide-react"
 
 import {
@@ -22,7 +23,9 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { OrganizationService, TagDetails } from "../contracts"
 import { TAG_COLORS, updateTagColor } from "../operations"
 
@@ -130,7 +133,7 @@ export function TagManagerDialog({
               <p className="py-4 text-center text-sm text-muted-foreground">No tags in this vault yet.</p>
             ) : null}
             {tags.map((tag) => (
-              <div key={tag.id} className="flex items-center gap-2 rounded-md border px-2 py-1.5">
+              <div key={tag.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5">
                 {edit?.tag.id === tag.id ? (
                   <form
                     className="flex min-w-0 flex-1 items-center gap-1"
@@ -148,7 +151,7 @@ export function TagManagerDialog({
                     <Input
                       value={edit.name}
                       maxLength={128}
-                      className="h-7"
+                      className="h-8"
                       autoFocus
                       onChange={(event) => setEdit({ tag, name: event.target.value })}
                     />
@@ -157,27 +160,47 @@ export function TagManagerDialog({
                   </form>
                 ) : (
                   <>
-                    <Badge variant="secondary" className="gap-1">
-                      {tag.color ? <span className="size-2 rounded-full" style={{ backgroundColor: tag.color }} /> : null}
-                      {tag.name}
+                    <Badge variant="secondary" className="max-w-full min-w-0 gap-1">
+                      {tag.color ? (
+                        <span
+                          className="size-2 shrink-0 rounded-full bg-(--tag-color)"
+                          style={{ "--tag-color": tag.color } as CSSProperties}
+                        />
+                      ) : null}
+                      <span className="truncate">{tag.name}</span>
                     </Badge>
                     <span className="text-xs text-muted-foreground">
                       {tag.usageCount} credential{tag.usageCount === 1 ? "" : "s"}
                       {tag.noteUsageCount > 0 ? `, ${tag.noteUsageCount} note${tag.noteUsageCount === 1 ? "" : "s"}` : ""}
                     </span>
                     <div className="flex-1" />
-                    <div className="flex items-center gap-0.5" aria-label={`Color for ${tag.name}`}>
-                      {TAG_COLORS.map((color) => (
-                        <button
-                          key={color || "none"}
-                          type="button"
-                          aria-label={color ? `Set color ${color}` : "Clear color"}
-                          className={`size-4 rounded-full border ${tag.color === color || (!tag.color && color === "") ? "ring-2 ring-ring" : ""}`}
-                          style={color ? { backgroundColor: color } : { background: "transparent" }}
-                          onClick={() => void setColor(tag, color)}
-                        />
-                      ))}
-                    </div>
+                    <ToggleGroup
+                      aria-label={`Color for ${tag.name}`}
+                      className="gap-0.5"
+                      value={[tag.color || "none"]}
+                      onValueChange={(next) => {
+                        const color = next[0]
+                        if (color === undefined) return
+                        void setColor(tag, color === "none" ? "" : color)
+                      }}
+                    >
+                      {TAG_COLORS.map((color) => {
+                        const active = tag.color === color || (!tag.color && color === "")
+                        return (
+                          <ToggleGroupItem
+                            key={color || "none"}
+                            value={color || "none"}
+                            aria-label={color ? `Set color ${color}` : "Clear color"}
+                            className={`size-6 rounded-full ${active ? "ring-2 ring-ring" : ""}`}
+                          >
+                            <span
+                              className="size-3.5 rounded-full border bg-(--tag-color)"
+                              style={{ "--tag-color": color || "transparent" } as CSSProperties}
+                            />
+                          </ToggleGroupItem>
+                        )
+                      })}
+                    </ToggleGroup>
                     <Button type="button" variant="ghost" size="icon-sm" aria-label={`Rename ${tag.name}`} onClick={() => setEdit({ tag, name: tag.name })}>
                       <Pencil className="size-3.5" />
                     </Button>
@@ -205,17 +228,17 @@ export function TagManagerDialog({
               </AlertDialogDescription>
             </AlertDialogHeader>
             <Label htmlFor="merge-target">Merge into</Label>
-            <select
+            <NativeSelect
               id="merge-target"
-              className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
+              className="w-full"
               value={merge?.target ?? ""}
               onChange={(event) => merge && setMerge({ ...merge, target: event.target.value })}
             >
-              <option value="" disabled>Select target tag</option>
+              <NativeSelectOption value="" disabled>Select target tag</NativeSelectOption>
               {tags.filter((tag) => tag.id !== merge?.source.id).map((tag) => (
-                <option key={tag.id} value={tag.id}>{tag.name}</option>
+                <NativeSelectOption key={tag.id} value={tag.id}>{tag.name}</NativeSelectOption>
               ))}
-            </select>
+            </NativeSelect>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
               <AlertDialogAction

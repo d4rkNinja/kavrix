@@ -15,19 +15,24 @@ use tauri::test::MockRuntime;
 use crate::infrastructure::crypto::RustCryptoPrimitives;
 use crate::infrastructure::filesystem::LocalProtectedFileSystem;
 use crate::infrastructure::storage::LocalDatabaseStoreFactory;
+use crate::modules::activity::UsageService;
 use crate::modules::credential::domain::FieldValueInput;
 use crate::modules::credential::service::{
     CreateCredentialRequest, CredentialService, TemplateValueInput, UnlockRequest,
 };
+use crate::modules::environment::EnvironmentService;
+use crate::modules::execution::ExecutionService;
 use crate::modules::key::KeyService;
 use crate::modules::onboarding::service::{
     InitializationRequest, NeverCancelled, OnboardingEngine, StorageSelection,
 };
+use crate::modules::project::ProjectService;
 use crate::modules::security::SecurityService;
 use crate::security::secrets::SecretString;
 
 use super::credential::DesktopCredentialState;
 use super::organization::DesktopOrganizationState;
+use super::project::DesktopProjectState;
 use super::security::DesktopKeySecurityState;
 use super::tauri::credential_organization_invoke_handler;
 
@@ -39,7 +44,8 @@ const NEW_MASTER: &str = "ipc-probe-new-master-passphrase-canary-001";
 const COPY_PASSPHRASE: &str = "ipc-probe-copy-passphrase-canary-001";
 const SHARE_PASSPHRASE: &str = "ipc-probe-share-passphrase-canary-001";
 const RESET_PASSPHRASE: &str = "ipc-probe-reset-passphrase-canary-001";
-const CANARIES: [&str; 8] = [
+const PROJECT_SECRET: &str = "ipc-probe-project-value-canary-001";
+const CANARIES: [&str; 9] = [
     MASTER,
     RECOVERY,
     CREDENTIAL_SECRET,
@@ -48,6 +54,7 @@ const CANARIES: [&str; 8] = [
     COPY_PASSPHRASE,
     SHARE_PASSPHRASE,
     RESET_PASSPHRASE,
+    PROJECT_SECRET,
 ];
 
 fn test_dir(tag: &str) -> PathBuf {
@@ -181,10 +188,29 @@ impl ProbeFixture {
             Arc::new(crate::infrastructure::locking::LocalLocking::new()),
         ));
         let security_service = Arc::new(SecurityService::new(key_service.clone()));
+        let projects = Arc::new(ProjectService::new(service.clone()));
+        let environments = Arc::new(EnvironmentService::new(projects.clone()));
+        let usage = Arc::new(UsageService::new(service.clone()));
+        let execution = Arc::new(ExecutionService::new(
+            projects.clone(),
+            environments.clone(),
+            usage.clone(),
+            Arc::new(crate::infrastructure::process::LocalProcessRunner::new()),
+        ));
         let app = tauri::test::mock_builder()
             .manage(DesktopCredentialState::new(service.clone()))
-            .manage(DesktopOrganizationState::new(service.clone()))
+            .manage(DesktopOrganizationState::new(
+                crate::modules::credential::folders::FolderService::new(service.clone()),
+                crate::modules::credential::tags::TagService::new(service.clone()),
+                crate::modules::note::NoteService::new(service.clone()),
+            ))
             .manage(DesktopKeySecurityState::new(key_service, security_service))
+            .manage(DesktopProjectState::new(
+                projects,
+                environments,
+                usage,
+                execution,
+            ))
             .invoke_handler(credential_organization_invoke_handler())
             .build(tauri::generate_context!(
                 "desktop/tauri.conf.json",
@@ -762,4 +788,194 @@ fn key_security_ipc_round_trip_and_transport_boundaries() {
     .expect_err("remote origin must not receive key/security command access");
     assert!(remote.to_string().contains("not allowed"));
     assert_no_canaries(&remote, "remote key/security ACL denial");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // One unlocked fixture keeps the project/environment probe sequence observable.
+fn raw_ipc_project_environment_and_usage_probes() {
+    let fixture = ProbeFixture::fresh("projects");
+
+    let created = expect_success(
+        &fixture,
+        "project_create",
+        json!({"name":"ipc-project"}),
+        "create project",
+    );
+    assert_eq!(created["projectRevision"].as_u64(), Some(0));
+    expect_error(
+        &fixture,
+        "project_create",
+        Some(json!({"name":"IPC-Project"})),
+        "conflict",
+        "normalized duplicate project name",
+    );
+    let listed = expect_success(&fixture, "project_list", json!({}), "list projects");
+    assert_eq!(listed["total"].as_u64(), Some(1));
+    let project = expect_success(
+        &fixture,
+        "project_get",
+        json!({"project":"ipc-project"}),
+        "get project",
+    );
+    assert_eq!(project["project"]["name"], "ipc-project");
+
+    let environment = expect_success(
+        &fixture,
+        "environment_create",
+        json!({"project":"ipc-project","name":"customer-demo"}),
+        "create dynamic environment",
+    );
+    assert!(environment["environmentId"].is_string());
+    expect_success(
+        &fixture,
+        "environment_create",
+        json!({"project":"ipc-project","name":"worker"}),
+        "create second environment",
+    );
+    expect_error(
+        &fixture,
+        "environment_create",
+        Some(json!({"project":"ipc-project","name":"Customer-Demo"})),
+        "conflict",
+        "duplicate environment name",
+    );
+
+    let added = expect_success(
+        &fixture,
+        "environment_variable_add",
+        json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "variable":"CANARY_VAR",
+            "value":PROJECT_SECRET
+        }),
+        "add direct variable",
+    );
+    assert!(added["environmentRevision"].is_number());
+    let details = expect_success(
+        &fixture,
+        "environment_get",
+        json!({"project":"ipc-project","environment":"customer-demo"}),
+        "get environment",
+    );
+    let variables = details["variables"]
+        .as_array()
+        .expect("variables array response");
+    assert_eq!(variables.len(), 1);
+    assert_eq!(variables[0]["name"], "CANARY_VAR");
+    assert!(
+        variables[0].get("value").is_none(),
+        "environment metadata must never include direct values"
+    );
+    assert!(details["revisionHistory"].is_array());
+
+    expect_success(
+        &fixture,
+        "environment_variable_update",
+        json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "variable":"CANARY_VAR",
+            "sensitive":false,
+            "description":"non-secret classification"
+        }),
+        "update variable metadata",
+    );
+
+    let comparison = expect_success(
+        &fixture,
+        "environment_compare",
+        json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "otherEnvironment":"worker"
+        }),
+        "compare environments",
+    );
+    assert_eq!(comparison["differences"].as_u64(), Some(1));
+
+    let preview = expect_success(
+        &fixture,
+        "environment_import_preview",
+        json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "content":"CANARY_VAR=replacement\nNEW_VAR=value\n"
+        }),
+        "preview dotenv import",
+    );
+    assert_eq!(preview["valid"], true);
+    assert_eq!(preview["total"].as_u64(), Some(2));
+    assert_eq!(preview["conflictCount"].as_u64(), Some(1));
+    assert_eq!(preview["newCount"].as_u64(), Some(1));
+
+    expect_error(
+        &fixture,
+        "environment_import",
+        Some(json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "content":"CANARY_VAR=replacement\nNEW_VAR=value\n"
+        })),
+        "conflict",
+        "default import conflict rejection",
+    );
+    let imported = expect_success(
+        &fixture,
+        "environment_import",
+        json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "content":"CANARY_VAR=replacement\nNEW_VAR=value\n",
+            "conflictStrategy":"skip"
+        }),
+        "skip-conflict import",
+    );
+    assert_eq!(imported["added"].as_u64(), Some(1));
+    assert_eq!(imported["skipped"].as_u64(), Some(1));
+
+    let report = expect_success(
+        &fixture,
+        "environment_validate",
+        json!({"project":"ipc-project","environment":"customer-demo"}),
+        "validate environment",
+    );
+    assert_eq!(report["valid"], true);
+
+    expect_error(
+        &fixture,
+        "project_create",
+        Some(json!({"name":"bad","unknown":true})),
+        "transport",
+        "unknown request field",
+    );
+    expect_error(
+        &fixture,
+        "project_list",
+        Some(json!({"vaultId":wrong_vault_id(&fixture.vault_id)})),
+        "authorization-denied",
+        "cross-vault project scope",
+    );
+    expect_error(
+        &fixture,
+        "environment_import",
+        Some(json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "content":"A=1",
+            "conflictStrategy":"merge"
+        })),
+        "validation",
+        "unsupported conflict strategy",
+    );
+
+    let usage = expect_success(
+        &fixture,
+        "usage_list",
+        json!({"executions":true}),
+        "list executions",
+    );
+    assert_eq!(usage["items"].as_array().map(Vec::len), Some(0));
+    let stats = expect_success(&fixture, "usage_stats", json!({}), "usage statistics");
+    assert_eq!(stats["totalExecutions"].as_u64(), Some(0));
 }

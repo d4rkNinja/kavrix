@@ -80,6 +80,28 @@ pub enum StoreError {
     Operation,
 }
 
+/// Result of one logical database-and-vault read.
+///
+/// The explicit missing variants preserve the authentication/not-found
+/// distinction the credential service exposes without requiring a second
+/// storage round trip just to learn which record was absent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DatabaseVaultRead {
+    /// The database record itself is absent.
+    DatabaseMissing,
+    /// The database exists but the requested vault is absent.
+    VaultMissing,
+    /// Both records were read. The documents are boxed because they are large
+    /// relative to the unit missing variants and this result is moved between
+    /// services rather than stored.
+    Found {
+        /// The database document.
+        database: Box<DatabaseDocument>,
+        /// The requested vault document.
+        vault: Box<VaultDocument>,
+    },
+}
+
 /// Zero-knowledge encrypted database store boundary. Implementations are
 /// structurally unable to decrypt: they only ever see ciphertext envelopes
 /// and non-secret routing metadata.
@@ -117,6 +139,46 @@ pub trait DatabaseStorePort: Send {
         database_id: &str,
         vault_id: &str,
     ) -> Result<Option<VaultDocument>, StoreError>;
+
+    /// Reads the database and all of its vaults from one storage snapshot.
+    ///
+    /// The default implementation composes the narrower read methods.
+    /// Backends that store the database and its vaults in one physical
+    /// container should override this to avoid reading and parsing that
+    /// container twice. Callers must still authenticate every returned
+    /// envelope; this method is a storage optimization, not a trust boundary.
+    fn read_database_with_vaults(
+        &mut self,
+        database_id: &str,
+    ) -> Result<Option<(DatabaseDocument, Vec<VaultDocument>)>, StoreError> {
+        let Some(database) = self.read_database(database_id)? else {
+            return Ok(None);
+        };
+        let vaults = self.list_vaults(database_id)?;
+        Ok(Some((database, vaults)))
+    }
+
+    /// Reads the database and one vault from one logical storage snapshot.
+    ///
+    /// The default implementation composes the narrower read methods.
+    /// Container-backed stores should override this to read the container
+    /// once while preserving the database-missing/vault-missing distinction.
+    fn read_database_and_vault(
+        &mut self,
+        database_id: &str,
+        vault_id: &str,
+    ) -> Result<DatabaseVaultRead, StoreError> {
+        let Some(database) = self.read_database(database_id)? else {
+            return Ok(DatabaseVaultRead::DatabaseMissing);
+        };
+        let Some(vault) = self.read_vault(database_id, vault_id)? else {
+            return Ok(DatabaseVaultRead::VaultMissing);
+        };
+        Ok(DatabaseVaultRead::Found {
+            database: Box::new(database),
+            vault: Box::new(vault),
+        })
+    }
 
     /// Replaces one vault document when the persisted revision still equals
     /// `expected_revision`. The replacement document must carry exactly

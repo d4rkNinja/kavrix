@@ -5,8 +5,8 @@ import { cn, describedBy } from "./utils"
 describe("cn", () => {
   it("joins truthy class values without exposing undefined or false", () => {
     const includeHidden = false
-    expect(cn("kavrix", includeHidden && "hidden", undefined, "shell")).toBe(
-      "kavrix shell",
+    expect(cn("flex", includeHidden && "hidden", undefined, "items-center")).toBe(
+      "flex items-center",
     )
   })
 })

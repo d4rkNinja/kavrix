@@ -10,6 +10,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { CredentialService } from "../service"
@@ -104,29 +113,64 @@ export function CredentialActionDialog({
     }
   }
 
+  const removing = action?.kind === "remove"
+  const actionLabel = removing
+    ? "Remove credential"
+    : action?.kind === "duplicate"
+      ? "Duplicate credential"
+      : "Rename credential"
+
+  if (removing) {
+    return (
+      <AlertDialog open={action !== null} onOpenChange={(open) => { if (!open) onClose() }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove credential?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes the credential from active listings. Type its exact
+              name to confirm.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="grid gap-1.5">
+            <Label htmlFor="credential-action-name">Confirm name</Label>
+            <Input
+              id="credential-action-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              autoComplete="off"
+            />
+            {error ? <p className="text-xs text-destructive">{error}</p> : null}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busy || name.trim().length === 0 || name !== action?.target.name}
+              onClick={(event) => {
+                event.preventDefault()
+                void run()
+              }}
+            >
+              Remove credential
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    )
+  }
+
   return (
-    <AlertDialog open={action !== null} onOpenChange={(open) => { if (!open) onClose() }}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {action?.kind === "rename"
-              ? "Rename credential"
-              : action?.kind === "duplicate"
-                ? "Duplicate credential"
-                : "Remove credential"}
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {action?.kind === "remove"
-              ? "This removes the credential from active listings. Type its exact name to confirm."
-              : action?.kind === "duplicate"
-                ? "Secret field values are copied inside the encrypted vault. This requires explicit authorization."
-                : "Enter the new name."}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
+    <Dialog open={action !== null} onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{actionLabel}?</DialogTitle>
+          <DialogDescription>
+            {action?.kind === "duplicate"
+              ? "Secret field values are copied inside the encrypted vault. This requires explicit authorization."
+              : "Enter the new name."}
+          </DialogDescription>
+        </DialogHeader>
         <div className="grid gap-1.5">
-          <Label htmlFor="credential-action-name">
-            {action?.kind === "remove" ? "Confirm name" : "Name"}
-          </Label>
+          <Label htmlFor="credential-action-name">Name</Label>
           <Input
             id="credential-action-name"
             value={name}
@@ -135,23 +179,19 @@ export function CredentialActionDialog({
           />
           {error ? <p className="text-xs text-destructive">{error}</p> : null}
         </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={
-              busy ||
-              name.trim().length === 0 ||
-              (action?.kind === "remove" && name !== action.target.name)
-            }
-            onClick={(event) => {
-              event.preventDefault()
-              void run()
-            }}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={busy || name.trim().length === 0}
+            onClick={() => void run()}
           >
-            {action?.kind === "remove" ? "Remove" : "Confirm"}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+            {actionLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

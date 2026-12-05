@@ -1,8 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import type { CSSProperties } from "react"
 import { Plus, X } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
+import { Button } from "@/components/ui/button"
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxContent,
+  ComboboxItem,
+  ComboboxList,
+  useComboboxAnchor,
+} from "@/components/ui/combobox"
 import { cn } from "@/lib/utils"
 import type { OrganizationService, TagDetails } from "../contracts"
 
@@ -28,8 +38,7 @@ export function TagPicker({
   const [available, setAvailable] = useState<TagDetails[]>([])
   const [query, setQuery] = useState("")
   const [open, setOpen] = useState(false)
-  const [highlight, setHighlight] = useState(0)
-  const rootRef = useRef<HTMLDivElement>(null)
+  const anchor = useComboboxAnchor()
 
   useEffect(() => {
     let cancelled = false
@@ -45,16 +54,6 @@ export function TagPicker({
       cancelled = true
     }
   }, [service])
-
-  useEffect(() => {
-    function closeOnOutside(event: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener("mousedown", closeOnOutside)
-    return () => document.removeEventListener("mousedown", closeOnOutside)
-  }, [])
 
   const selectedNormalized = useMemo(
     () => new Set(selected.map((tag) => tag.trim().toLowerCase())),
@@ -75,129 +74,81 @@ export function TagPicker({
     !selectedNormalized.has(trimmedQuery.toLowerCase()) &&
     !available.some((tag) => tag.normalizedName === trimmedQuery.toLowerCase())
 
-  function add(tagName: string) {
-    const name = tagName.trim()
-    if (name === "" || selectedNormalized.has(name.toLowerCase())) return
-    onChange([...selected, name])
-    setQuery("")
-    setHighlight(0)
-  }
+  const optionNames = [...filtered.map((tag) => tag.name), ...(canCreate ? [trimmedQuery] : [])]
 
   function remove(tagName: string) {
     onChange(selected.filter((tag) => tag !== tagName))
   }
 
-  const optionCount = filtered.length + (canCreate ? 1 : 0)
-
-  function onKeyDown(event: React.KeyboardEvent) {
-    if (event.key === "ArrowDown") {
-      event.preventDefault()
-      setOpen(true)
-      setHighlight((index) => Math.min(index + 1, Math.max(optionCount - 1, 0)))
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault()
-      setHighlight((index) => Math.max(index - 1, 0))
-    } else if (event.key === "Enter") {
-      if (!open || optionCount === 0) return
-      event.preventDefault()
-      if (highlight < filtered.length) {
-        add(filtered[highlight].name)
-      } else if (canCreate) {
-        add(trimmedQuery)
-      }
-    } else if (event.key === "Escape") {
-      setOpen(false)
-    } else if (event.key === "Backspace" && query === "" && selected.length > 0) {
-      remove(selected[selected.length - 1])
-    }
-  }
-
   return (
-    <div ref={rootRef} className="relative">
-      <div
-        className={cn(
-          "flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-transparent px-1.5 py-1 text-sm focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30",
-          disabled && "opacity-50",
-        )}
-      >
+    <Combobox
+      multiple
+      items={optionNames}
+      filter={null}
+      value={selected}
+      onValueChange={(next) => {
+        onChange(next)
+        setQuery("")
+      }}
+      inputValue={query}
+      onInputValueChange={(next) => {
+        setQuery(next)
+        setOpen(true)
+      }}
+      open={open}
+      onOpenChange={(next) => setOpen(next)}
+    >
+      <ComboboxChips ref={anchor} className={cn(disabled && "opacity-50")}>
         {selected.map((tag) => (
-          <Badge key={tag} variant="secondary" className="gap-0.5">
+          <ComboboxChip key={tag} showRemove={false}>
             {tag}
             {!disabled ? (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 aria-label={`Remove tag ${tag}`}
-                className="rounded-full hover:text-destructive"
+                className="-ml-1 rounded-full opacity-50 hover:opacity-100"
                 onClick={() => remove(tag)}
               >
                 <X className="size-3" />
-              </button>
+              </Button>
             ) : null}
-          </Badge>
+          </ComboboxChip>
         ))}
-        <Input
+        <ComboboxChipsInput
           id={id}
-          value={query}
           disabled={disabled}
           placeholder={selected.length === 0 ? "Add tags…" : ""}
           className="h-6 min-w-16 flex-1 border-0 bg-transparent px-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
-          onChange={(event) => {
-            setQuery(event.target.value)
-            setOpen(true)
-            setHighlight(0)
-          }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={onKeyDown}
-          role="combobox"
-          aria-expanded={open}
           aria-label="Search or create tags"
+          onFocus={() => setOpen(true)}
         />
-      </div>
-      {open && optionCount > 0 ? (
-        <div
-          role="listbox"
-          className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-md border bg-popover p-1 shadow-md"
-        >
-          {filtered.map((tag, index) => (
-            <button
-              key={tag.id}
-              type="button"
-              role="option"
-              aria-selected={index === highlight}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm",
-                index === highlight && "bg-accent",
-              )}
-              onMouseEnter={() => setHighlight(index)}
-              onClick={() => add(tag.name)}
-            >
+      </ComboboxChips>
+      <ComboboxContent anchor={anchor}>
+        <ComboboxList>
+          {filtered.map((tag) => (
+            <ComboboxItem key={tag.id} value={tag.name}>
               {tag.color ? (
-                <span className="size-2 rounded-full" style={{ backgroundColor: tag.color }} />
+                <span
+                  className="size-2 rounded-full bg-(--tag-color)"
+                  style={{ "--tag-color": tag.color } as CSSProperties}
+                />
               ) : null}
               <span className="min-w-0 flex-1 truncate">{tag.name}</span>
               <span className="text-xs text-muted-foreground">{tag.usageCount}</span>
-            </button>
+            </ComboboxItem>
           ))}
           {canCreate ? (
-            <button
-              type="button"
-              role="option"
-              aria-selected={highlight === filtered.length}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-sm",
-                highlight === filtered.length && "bg-accent",
-              )}
-              onMouseEnter={() => setHighlight(filtered.length)}
-              onClick={() => add(trimmedQuery)}
-            >
+            <ComboboxItem value={trimmedQuery}>
               <Plus className="size-3.5" />
               <span>
                 Create <span className="font-medium">{trimmedQuery}</span>
               </span>
-            </button>
+            </ComboboxItem>
           ) : null}
-        </div>
-      ) : null}
-    </div>
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
   )
 }

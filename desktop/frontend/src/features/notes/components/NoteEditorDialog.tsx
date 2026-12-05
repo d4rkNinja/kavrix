@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useState } from "react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -13,6 +23,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { createTauriOrganizationService } from "@/features/organization"
 import { FolderPicker } from "@/features/organization/components/FolderPicker"
@@ -49,6 +60,7 @@ export function NoteEditorDialog({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [downgradePending, setDowngradePending] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -76,7 +88,38 @@ export function NoteEditorDialog({
     setContent("")
     setPreview(false)
     setDowngradePending(false)
+    setConfirmDiscard(false)
   }, [open])
+
+  const baseline = useMemo(
+    () => ({
+      title: existing?.title ?? "",
+      content: initialContent ?? "",
+      format: existing?.format === "markdown" ? ("markdown" as const) : ("plain" as const),
+      sensitive: existing?.sensitivity !== "standard",
+      folder: existing?.folderId ?? "",
+      tags: existing?.tags ?? [],
+      pinned: existing?.pinned ?? false,
+    }),
+    [existing, initialContent],
+  )
+  const dirty =
+    open &&
+    (title !== baseline.title ||
+      content !== baseline.content ||
+      format !== baseline.format ||
+      sensitive !== baseline.sensitive ||
+      folder !== baseline.folder ||
+      tags.join("\u0000") !== baseline.tags.join("\u0000") ||
+      pinned !== baseline.pinned)
+
+  function requestClose() {
+    if (dirty) {
+      setConfirmDiscard(true)
+      return
+    }
+    onClose()
+  }
 
   async function save() {
     if (busy) return
@@ -138,15 +181,15 @@ export function NoteEditorDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
-      <DialogContent className="sm:max-w-2xl">
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose() }}>
+      <DialogContent className="dialog-body sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{existing ? "Edit secure note" : "New secure note"}</DialogTitle>
           <DialogDescription>
             Content is encrypted in the vault. Drafts are held only in memory and are never written to browser storage.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid max-h-[70vh] gap-3 overflow-y-auto pr-1">
+        <div className="grid gap-3 pr-1">
           <div className="grid gap-1.5">
             <Label htmlFor="note-title">Title</Label>
             <Input id="note-title" value={title} maxLength={256} onChange={(event) => setTitle(event.target.value)} autoFocus />
@@ -165,10 +208,10 @@ export function NoteEditorDialog({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="grid gap-1.5">
               <Label htmlFor="note-format">Format</Label>
-              <select id="note-format" className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm" value={format} onChange={(event) => setFormat(event.target.value as "plain" | "markdown")}>
-                <option value="plain">Plain text</option>
-                <option value="markdown">Markdown</option>
-              </select>
+              <NativeSelect id="note-format" value={format} onChange={(event) => setFormat(event.target.value as "plain" | "markdown")}>
+                <NativeSelectOption value="plain">Plain text</NativeSelectOption>
+                <NativeSelectOption value="markdown">Markdown</NativeSelectOption>
+              </NativeSelect>
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="note-folder">Folder</Label>
@@ -180,14 +223,14 @@ export function NoteEditorDialog({
             <TagPicker id="note-tags" service={organizationService} selected={tags} onChange={setTags} disabled={Boolean(credential)} />
           </div>
           <div className="flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={sensitive} onCheckedChange={(value) => setSensitive(value === true)} />
-              Sensitive content
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={pinned} onCheckedChange={(value) => setPinned(value === true)} />
-              Pinned
-            </label>
+            <div className="flex items-center gap-2 text-sm">
+              <Checkbox id="note-sensitive" checked={sensitive} onCheckedChange={(value) => setSensitive(value === true)} />
+              <Label htmlFor="note-sensitive" className="font-normal">Sensitive content</Label>
+            </div>
+            <div className="flex items-center gap-2 text-sm">
+              <Checkbox id="note-pinned" checked={pinned} onCheckedChange={(value) => setPinned(value === true)} />
+              <Label htmlFor="note-pinned" className="font-normal">Pinned</Label>
+            </div>
           </div>
           {credential ? <p className="text-xs text-muted-foreground">Credential-attached notes inherit folder and tag organization from their credential.</p> : null}
           {downgradePending ? (
@@ -206,10 +249,31 @@ export function NoteEditorDialog({
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="outline" onClick={requestClose}>Cancel</Button>
           <Button type="button" disabled={!title.trim() || !content || busy} onClick={() => void save()}>Save note</Button>
         </DialogFooter>
       </DialogContent>
+      <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard note draft?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The title, content, and organization changes you typed are held only in memory and will be discarded.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmDiscard(false)
+                onClose()
+              }}
+            >
+              Discard draft
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   )
 }

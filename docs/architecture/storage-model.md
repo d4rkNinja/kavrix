@@ -9,6 +9,8 @@
 
 A common storage contract exposes profile identity, atomic transactions, expected-revision mutation, vault/catalog records, authorization state, revision anchors, health checks, and migration inspection. Local-file and MongoDB adapters implement it independently. The contract must not leak backend-specific behavior into business services.
 
+Operations that need both the database record and one or more vault records use the snapshot read methods on the port. A container-backed adapter reads and parses its encrypted file once for that logical read; the returned ciphertext is still untrusted until the business service authenticates every envelope, catalog binding, and revision. Snapshot reads are an I/O optimization, not a trust boundary.
+
 ## Local files
 
 Protected paths use owner-only creation/permissions, strict validation, bounded reads, conflict handling, and atomic publication. Platform differences require real native evidence.

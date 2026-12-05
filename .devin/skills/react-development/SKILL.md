@@ -65,6 +65,16 @@ python3 -B scripts/check-docs.py
 
 React feature implementation, typed contract usage, accessibility/interaction evidence, parity updates, and explicit secret-handling limitations.
 
+## UI standards
+
+Follow `docs/design/` and `docs/engineering/ui-anti-slop-rules.md`
+(AS-001..AS-020): shadcn/ui primitives only (no second library), Lucide icons,
+semantic tokens, the 4px spacing scale, real loading/empty/error states, no
+decorative emoji, no fabricated data, no placeholder interactions, and no
+security regression for convenience. Review touched screens with
+`docs/engineering/ui-review-checklist.md` and update
+`docs/engineering/ui-component-consolidation.md` when component usage changes.
+
 ## Failure handling
 
 If required evidence, authority, platform access, or a dependency is missing, mark the task blocked and report exactly what is missing. Do not weaken tests, validation, cryptographic parameters, permissions, schemas, resource bounds, authorization, or assertions merely to pass a gate.

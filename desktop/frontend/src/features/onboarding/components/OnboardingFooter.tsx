@@ -43,7 +43,7 @@ export function OnboardingFooter({
           : "Request cancellation"
 
   return (
-    <footer className="flex flex-col gap-3 border-t bg-background px-1 py-4">
+    <footer className="mt-4 flex flex-col gap-3 border-t bg-background px-1 py-4">
       {initializing ? (
         <div className="flex flex-col gap-2">
           <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground" role="status">

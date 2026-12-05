@@ -64,6 +64,16 @@ python3 -B scripts/check-docs.py
 
 TUI implementation, interaction evidence, parity updates, security behavior notes, and explicit terminal/platform limitations.
 
+## UI standards
+
+Follow `docs/design/tui-guidelines.md` and
+`docs/engineering/ui-anti-slop-rules.md` (AS-001..AS-020): use the
+centralized `Theme` vocabulary (never literal colors per screen), one border
+level, one status line and one hint line, ASCII/no-color fallbacks,
+`unicode-width`-aware layout, 80x24 minimum, color never as the only channel,
+and no placeholder keys or fabricated data. Secrets stay masked by default
+and are cleared on navigation, mode switch, and resize.
+
 ## Failure handling
 
 If required evidence, authority, platform access, or a dependency is missing, mark the task blocked and report exactly what is missing. Do not weaken tests, validation, cryptographic parameters, permissions, schemas, resource bounds, authorization, or assertions merely to pass a gate.

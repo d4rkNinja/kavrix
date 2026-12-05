@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import type { FolderTreeNode, OrganizationService } from "../contracts"
 
 function flatten(nodes: FolderTreeNode[], depth: number, out: { id: string; path: string; depth: number }[]) {
@@ -61,20 +62,21 @@ export function FolderPicker({
   }, [tree, excludeFolderId])
 
   return (
-    <select
+    <NativeSelect
       id={id}
-      aria-label="Folder"
+      aria-label={id ? undefined : "Folder"}
+      className="w-full"
       disabled={disabled}
-      className="h-8 w-full rounded-lg border border-input bg-transparent px-2 text-sm dark:bg-input/30"
       value={value}
       onChange={(event) => onChange(event.target.value)}
     >
-      <option value="">Vault root</option>
+      <NativeSelectOption value="">Vault root</NativeSelectOption>
       {options.map((folder) => (
-        <option key={folder.id} value={folder.id}>
-          {" ".repeat(folder.depth * 2)}{folder.path}
-        </option>
+        <NativeSelectOption key={folder.id} value={folder.id}>
+          {"\u00a0".repeat(folder.depth * 2)}
+          {folder.path}
+        </NativeSelectOption>
       ))}
-    </select>
+    </NativeSelect>
   )
 }

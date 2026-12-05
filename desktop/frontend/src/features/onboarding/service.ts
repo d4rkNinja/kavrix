@@ -16,6 +16,8 @@ import {
   type OnboardingConnectionTestResult,
   type OnboardingDefaultsRequest,
   type OnboardingDefaultsResult,
+  type OnboardingGeneratePassphraseRequest,
+  type OnboardingGeneratePassphraseResult,
   type OnboardingIncompleteInspectionResult,
   type OnboardingInitializationRequest,
   type OnboardingInitializeRequest,
@@ -343,6 +345,19 @@ function parsePassphraseValidationResult(
       feedback,
     },
   }
+}
+
+function parseGeneratedPassphraseResult(
+  value: unknown,
+  operation: string,
+): OnboardingGeneratePassphraseResult {
+  const record = requireRecord(value, operation)
+  requireAllowedKeys(record, ["passphrase"], operation)
+  const passphrase = boundedString(record.passphrase, 1_048_576)
+  if (passphrase === null || passphrase.length < 24) {
+    throw malformedResponse(operation)
+  }
+  return { passphrase }
 }
 
 function parseConnectionTestResult(
@@ -841,6 +856,9 @@ export interface OnboardingService {
   testConnection: (
     request: OnboardingTestConnectionRequest,
   ) => Promise<OnboardingConnectionTestResult>
+  generatePassphrase: (
+    request: OnboardingGeneratePassphraseRequest,
+  ) => Promise<OnboardingGeneratePassphraseResult>
   validatePassphrase: (
     request: OnboardingValidatePassphraseRequest,
   ) => Promise<OnboardingPassphraseValidationResult>
@@ -961,6 +979,12 @@ export function createTauriOnboardingService(
         ONBOARDING_OPERATIONS.testConnection,
         request,
         parseConnectionTestResult,
+      ),
+    generatePassphrase: (request) =>
+      invokeOperation(
+        ONBOARDING_OPERATIONS.generatePassphrase,
+        request,
+        parseGeneratedPassphraseResult,
       ),
     validatePassphrase: (request) =>
       invokeOperation(

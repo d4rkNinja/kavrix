@@ -5,6 +5,10 @@
 //! vault/group bindings together authenticate them; this module never keeps a
 //! separate unprotected history database.
 
+// The history engine exposes comparison, selective-restore, reveal,
+// retention, removal, and clearing operations that no interface route
+// resolves yet; keep the surface until those routes are implemented or the
+// operations are removed.
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,6 +1,6 @@
 # Desktop command contract
 
-**Status:** implementation contract. Onboarding commands are implemented through typed Tauri IPC with build-time least-privilege ACL integration; production embedded-runtime, packaging, and non-macOS evidence remain incomplete. The credential/template workspace is now also implemented as typed IPC (`credential_*`, `template_*`) behind per-command capabilities, consumed by `desktop/frontend/src/features/credentials/`; evidence is jsdom/raw-IPC probe level only.
+**Status:** implementation contract. Onboarding commands are implemented through typed Tauri IPC with build-time least-privilege ACL integration; production embedded-runtime, packaging, and non-macOS evidence remain incomplete. The credential/template workspace is now also implemented as typed IPC (`credential_*`, `template_*`) behind per-command capabilities, consumed by `desktop/frontend/src/features/credentials/`; evidence is jsdom/raw-IPC probe level only. Project, environment, execution, and usage commands are registered behind per-command capabilities in `src/infrastructure/ipc/project.rs`; desktop UI and runtime evidence for this family is tracked in the feature specifications.
 
 ## Rules
 
@@ -75,6 +75,7 @@ Target command names not yet implemented include history/snapshot, generation-in
 | `onboarding_defaults` | `OP-ONB-002` |
 | `onboarding_validate_storage` | `OP-ONB-003` |
 | `onboarding_test_connection` | `OP-ONB-004` |
+| `onboarding_generate_passphrase` | `OP-ONB-005` support |
 | `onboarding_validate_passphrase` | `OP-ONB-005` |
 | `onboarding_validate_vault` | `OP-ONB-006` |
 | `onboarding_validate_recovery` | `OP-ONB-007` |
@@ -111,3 +112,24 @@ Organization adapters live in `src/infrastructure/ipc/organization.rs` over a sh
 ## Frontend contract boundary
 
 React contracts are generated from or validated against Rust DTOs. Convenience validation may improve forms but never substitutes for service validation. No plaintext persistence in browser storage/cache/log/crash/analytics systems.
+
+## Project, environment, execution, and usage IPC
+
+Registered typed Tauri commands in `src/infrastructure/ipc/project.rs`, backed by the shared `ProjectService`, `EnvironmentService`, `ExecutionService`, and `UsageService`:
+
+| Desktop command | Backing service facet |
+| --- | --- |
+| `project_list` / `project_get` / `project_create` | `ProjectService::list/get/create` |
+| `project_update` / `project_remove` / `project_duplicate` | `ProjectService::update/remove/duplicate` (duplicates metadata and credential references; direct values are not copied unless explicitly authorized) |
+| `project_set_default_environment` | `ProjectService::set_default_environment` |
+| `environment_list` / `environment_get` / `environment_create` | `EnvironmentService::list/get/create`; `environment_get` includes bounded revision-history summaries |
+| `environment_update` / `environment_remove` / `environment_clone` | `EnvironmentService::update_metadata/remove/clone_environment` |
+| `environment_import_preview` / `environment_import` | `EnvironmentService::preview_dotenv_import/import_dotenv` with `conflictStrategy` `reject` (default) / `skip` / `replace` |
+| `environment_compare` / `environment_validate` | `EnvironmentService::compare/validate` |
+| `environment_variable_add` / `environment_variable_update` / `environment_variable_remove` | `EnvironmentService::add_variable/update_variable/remove_variable` |
+| `execution_run` | `ExecutionService::run_managed` |
+| `usage_list` / `usage_stats` / `usage_get_execution` / `usage_trace` | `UsageService::list_events`/`list_executions`/`statistics`/`get_execution` |
+
+Transport rules for this family: camelCase `deny_unknown_fields` request structs; optional `vaultId`; bounded project/environment/variable references; dotenv content at most 1 MiB; zeroizing direct-value transport; `spawn_blocking` for all vault reads and mutations. Responses contain identifiers, revisions, counts, source kinds, comparison/validation outcomes, and execution metadata only. They never contain direct environment values or referenced credential values. The `execution_run` response is the narrow exception for captured child output, which is returned only after control-character sanitization and bounded capture; it is not persisted in usage records.
+
+Mutation responses return `{ projectId, environmentId, environmentRevision, vaultRevision }` (or the project equivalent) so the frontend can reconcile revisions. Removal responses additionally return `removed: true`. Import responses return `added`/`updated`/`skipped` counts. No generic decrypted-environment endpoint exists, and no unrestricted process-control endpoint exists.

@@ -47,6 +47,7 @@ export function CredentialEditor({
   service,
   onClose,
   onSaved,
+  onDirtyChange,
 }: {
   open: boolean
   templates: CredentialTemplateMetadata[]
@@ -55,6 +56,7 @@ export function CredentialEditor({
   service: CredentialService
   onClose: () => void
   onSaved: () => void
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const editing = existing !== null
   const [templateId, setTemplateId] = useState<string | null>(null)
@@ -96,6 +98,13 @@ export function CredentialEditor({
     setError(null)
     dirty.current = false
   }, [open, editing, existing])
+
+  // The dirty flag is a ref updated by every draft input; report it after each
+  // render so the workspace can guard a mode switch that would unmount this
+  // editor and discard plaintext draft state.
+  useEffect(() => {
+    onDirtyChange?.(open && dirty.current)
+  }) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!templateId) {
@@ -328,7 +337,7 @@ export function CredentialEditor({
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !next && attemptClose()}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="dialog-frame sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{editing ? "Edit credential" : "New credential"}</DialogTitle>
             <DialogDescription>
@@ -337,8 +346,10 @@ export function CredentialEditor({
                 : "Choose a template, then fill in its fields."}
             </DialogDescription>
           </DialogHeader>
+          <div className="dialog-scroll">
           {!editing && templateId === null ? (
             <TemplatePicker
+              appearance="plain"
               templates={templates}
               selectedId={templateId ?? undefined}
               onSelect={setTemplateId}
@@ -441,7 +452,7 @@ export function CredentialEditor({
                 <div key={field.key} className="grid gap-1">
                   <Label>
                     {field.label}
-                    {field.required ? " *" : ""}
+                    {field.required ? " (required)" : ""}
                   </Label>
                   {field.description ? (
                     <p className="text-xs text-muted-foreground">{field.description}</p>
@@ -497,6 +508,7 @@ export function CredentialEditor({
               {error ? <p className="text-sm text-destructive">{error}</p> : null}
             </div>
           )}
+          </div>
           <DialogFooter>
             {!editing && templateId !== null ? (
               <Button

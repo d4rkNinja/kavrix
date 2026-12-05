@@ -1,6 +1,7 @@
 import { vi } from "vitest"
 
 import type {
+  OnboardingGeneratePassphraseRequest,
   OnboardingInitializationRequest,
   OnboardingInitializeRequest,
   OnboardingInitializationResult,
@@ -60,6 +61,14 @@ export function createMockOnboardingService({
     })),
     validateStorage: vi.fn(async () => ({ valid: true, issues: [] })),
     testConnection: vi.fn(async () => ({ connected: true, transactionCapable: true })),
+    generatePassphrase: vi.fn(
+      async ({ reference, length }: OnboardingGeneratePassphraseRequest) => ({
+        passphrase: `${reference}!Aa9${"mQ2#".repeat(32)}`.slice(
+          0,
+          Math.max(length, 24),
+        ),
+      }),
+    ),
     validatePassphrase: vi.fn(async () => ({
       valid: true,
       issues: [],

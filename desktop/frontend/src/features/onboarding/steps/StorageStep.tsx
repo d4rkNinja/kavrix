@@ -106,7 +106,7 @@ export function StorageStep({
           onPickFile={chooseDataFile}
         />
       ) : (
-        <div className="flex flex-col gap-5 rounded-xl border bg-card p-4">
+        <div className="flex flex-col gap-5 border-t pt-5">
           <div className="flex items-start gap-3">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
               <Database className="size-4" aria-hidden="true" />

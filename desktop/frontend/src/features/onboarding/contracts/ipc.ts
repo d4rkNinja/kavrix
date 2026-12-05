@@ -3,6 +3,7 @@ export const ONBOARDING_OPERATIONS = {
   defaults: "onboarding_defaults",
   validateStorage: "onboarding_validate_storage",
   testConnection: "onboarding_test_connection",
+  generatePassphrase: "onboarding_generate_passphrase",
   validatePassphrase: "onboarding_validate_passphrase",
   validateVault: "onboarding_validate_vault",
   validateRecovery: "onboarding_validate_recovery",
@@ -101,6 +102,16 @@ export interface OnboardingTestConnectionRequest {
 export interface OnboardingValidatePassphraseRequest {
   passphrase: string
   passphraseConfirmation: string
+}
+
+export interface OnboardingGeneratePassphraseRequest {
+  /** Memorable 8-character base word made of letters or digits. */
+  reference: string
+  length: number
+}
+
+export interface OnboardingGeneratePassphraseResult {
+  passphrase: string
 }
 
 export interface OnboardingValidateVaultRequest {

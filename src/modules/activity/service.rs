@@ -1,0 +1,494 @@
+//! Usage/execution observability queries and append-only encrypted event recording.
+
+use std::sync::Arc;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::modules::activity::model::{
+    ExecutionRecord, MAX_EXECUTION_RECORDS, MAX_USAGE_EVENTS, UsageEventRecord,
+};
+use crate::modules::credential::domain::CredentialError;
+use crate::modules::credential::service::CredentialService;
+use crate::shared::identifiers::prefixed_uuid4_from_bytes;
+
+pub(crate) type UsageError = CredentialError;
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct UsageListRequest {
+    pub vault_id: Option<String>,
+    pub project_id: Option<String>,
+    pub environment_id: Option<String>,
+    pub credential_id: Option<String>,
+    pub execution_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub cursor: Option<String>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UsageEventOutput {
+    pub id: String,
+    pub execution_id: Option<String>,
+    pub sequence: u32,
+    pub event_type: String,
+    pub resource_type: String,
+    pub resource_id: Option<String>,
+    pub project_id: Option<String>,
+    pub environment_id: Option<String>,
+    pub credential_id: Option<String>,
+    pub vault_id: String,
+    pub profile_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub status: String,
+    pub timestamp: String,
+    pub metadata: Option<Value>,
+}
+
+impl From<&UsageEventRecord> for UsageEventOutput {
+    fn from(value: &UsageEventRecord) -> Self {
+        Self {
+            id: value.id.clone(),
+            execution_id: value.execution_id.clone(),
+            sequence: value.sequence,
+            event_type: value.event_type.clone(),
+            resource_type: value.resource_type.clone(),
+            resource_id: value.resource_id.clone(),
+            project_id: value.project_id.clone(),
+            environment_id: value.environment_id.clone(),
+            credential_id: value.credential_id.clone(),
+            vault_id: value.vault_id.clone(),
+            profile_id: value.profile_id.clone(),
+            agent_id: value.agent_id.clone(),
+            status: value.status.clone(),
+            timestamp: value.timestamp.clone(),
+            metadata: value.metadata.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UsageListPage {
+    pub events: Vec<UsageEventOutput>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UsageExecutionSummary {
+    pub id: String,
+    pub project_id: String,
+    pub project_name: String,
+    pub environment_names: Vec<String>,
+    pub executable: String,
+    pub status: String,
+    pub requested_at: String,
+    pub completed_at: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub exit_code: Option<i32>,
+    pub failure_classification: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UsageExecutionDetails {
+    pub summary: UsageExecutionSummary,
+    pub arguments: Vec<String>,
+    pub working_directory: String,
+    pub environment_ids: Vec<String>,
+    pub environment_revisions: Vec<u64>,
+    pub credential_references: Vec<(String, u64, String)>,
+    pub authorized_variable_count: usize,
+    pub delivered_variable_count: usize,
+    pub termination_reason: Option<String>,
+    pub cleanup_outcome: Option<String>,
+    pub process_id: Option<u32>,
+    pub runner_process_id: u32,
+    pub timeline: Vec<UsageEventOutput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UsageStatistics {
+    pub total_events: usize,
+    pub total_executions: usize,
+    pub by_project: Vec<(String, usize)>,
+    pub by_environment: Vec<(String, usize)>,
+    pub by_credential: Vec<(String, usize)>,
+    pub by_status: Vec<(String, usize)>,
+    pub first_event_at: Option<String>,
+    pub last_event_at: Option<String>,
+}
+
+pub(crate) struct UsageService {
+    credential: Arc<CredentialService>,
+}
+
+fn execution_summary(record: &ExecutionRecord) -> UsageExecutionSummary {
+    UsageExecutionSummary {
+        id: record.id.clone(),
+        project_id: record.project_id.clone(),
+        project_name: record.project_name.clone(),
+        environment_names: record.environment_names.clone(),
+        executable: record.executable.clone(),
+        status: record.status.clone(),
+        requested_at: record.requested_at.clone(),
+        completed_at: record.completed_at.clone(),
+        duration_ms: record.duration_ms,
+        exit_code: record.exit_code,
+        failure_classification: record.failure_classification.clone(),
+    }
+}
+
+impl UsageService {
+    pub(crate) fn new(credential: Arc<CredentialService>) -> Self {
+        Self { credential }
+    }
+
+    pub(crate) fn list_events(
+        &self,
+        request: &UsageListRequest,
+    ) -> Result<UsageListPage, UsageError> {
+        if request.limit == 0 || request.limit > 200 {
+            return Err(CredentialError::Validation(
+                "usage limit must be 1-200".into(),
+            ));
+        }
+        self.credential
+            .read_payload(request.vault_id.as_deref(), |payload| {
+                let mut rows =
+                    payload
+                        .usage_events
+                        .iter()
+                        .filter(|event| {
+                            request
+                                .project_id
+                                .as_deref()
+                                .is_none_or(|value| event.project_id.as_deref() == Some(value))
+                                && request.environment_id.as_deref().is_none_or(|value| {
+                                    event.environment_id.as_deref() == Some(value)
+                                })
+                                && request.credential_id.as_deref().is_none_or(|value| {
+                                    event.credential_id.as_deref() == Some(value)
+                                })
+                                && request.execution_id.as_deref().is_none_or(|value| {
+                                    event.execution_id.as_deref() == Some(value)
+                                })
+                                && request
+                                    .agent_id
+                                    .as_deref()
+                                    .is_none_or(|value| event.agent_id.as_deref() == Some(value))
+                                && request
+                                    .since
+                                    .as_deref()
+                                    .is_none_or(|since| event.timestamp.as_str() >= since)
+                                && request
+                                    .until
+                                    .as_deref()
+                                    .is_none_or(|until| event.timestamp.as_str() <= until)
+                        })
+                        .collect::<Vec<_>>();
+                rows.sort_by(|left, right| {
+                    right
+                        .timestamp
+                        .cmp(&left.timestamp)
+                        .then(right.id.cmp(&left.id))
+                });
+                if let Some(cursor) = request.cursor.as_deref() {
+                    let Some(position) = rows.iter().position(|event| event.id == cursor) else {
+                        return Err(CredentialError::Validation(
+                            "usage cursor is invalid or expired".into(),
+                        ));
+                    };
+                    rows.drain(..=position);
+                }
+                let next_cursor = rows.get(request.limit).map(|event| event.id.clone());
+                let events = rows
+                    .into_iter()
+                    .take(request.limit)
+                    .map(UsageEventOutput::from)
+                    .collect();
+                Ok(UsageListPage {
+                    events,
+                    next_cursor,
+                })
+            })
+    }
+
+    pub(crate) fn list_executions(
+        &self,
+        request: &UsageListRequest,
+    ) -> Result<Vec<UsageExecutionSummary>, UsageError> {
+        if request.limit == 0 || request.limit > 200 {
+            return Err(CredentialError::Validation(
+                "usage limit must be 1-200".into(),
+            ));
+        }
+        self.credential
+            .read_payload(request.vault_id.as_deref(), |payload| {
+                let mut rows = payload
+                    .executions
+                    .iter()
+                    .filter(|execution| {
+                        request
+                            .project_id
+                            .as_deref()
+                            .is_none_or(|value| execution.project_id == value)
+                            && request.environment_id.as_deref().is_none_or(|value| {
+                                execution.environment_ids.iter().any(|id| id == value)
+                            })
+                            && request.credential_id.as_deref().is_none_or(|value| {
+                                execution
+                                    .credential_references
+                                    .iter()
+                                    .any(|r| r.credential_id == value)
+                            })
+                            && request
+                                .agent_id
+                                .as_deref()
+                                .is_none_or(|value| execution.agent_id.as_deref() == Some(value))
+                            && request
+                                .since
+                                .as_deref()
+                                .is_none_or(|since| execution.requested_at.as_str() >= since)
+                            && request
+                                .until
+                                .as_deref()
+                                .is_none_or(|until| execution.requested_at.as_str() <= until)
+                    })
+                    .collect::<Vec<_>>();
+                rows.sort_by(|left, right| {
+                    right
+                        .requested_at
+                        .cmp(&left.requested_at)
+                        .then(right.id.cmp(&left.id))
+                });
+                Ok(rows
+                    .into_iter()
+                    .take(request.limit)
+                    .map(execution_summary)
+                    .collect())
+            })
+    }
+
+    pub(crate) fn get_execution(
+        &self,
+        vault_id: Option<&str>,
+        execution_id: &str,
+    ) -> Result<UsageExecutionDetails, UsageError> {
+        self.credential.read_payload(vault_id, |payload| {
+            let execution = payload
+                .executions
+                .iter()
+                .find(|execution| execution.id == execution_id)
+                .ok_or(CredentialError::NotFound)?;
+            let mut timeline = payload
+                .usage_events
+                .iter()
+                .filter(|event| event.execution_id.as_deref() == Some(execution_id))
+                .map(UsageEventOutput::from)
+                .collect::<Vec<_>>();
+            timeline.sort_by_key(|event| event.sequence);
+            Ok(UsageExecutionDetails {
+                summary: execution_summary(execution),
+                arguments: execution.arguments.clone(),
+                working_directory: execution.working_directory.clone(),
+                environment_ids: execution.environment_ids.clone(),
+                environment_revisions: execution.environment_revisions.clone(),
+                credential_references: execution
+                    .credential_references
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.credential_id.clone(),
+                            r.credential_revision,
+                            r.field_key.clone(),
+                        )
+                    })
+                    .collect(),
+                authorized_variable_count: execution.authorized_variable_count,
+                delivered_variable_count: execution.delivered_variable_count,
+                termination_reason: execution.termination_reason.clone(),
+                cleanup_outcome: execution.cleanup_outcome.clone(),
+                process_id: execution.process_id,
+                runner_process_id: execution.runner_process_id,
+                timeline,
+            })
+        })
+    }
+
+    pub(crate) fn statistics(&self, vault_id: Option<&str>) -> Result<UsageStatistics, UsageError> {
+        self.credential.read_payload(vault_id, |payload| {
+            let mut by_project = std::collections::BTreeMap::new();
+            let mut by_environment = std::collections::BTreeMap::new();
+            let mut by_credential = std::collections::BTreeMap::new();
+            let mut by_status = std::collections::BTreeMap::new();
+            for event in &payload.usage_events {
+                if let Some(id) = &event.project_id {
+                    *by_project.entry(id.clone()).or_insert(0usize) += 1;
+                }
+                if let Some(id) = &event.environment_id {
+                    *by_environment.entry(id.clone()).or_insert(0usize) += 1;
+                }
+                if let Some(id) = &event.credential_id {
+                    *by_credential.entry(id.clone()).or_insert(0usize) += 1;
+                }
+                *by_status.entry(event.status.clone()).or_insert(0usize) += 1;
+            }
+            Ok(UsageStatistics {
+                total_events: payload.usage_events.len(),
+                total_executions: payload.executions.len(),
+                by_project: by_project.into_iter().collect(),
+                by_environment: by_environment.into_iter().collect(),
+                by_credential: by_credential.into_iter().collect(),
+                by_status: by_status.into_iter().collect(),
+                first_event_at: payload
+                    .usage_events
+                    .iter()
+                    .map(|e| e.timestamp.as_str())
+                    .min()
+                    .map(str::to_owned),
+                last_event_at: payload
+                    .usage_events
+                    .iter()
+                    .map(|e| e.timestamp.as_str())
+                    .max()
+                    .map(str::to_owned),
+            })
+        })
+    }
+
+    /// Appends one already-redacted observability event and compacts oldest events
+    /// deterministically. This is vault-mutation-based and returns revision conflicts
+    /// rather than silently dropping observability records.
+    #[allow(clippy::too_many_arguments)] // One explicit argument per recorded event dimension.
+    pub(crate) fn append_event(
+        &self,
+        vault_id: Option<&str>,
+        event_type: &str,
+        resource_type: &str,
+        resource_id: Option<String>,
+        execution_id: Option<String>,
+        project_id: Option<String>,
+        environment_id: Option<String>,
+        credential_id: Option<String>,
+        status: &str,
+        metadata: Option<Value>,
+    ) -> Result<String, UsageError> {
+        let (id, _) = self
+            .credential
+            .mutate(vault_id, |payload, timestamp, crypto| {
+                let bytes = crypto
+                    .random_bytes(16)
+                    .map_err(|_| CredentialError::Crypto)?;
+                let mut raw = [0u8; 16];
+                raw.copy_from_slice(bytes.expose_secret());
+                let id = prefixed_uuid4_from_bytes("usage_", &raw);
+                let sequence = execution_id.as_deref().map_or(1, |target| {
+                    let existing = payload
+                        .usage_events
+                        .iter()
+                        .filter(|event| event.execution_id.as_deref() == Some(target))
+                        .count();
+                    // Event validation rejects sequences beyond the per-execution cap.
+                    u32::try_from(existing).map_or(u32::MAX, |existing| existing.saturating_add(1))
+                });
+                payload.version = payload.version.max(4);
+                let event = UsageEventRecord {
+                    id: id.clone(),
+                    execution_id,
+                    sequence,
+                    event_type: event_type.into(),
+                    resource_type: resource_type.into(),
+                    resource_id,
+                    project_id,
+                    environment_id,
+                    credential_id,
+                    vault_id: payload.vault_id.clone(),
+                    profile_id: None,
+                    agent_id: None,
+                    status: status.into(),
+                    timestamp: timestamp.into(),
+                    metadata,
+                };
+                // The retained events are kept in (timestamp, id) order and ids
+                // are unique, so inserting at the exact position produces the
+                // same total order as sorting the whole bounded vector after
+                // every append.
+                let position = payload.usage_events.partition_point(|existing| {
+                    (existing.timestamp.as_str(), existing.id.as_str())
+                        <= (event.timestamp.as_str(), event.id.as_str())
+                });
+                payload.usage_events.insert(position, event);
+                // A payload written by an older build may not be ordered, so
+                // repair it instead of assuming the insertion kept the
+                // invariant.
+                if !payload.usage_events.is_sorted_by(|left, right| {
+                    (left.timestamp.as_str(), left.id.as_str())
+                        <= (right.timestamp.as_str(), right.id.as_str())
+                }) {
+                    payload.usage_events.sort_by(|left, right| {
+                        left.timestamp
+                            .cmp(&right.timestamp)
+                            .then(left.id.cmp(&right.id))
+                    });
+                }
+                if payload.usage_events.len() > MAX_USAGE_EVENTS {
+                    let overflow = payload.usage_events.len() - MAX_USAGE_EVENTS;
+                    payload.usage_events.drain(..overflow);
+                }
+                Ok(id)
+            })?;
+        Ok(id)
+    }
+
+    /// Inserts or updates one bounded execution record in the encrypted vault payload.
+    /// The caller supplies a fully non-secret record; only status/progress fields may
+    /// change on update.
+    pub(crate) fn upsert_execution(
+        &self,
+        vault_id: Option<&str>,
+        record: ExecutionRecord,
+    ) -> Result<(), UsageError> {
+        let target_id = record.id.clone();
+        self.credential
+            .mutate(vault_id, |payload, _timestamp, _crypto| {
+                payload.version = payload.version.max(4);
+                if let Some(existing) = payload
+                    .executions
+                    .iter_mut()
+                    .find(|execution| execution.id == target_id)
+                {
+                    if existing.revision.checked_add(1) != Some(record.revision) {
+                        return Err(CredentialError::Conflict);
+                    }
+                    *existing = record;
+                } else {
+                    if payload.executions.len() >= MAX_EXECUTION_RECORDS {
+                        payload
+                            .executions
+                            .sort_by(|left, right| left.requested_at.cmp(&right.requested_at));
+                        payload.executions.remove(0);
+                    }
+                    payload.executions.push(record);
+                }
+                Ok(())
+            })?;
+        Ok(())
+    }
+
+    pub(crate) fn read_execution_record(
+        &self,
+        vault_id: Option<&str>,
+        execution_id: &str,
+    ) -> Result<ExecutionRecord, UsageError> {
+        self.credential.read_payload(vault_id, |payload| {
+            payload
+                .executions
+                .iter()
+                .find(|execution| execution.id == execution_id)
+                .cloned()
+                .ok_or(CredentialError::NotFound)
+        })
+    }
+}

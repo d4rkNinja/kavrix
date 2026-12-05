@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { Copy, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react"
 
+import { formatTimestamp } from "@/lib/format"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,6 +30,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import type { CredentialDetails } from "@/features/credentials/contracts"
+import { useClearOnWindowChange } from "@/hooks/use-clear-on-window-change"
 import type { NoteMetadata, NoteService } from "../contracts"
 import { MarkdownPreview } from "./MarkdownPreview"
 import { NoteEditorDialog } from "./NoteEditorDialog"
@@ -51,6 +53,7 @@ export function AttachedNotes({
   service: NoteService
 }) {
   const [notes, setNotes] = useState<NoteMetadata[]>([])
+  const [loadingNotes, setLoadingNotes] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [viewing, setViewing] = useState<NoteMetadata | null>(null)
@@ -62,6 +65,7 @@ export function AttachedNotes({
   const credentialRef = { id: credential.id }
 
   const refresh = useCallback(async () => {
+    setLoadingNotes(true)
     try {
       const rows = await service.listForCredential(credentialRef)
       setNotes(rows)
@@ -77,6 +81,8 @@ export function AttachedNotes({
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Attached notes could not be loaded.")
+    } finally {
+      setLoadingNotes(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [credential.id, service])
@@ -90,6 +96,9 @@ export function AttachedNotes({
     const timeout = window.setTimeout(() => setRevealed(null), 60_000)
     return () => window.clearTimeout(timeout)
   }, [revealed])
+
+  // Re-mask revealed note content when the window changes underneath it.
+  useClearOnWindowChange(() => setRevealed(null))
 
   async function performPending() {
     if (!pending) return
@@ -181,21 +190,26 @@ export function AttachedNotes({
   return (
     <section className="border-t px-4 py-3">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-sm font-medium">Notes <span className="text-muted-foreground">{notes.length}</span></h3>
+        <h3 className="text-sm font-medium">Notes <span className="text-muted-foreground">{loadingNotes ? "…" : notes.length}</span></h3>
         <Button type="button" variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
-          <Plus className="size-4" /> Add Note
+          <Plus className="size-4" aria-hidden="true" /> Add note
         </Button>
       </div>
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      {notes.length === 0 && !error ? <p className="text-sm text-muted-foreground">No notes are attached to this credential.</p> : null}
+      {notes.length === 0 && !error && !loadingNotes ? <p className="text-sm text-muted-foreground">No notes are attached to this credential.</p> : null}
       <div className="grid gap-1">
         {notes.map((note) => {
           const row = (
             <div className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
-              {note.pinned ? <Pin className="size-3.5 shrink-0" /> : null}
-              <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" onClick={() => openViewer(note)}>
+              {note.pinned ? (
+                <>
+                  <Pin className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="sr-only">Pinned</span>
+                </>
+              ) : null}
+              <Button type="button" variant="link" size="sm" className="h-auto min-w-0 flex-1 justify-start truncate p-0 text-left font-normal" onClick={() => openViewer(note)}>
                 {note.title}
-              </button>
+              </Button>
               {note.sensitivity === "sensitive" ? <Badge variant="destructive">sensitive</Badge> : null}
               <Button type="button" variant="ghost" size="sm" onClick={() => openViewer(note)}>Open</Button>
             </div>
@@ -275,11 +289,11 @@ export function AttachedNotes({
           <DialogHeader>
             <DialogTitle>{viewing?.title}</DialogTitle>
             <DialogDescription>
-              Attached to this credential · updated {viewing?.updatedAt} · revision {viewing?.revision}
+              Attached to this credential · updated {formatTimestamp(viewing?.updatedAt)} · revision {viewing?.revision}
             </DialogDescription>
           </DialogHeader>
           {viewing ? (
-            <div className="grid max-h-[60vh] gap-3 overflow-y-auto">
+            <div className="grid max-h-96 gap-3 overflow-y-auto">
               <div className="flex flex-wrap gap-1">
                 <Badge variant={viewing.sensitivity === "sensitive" ? "destructive" : "secondary"}>{viewing.sensitivity}</Badge>
                 <Badge variant="outline">{viewing.format}</Badge>
@@ -295,7 +309,7 @@ export function AttachedNotes({
               ) : viewing.format === "markdown" ? (
                 <div className="rounded-lg border p-3"><MarkdownPreview content={shownContent} /></div>
               ) : (
-                <pre className="whitespace-pre-wrap rounded-lg border p-3 text-sm leading-6">{shownContent}</pre>
+                <pre className="whitespace-pre-wrap break-words rounded-lg border p-3 text-sm leading-6">{shownContent}</pre>
               )}
             </div>
           ) : null}
@@ -321,28 +335,47 @@ export function AttachedNotes({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={pending !== null} onOpenChange={(next) => { if (!next) setPending(null) }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {pending?.kind === "reveal" ? "Reveal secure note?" : pending?.kind === "copy" ? "Copy secure note?" : pending?.kind === "edit" ? "Edit sensitive note?" : "Remove secure note?"}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {pending?.kind === "reveal"
-                ? "Plaintext will be shown in this window and cleared from view after a short interval."
-                : pending?.kind === "edit"
-                  ? "Plaintext will be loaded into the editor and visible on screen while you edit. Make sure your screen is private before continuing."
-                  : pending?.kind === "copy"
-                    ? "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."
-                    : "The note will be archived inside the encrypted vault. This destructive action requires explicit confirmation."}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void performPending()}>Continue</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {pending?.kind === "remove" ? (
+        <AlertDialog open onOpenChange={(next) => { if (!next) setPending(null) }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Remove secure note?</AlertDialogTitle>
+              <AlertDialogDescription>
+                The note “{pending?.note.title}” will be archived inside the encrypted vault. This destructive action requires explicit confirmation.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={() => void performPending()}>Remove note</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      ) : (
+        <Dialog open={pending !== null} onOpenChange={(next) => { if (!next) setPending(null) }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>
+                {pending?.kind === "reveal" ? "Reveal secure note?" : pending?.kind === "copy" ? "Copy secure note?" : "Edit sensitive note?"}
+              </DialogTitle>
+              <DialogDescription>
+                {pending?.kind === "reveal"
+                  ? "Plaintext will be shown in this window and cleared from view after a short interval."
+                  : pending?.kind === "edit"
+                    ? "Plaintext will be loaded into the editor and visible on screen while you edit. Make sure your screen is private before continuing."
+                    : "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setPending(null)}>
+                Cancel
+              </Button>
+              <Button type="button" onClick={() => void performPending()}>
+                {pending?.kind === "reveal" ? "Reveal note" : pending?.kind === "copy" ? "Copy note" : "Edit note"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </section>
   )
 }

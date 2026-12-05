@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { Search } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
@@ -11,10 +11,15 @@ export function TemplatePicker({
   templates,
   selectedId,
   onSelect,
+  className,
+  appearance = "card",
 }: {
   templates: CredentialTemplateMetadata[]
   selectedId?: string
   onSelect: (templateId: string) => void
+  className?: string
+  /** `plain` drops the per-row card border for use inside dialogs. */
+  appearance?: "card" | "plain"
 }) {
   const [query, setQuery] = useState("")
   const grouped = useMemo(() => {
@@ -36,8 +41,8 @@ export function TemplatePicker({
   }, [templates, query])
 
   return (
-    <div className="grid gap-2">
-      <div className="relative">
+    <div className={cn("flex min-h-0 min-w-0 flex-col gap-2", className)}>
+      <div className="relative shrink-0">
         <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
         <Input
           value={query}
@@ -47,28 +52,30 @@ export function TemplatePicker({
           className="pl-8"
         />
       </div>
-      <ScrollArea className="h-72">
-        <div className="grid gap-3 pr-3">
+      <ScrollArea className="h-72 min-w-0 lg:h-auto lg:min-h-0 lg:flex-1">
+        <div className="grid min-w-0 gap-3 pr-3">
           {grouped.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               No templates match.
             </p>
           ) : null}
           {grouped.map(([category, items]) => (
-            <section key={category}>
+            <section key={category} className="min-w-0">
               <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 {category}
               </h3>
-              <ul className="grid gap-1">
+              <ul className="grid min-w-0 gap-1">
                 {items.map((template) => (
-                  <li key={template.id}>
-                    <button
+                  <li key={template.id} className="min-w-0">
+                    <Button
                       type="button"
+                      variant={appearance === "plain" ? "ghost" : "outline"}
                       onClick={() => onSelect(template.id)}
                       aria-pressed={template.id === selectedId}
                       className={cn(
-                        "flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left transition-colors hover:bg-accent motion-reduce:transition-none",
-                        template.id === selectedId && "border-primary bg-accent",
+                        "h-auto w-full min-w-0 justify-start gap-2 px-3 py-2 text-left font-normal",
+                        appearance === "plain" && "border-0",
+                        template.id === selectedId && "bg-accent",
                       )}
                     >
                       <span className="min-w-0">
@@ -79,10 +86,7 @@ export function TemplatePicker({
                           {template.description}
                         </span>
                       </span>
-                      {template.customFieldsAllowed ? (
-                        <Badge variant="outline">custom fields</Badge>
-                      ) : null}
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>

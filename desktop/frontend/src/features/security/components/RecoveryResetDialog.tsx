@@ -83,14 +83,14 @@ function ContextFields({
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border border-dashed p-3">
+    <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border p-3">
       <CollapsibleTrigger
         type="button"
         className="flex w-full items-center justify-between text-left text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         Advanced: profile, storage, or key-file location
         <ChevronDownIcon
-          className={open ? "rotate-180 transition-transform" : "transition-transform"}
+          className={`transition-transform motion-reduce:transition-none${open ? " rotate-180" : ""}`}
           aria-hidden="true"
         />
       </CollapsibleTrigger>
@@ -220,6 +220,8 @@ export function RecoveryResetDialog({
           setContext((current) => ({ ...current, keyFile: path }))
         }
       }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The file could not be selected.")
     } finally {
       setPicking(null)
     }
@@ -255,7 +257,7 @@ export function RecoveryResetDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="dialog-body sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <LifeBuoy className="size-4" aria-hidden="true" />
@@ -272,6 +274,7 @@ export function RecoveryResetDialog({
           {["Recovery kit", "New passphrase"].map((name, index) => (
             <li
               key={name}
+              aria-current={index === step ? "step" : undefined}
               className={
                 index === step
                   ? "font-semibold text-foreground"

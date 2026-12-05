@@ -47,7 +47,7 @@ export function CredentialToolbar({
   // operations that the engine must reject.
   const otherVaults = vaults.filter((vault) => vault.id !== activeVaultId)
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b p-3">
+    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
       <div className="relative min-w-48 flex-1">
         <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
         <Input

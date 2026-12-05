@@ -336,11 +336,11 @@ mod tests {
                 allow_insecure_transport: false,
             })
             .expect("owner unlock before vault rename");
-        let vaults = crate::modules::vault::VaultService::new(credentials);
+        let vaults = crate::modules::vault::VaultService::new(credentials.clone());
         vaults
             .rename("Personal", "Personal Renamed")
             .expect("vault rename must advance database revision");
-        vaults.lock().expect("lock after vault rename");
+        credentials.lock().expect("lock after vault rename");
         let receipt = fixture
             .service
             .reset_passphrase_with_recovery(

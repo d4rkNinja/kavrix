@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -76,7 +76,7 @@ describe("sensitive edit authorization (security regression)", () => {
     const service = makeNoteService([note("note_1", "Recovery procedure")])
     await renderAndOpen(service, "Recovery procedure")
     await userEvent.click(screen.getByRole("button", { name: "Edit" }))
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+    await userEvent.click(screen.getByRole("button", { name: "Edit note" }))
     await waitFor(() => expect(service.reveal).toHaveBeenCalledWith({ reference: "note_1", confirmed: true }))
     await waitFor(() => expect(screen.getByLabelText("Content")).toHaveValue("secret content"))
   })
@@ -94,7 +94,7 @@ describe("sensitivity downgrade authorization (security regression)", () => {
   async function openSensitiveEditor(service: NoteService) {
     await renderAndOpen(service, "Recovery procedure")
     await userEvent.click(screen.getByRole("button", { name: "Edit" }))
-    await userEvent.click(screen.getByRole("button", { name: "Continue" }))
+    await userEvent.click(screen.getByRole("button", { name: "Edit note" }))
     await waitFor(() => expect(screen.getByLabelText("Content")).toHaveValue("secret content"))
   }
 
@@ -134,12 +134,38 @@ describe("editor plaintext lifecycle (security regression)", () => {
     const service = makeNoteService([note("note_1", "Recovery procedure")])
     render(<SecureNotesScreen service={service} />)
     await waitFor(() => expect(screen.getByText("Recovery procedure")).toBeInTheDocument())
-    await userEvent.click(screen.getByRole("button", { name: "New Note" }))
+    await userEvent.click(screen.getByRole("button", { name: "New note" }))
     const textarea = await screen.findByLabelText("Content")
     await userEvent.type(textarea, "draft secret text")
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
-    await userEvent.click(screen.getByRole("button", { name: "New Note" }))
+    expect(screen.getByText("Discard note draft?")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Discard draft" }))
+    await userEvent.click(screen.getByRole("button", { name: "New note" }))
     const reopened = await screen.findByLabelText("Content")
     expect(reopened).toHaveValue("")
+  })
+
+  it("keeps the draft open when the discard guard is cancelled", async () => {
+    const service = makeNoteService([note("note_1", "Recovery procedure")])
+    render(<SecureNotesScreen service={service} />)
+    await waitFor(() => expect(screen.getByText("Recovery procedure")).toBeInTheDocument())
+    await userEvent.click(screen.getByRole("button", { name: "New note" }))
+    const textarea = await screen.findByLabelText("Content")
+    await userEvent.type(textarea, "draft secret text")
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(screen.getByText("Discard note draft?")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }))
+    expect(screen.getByLabelText("Content")).toHaveValue("draft secret text")
+  })
+})
+
+describe("secure notes empty state", () => {
+  it("offers the create action when no notes exist", async () => {
+    render(<SecureNotesScreen service={makeNoteService([])} />)
+    expect(await screen.findByText("No secure notes")).toBeInTheDocument()
+    const empty = screen.getByText("No secure notes").closest("[data-slot='empty']")
+    expect(empty).not.toBeNull()
+    await userEvent.click(within(empty as HTMLElement).getByRole("button", { name: "New note" }))
+    expect(await screen.findByText("New secure note")).toBeInTheDocument()
   })
 })

@@ -129,6 +129,12 @@ impl CommandOutcome {
         }
     }
 
+    /// Child-mirroring outcome with an explicit process exit code.
+    #[must_use]
+    pub fn with_exit_code(exit_code: u8, stdout: Option<String>) -> Self {
+        Self { exit_code, stdout }
+    }
+
     /// Successful outcome with sanitized human or machine output supplied by
     /// the presentation layer.
     #[must_use]
@@ -242,6 +248,11 @@ pub struct ServiceRegistry {
     vault_service: Option<Arc<dyn Any + Send + Sync>>,
     key_service: Option<Arc<dyn Any + Send + Sync>>,
     security_service: Option<Arc<dyn Any + Send + Sync>>,
+    project_service: Option<Arc<dyn Any + Send + Sync>>,
+    environment_service: Option<Arc<dyn Any + Send + Sync>>,
+    usage_service: Option<Arc<dyn Any + Send + Sync>>,
+    execution_service: Option<Arc<dyn Any + Send + Sync>>,
+    migration_service: Option<Arc<dyn Any + Send + Sync>>,
     desktop_launcher: Option<Arc<dyn DesktopLauncher>>,
 }
 
@@ -269,6 +280,11 @@ impl ServiceRegistry {
             vault_service: None,
             key_service: None,
             security_service: None,
+            project_service: None,
+            environment_service: None,
+            usage_service: None,
+            execution_service: None,
+            migration_service: None,
             desktop_launcher: None,
         }
     }
@@ -411,6 +427,30 @@ impl ServiceRegistry {
             .ok_or_else(|| AppError::internal("The note service is not composed."))
     }
 
+    /// Injects the typed migration service.
+    #[must_use]
+    pub fn with_migration_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.migration_service = Some(service);
+        self
+    }
+
+    /// Returns the typed migration service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn migration_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.migration_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The migration service is not composed."))
+    }
+
     /// Injects the typed profile service.
     #[must_use]
     pub fn with_profile_service<T>(mut self, service: Arc<T>) -> Self
@@ -529,6 +569,102 @@ impl ServiceRegistry {
             .clone()
             .and_then(|service| service.downcast::<T>().ok())
             .ok_or_else(|| AppError::internal("The security service is not composed."))
+    }
+
+    /// Injects the typed project service.
+    #[must_use]
+    pub fn with_project_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.project_service = Some(service);
+        self
+    }
+
+    /// Returns the typed project service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn project_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.project_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The project service is not composed."))
+    }
+
+    /// Injects the typed environment service.
+    #[must_use]
+    pub fn with_environment_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.environment_service = Some(service);
+        self
+    }
+
+    /// Returns the typed environment service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn environment_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.environment_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The environment service is not composed."))
+    }
+
+    /// Injects the typed usage service.
+    #[must_use]
+    pub fn with_usage_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.usage_service = Some(service);
+        self
+    }
+
+    /// Returns the typed usage service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn usage_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.usage_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The usage service is not composed."))
+    }
+
+    /// Injects the typed managed execution service.
+    #[must_use]
+    pub fn with_execution_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.execution_service = Some(service);
+        self
+    }
+
+    /// Returns the typed managed execution service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn execution_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.execution_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The execution service is not composed."))
     }
 
     /// Injects the desktop launcher implementation.

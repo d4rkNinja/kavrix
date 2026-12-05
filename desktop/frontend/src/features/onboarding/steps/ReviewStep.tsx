@@ -144,7 +144,7 @@ export function ReviewStep({
         </div>
       </div>
 
-      <section className="rounded-xl border bg-card px-4 py-2" aria-label="Sanitized initialization summary">
+      <section className="rounded-lg border border-dashed px-4 py-2" aria-label="Sanitized initialization summary">
         <dl className="divide-y">
           <ReviewRow label="Profile" value={safe(plan?.profileId ?? draft.profileId)} />
           <ReviewRow
@@ -185,7 +185,7 @@ export function ReviewStep({
         </Alert>
       ) : null}
 
-      <section className="rounded-xl border border-dashed p-4">
+      <section className="rounded-lg border border-dashed p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-sm font-medium">Validate setup plan</h3>
@@ -251,13 +251,15 @@ export function ReviewStep({
                 return (
                   <li key={`${issue.field}:${issue.code}`}>
                     {step !== "review" ? (
-                      <button
+                      <Button
                         type="button"
-                        className="underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        variant="link"
+                        size="sm"
+                        className="h-auto px-0"
                         onClick={() => onNavigateToStep(step)}
                       >
                         {stepTitle(step)} step
-                      </button>
+                      </Button>
                     ) : null}{" "}
                     {sanitizeDisplayText(issue.message, 320)}
                   </li>

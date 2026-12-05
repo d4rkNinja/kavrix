@@ -17,7 +17,9 @@ pub mod security;
 pub mod shared;
 
 /// Runs the CLI using process arguments.
+///
+/// The composition root is invoked lazily: help, version, parse errors, and
+/// the non-interactive bare invocation never construct application services.
 pub fn run() -> std::process::ExitCode {
-    let context = bootstrap::bootstrap();
-    cli::run(std::env::args_os(), &context)
+    cli::run_lazy(std::env::args_os(), bootstrap::bootstrap)
 }

@@ -9,7 +9,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
 import { ONBOARDING_STEPS } from "../contracts"
 import { OnboardingFooter } from "../components/OnboardingFooter"
 import { OnboardingHeader } from "../components/OnboardingHeader"
@@ -80,6 +79,7 @@ export function OnboardingScreen({
       case "security":
         return (
           <SecurityStep
+            service={service}
             draft={state.draft}
             secrets={state.secrets}
             validation={state.validation.security}
@@ -101,6 +101,7 @@ export function OnboardingScreen({
       case "recovery":
         return (
           <RecoveryStep
+            service={service}
             draft={state.draft}
             secrets={state.secrets}
             validation={state.validation.recovery}
@@ -164,7 +165,7 @@ export function OnboardingScreen({
   }
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main className="min-h-svh bg-background text-foreground">
       <OnboardingHeader
         backendPhase={state.backend.phase}
         theme={theme}
@@ -229,7 +230,6 @@ export function OnboardingScreen({
 
             {!initializing ? (
               <>
-                <Separator className="my-4 opacity-0" />
                 <OnboardingFooter
                   canGoBack={currentStepIndex > 0 && !completed}
                   primaryLabel={primaryLabel}

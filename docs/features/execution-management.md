@@ -69,3 +69,11 @@ Preserve pinned legacy behavior unless an explicit approved deviation/migration 
 ## Test scenarios
 
 Use synthetic secrets and isolated/disposable infrastructure. Include malformed input, tampering, authorization denial, expiration/revocation/conflict, cancellation, bounds, redaction/plaintext-canary, migration/compatibility, and real-platform integration tests appropriate to the feature.
+
+## Rust project-environment managed execution update
+
+The current implementation now provides typed managed execution for vault projects. It resolves one to eight dynamic environments in order, rejects duplicate variable names, enforces underlying credential-field reveal restrictions, creates an encrypted execution record, spawns shell-free with a minimal inherited environment, injects resolved variables only into the child environment, supports bounded captured output and timeout termination, mirrors child exit status in the CLI, and redacts exact injected values from captured output.
+
+Unix direct-child/process-group termination uses `rustix`; detached-descendant cleanup remains best-effort process hygiene, not sandboxing. Windows `.cmd`/`.bat` targets remain refused and no Windows Job Object evidence is claimed. Stored policy, grant, approval, broker, and authenticated agent execution remain fail-closed because those underlying services are not yet implemented; supplying policy/grant flags is an error rather than a decorative no-op.
+
+Non-secret project configuration discovery supports exactly one `kavrix.yaml`, `kavrix.yml`, or `kavrix.json` in the working directory unless `--config` selects a file or `--no-config` disables discovery. The supported YAML subset is strict: scalar `project`/`name`, scalar `defaultEnvironment`, and an `environments` list. JSON accepts equivalent object forms. Configuration never supplies secret values or bypasses explicit confirmation/authorization.

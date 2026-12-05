@@ -1,6 +1,6 @@
 # Implemented credential CLI surface
 
-The routes below are wired to the shared credential, organization, and migration services. Credential-area routes that remain deferred: `context *`, `service *`, `item history *`, `stats`, and the legacy-shaped `note add` adapter (see the notes section).
+The routes below are wired to the shared credential, organization, and migration services. `item history list|show|restore` are wired to the authenticated history service (`restore` requires `--yes` or an interactive confirmation). Credential-area routes that remain deferred: `context *`, `service *`, `stats`, and the legacy-shaped `note add` adapter (see the notes section).
 
 - `kavrix add <name>` / `credential create` — create from a built-in template. Non-interactive input: `--value-stdin` (single required value), `--values-stdin` (JSON `{ "<key>": <value> }`), or `--definition-stdin` (JSON definition). Interactive TTY gives a guided flow. `--overwrite` updates the primary value of an existing single-value-template credential.
 - `kavrix get <name>` / `credential show <name>` — masked details; `--reveal` prints the primary secret field plaintext (explicit confirmation).

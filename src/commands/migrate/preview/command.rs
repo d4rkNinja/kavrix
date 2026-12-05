@@ -13,8 +13,9 @@ pub(crate) fn execute(
     invocation: &CommandInvocation,
     context: &AppContext,
 ) -> Result<CommandOutcome, AppError> {
-    let (credentials, _frames) = unlock(matches, context, 0)?;
-    let preview = MigrationService::new(credentials)
+    unlock(matches, context, 0)?;
+    let service = context.services().migration_service::<MigrationService>()?;
+    let preview = service
         .preview(explicit(matches, "vault").as_deref())
         .map_err(crate::commands::migrate::migration_error)?;
     crate::commands::migrate::render_preview(matches, invocation, &preview)

@@ -6,9 +6,11 @@
 pub mod app;
 pub mod components;
 pub mod note_editor;
+pub mod projects;
 pub mod screens;
 pub mod state;
 pub mod theme;
+pub mod usage;
 
 use crate::core::errors::AppError;
 use crate::modules::credential::service::CredentialService;

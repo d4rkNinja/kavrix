@@ -8,6 +8,7 @@ pub(crate) mod credential;
 pub(crate) mod credential_ops;
 pub(crate) mod key_ops;
 pub(crate) mod organization_ops;
+pub(crate) mod project_ops;
 pub(crate) mod security_ops;
 pub(crate) mod storage_ops;
 

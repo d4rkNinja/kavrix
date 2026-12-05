@@ -7,6 +7,7 @@
 pub mod credential;
 pub mod key;
 pub mod organization;
+pub mod project;
 pub mod security;
 pub mod storage;
 pub mod tauri;

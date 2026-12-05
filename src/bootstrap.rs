@@ -12,11 +12,16 @@ use crate::infrastructure::crypto::RustCryptoPrimitives;
 use crate::infrastructure::filesystem::LocalProtectedFileSystem;
 use crate::infrastructure::ipc::tauri::TauriDesktopLauncher;
 use crate::infrastructure::locking::LocalLocking;
+use crate::infrastructure::process::LocalProcessRunner;
 use crate::infrastructure::storage::LocalDatabaseStoreFactory;
+use crate::modules::activity::UsageService;
 use crate::modules::credential::folders::FolderService;
 use crate::modules::credential::tags::TagService;
+use crate::modules::environment::EnvironmentService;
+use crate::modules::migration::MigrationService;
 use crate::modules::note::NoteService;
 use crate::modules::onboarding::application::OnboardingService;
+use crate::modules::project::ProjectService;
 use crate::modules::{
     agent::AgentService, audit::AuditService, backup::BackupService, credential::CredentialService,
     database::DatabaseService, execution::ExecutionService, grant::GrantService, key::KeyService,
@@ -63,13 +68,13 @@ fn detect_environment() -> RuntimeEnvironment {
 /// pretending that unmigrated security workflows are operational. No storage,
 /// keychain, socket, file, process, or prompt is opened here.
 #[must_use]
+#[allow(clippy::too_many_lines)] // Explicit composition-root wiring is intentionally linear and auditable.
 pub fn bootstrap() -> AppContext {
     let registry = ServiceRegistry::phase_one_deferred();
     let registry = composed_service!(registry, FeatureArea::Policy, PolicyService);
     let registry = composed_service!(registry, FeatureArea::Grant, GrantService);
     let registry = composed_service!(registry, FeatureArea::Session, SessionService);
     let registry = composed_service!(registry, FeatureArea::Agent, AgentService);
-    let registry = composed_service!(registry, FeatureArea::Execution, ExecutionService);
     let registry = composed_service!(registry, FeatureArea::Audit, AuditService);
     let registry = composed_service!(registry, FeatureArea::Backup, BackupService);
     let registry = composed_service!(registry, FeatureArea::Recovery, RecoveryService);
@@ -93,15 +98,33 @@ pub fn bootstrap() -> AppContext {
     let folders = Arc::new(FolderService::new(credential.clone()));
     let tags = Arc::new(TagService::new(credential.clone()));
     let notes = Arc::new(NoteService::new(credential.clone()));
+    let migration = Arc::new(MigrationService::new(credential.clone()));
     let vault_service = Arc::new(VaultService::new(credential.clone()));
     let registry = registry
         .with_service(FeatureArea::Vault, vault_service.clone())
         .with_vault_service(vault_service.clone())
         .with_service(FeatureArea::Credential, credential.clone())
         .with_credential_service(credential.clone())
-        .with_folder_service(folders)
-        .with_tag_service(tags)
-        .with_note_service(notes);
+        .with_folder_service(folders.clone())
+        .with_tag_service(tags.clone())
+        .with_note_service(notes.clone())
+        .with_migration_service(migration);
+    let projects = Arc::new(ProjectService::new(credential.clone()));
+    let environments = Arc::new(EnvironmentService::new(projects.clone()));
+    let usage = Arc::new(UsageService::new(credential.clone()));
+    let process = Arc::new(LocalProcessRunner::new());
+    let execution = Arc::new(ExecutionService::new(
+        projects.clone(),
+        environments.clone(),
+        usage.clone(),
+        process,
+    ));
+    let registry = registry
+        .with_service(FeatureArea::Execution, execution.clone())
+        .with_project_service(projects.clone())
+        .with_environment_service(environments.clone())
+        .with_usage_service(usage.clone())
+        .with_execution_service(execution.clone());
     let onboarding = Arc::new(OnboardingService::new(
         crypto.clone(),
         filesystem.clone(),
@@ -144,11 +167,19 @@ pub fn bootstrap() -> AppContext {
             vault_service.clone(),
             key.clone(),
             security.clone(),
+            projects.clone(),
+            environments.clone(),
+            usage.clone(),
+            execution.clone(),
+            folders,
+            tags,
+            notes,
         )));
 
     AppContext::builder()
         .with_clock(clock)
         .with_services(registry)
+        .with_project_config(Arc::new(crate::config::project::FileProjectConfig))
         .with_environment(detect_environment())
         .build()
 }

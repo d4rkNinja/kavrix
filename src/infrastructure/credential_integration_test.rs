@@ -4,11 +4,13 @@
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::infrastructure::crypto::RustCryptoPrimitives;
     use crate::infrastructure::filesystem::LocalProtectedFileSystem;
-    use crate::infrastructure::storage::LocalDatabaseStoreFactory;
+    use crate::infrastructure::storage::{FileDatabaseStore, LocalDatabaseStoreFactory};
     use crate::modules::credential::domain::CredentialError;
     use crate::modules::credential::domain::{
         CredentialFieldType, CredentialSort, FieldValueInput, MaskedUpdate, SortDirection,
@@ -26,11 +28,15 @@ mod tests {
         UpdateCredentialRequest, UpdateCustomFieldLabelRequest, UpdateFieldRequest,
     };
     use crate::modules::credential::templates::validate_builtin_templates;
+    use crate::modules::database::store::{DatabaseStorePort, DatabaseVaultRead};
     use crate::modules::onboarding::service::{
         InitializationRequest, NeverCancelled, OnboardingEngine, StorageSelection,
     };
-    use crate::security::protection::LockPort;
+    use crate::security::protection::{
+        LockPort, PathOccupant, ProtectedFileSystemPort, ProtectionError,
+    };
     use crate::security::secrets::SecretString;
+    use crate::shared::paths::ProtectedPathBuf;
 
     fn test_dir() -> std::path::PathBuf {
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -258,27 +264,41 @@ mod tests {
             .create_credential(login_create("example-login", "other"));
         assert!(matches!(duplicate, Err(CredentialError::DuplicateName)));
 
+        let list = |query: &str, case_sensitive: bool| ListCredentialsRequest {
+            vault_id: None,
+            case_sensitive,
+            query: Some(query.into()),
+            template_id: Some("login".into()),
+            tags: vec!["test".into()],
+            tag_match: TagMatch::All,
+            without_tags: false,
+            folder: None,
+            unfiled: false,
+            include_descendants: false,
+            include_removed: false,
+            sort: CredentialSort::Name,
+            direction: SortDirection::Ascending,
+            offset: 0,
+            limit: 10,
+        };
+        // The query is folded too, so an upper-case pattern still matches in
+        // the default case-insensitive mode.
         let page = fixture
             .service
-            .list_credentials(&ListCredentialsRequest {
-                vault_id: None,
-                query: Some("example".into()),
-                template_id: Some("login".into()),
-                tags: vec!["test".into()],
-                tag_match: TagMatch::All,
-                without_tags: false,
-                folder: None,
-                unfiled: false,
-                include_descendants: false,
-                include_removed: false,
-                sort: CredentialSort::Name,
-                direction: SortDirection::Ascending,
-                offset: 0,
-                limit: 10,
-            })
+            .list_credentials(&list("EXAMPLE", false))
             .expect("list");
         assert_eq!(page.total, 1);
         assert_eq!(page.items[0].name, "example-login");
+        let exact_upper = fixture
+            .service
+            .list_credentials(&list("EXAMPLE", true))
+            .expect("list");
+        assert_eq!(exact_upper.total, 0);
+        let exact_lower = fixture
+            .service
+            .list_credentials(&list("example", true))
+            .expect("list");
+        assert_eq!(exact_lower.total, 1);
 
         let denied = fixture.service.reveal_field(&RevealFieldRequest {
             vault_id: None,
@@ -418,6 +438,7 @@ mod tests {
         assert!(matches!(
             fixture.service.list_credentials(&ListCredentialsRequest {
                 vault_id: None,
+                case_sensitive: false,
                 query: None,
                 template_id: None,
                 tags: vec![],
@@ -756,6 +777,7 @@ mod tests {
             .service
             .list_credentials(&ListCredentialsRequest {
                 vault_id: None,
+                case_sensitive: false,
                 query: None,
                 template_id: None,
                 tags: vec![],
@@ -1105,6 +1127,7 @@ mod tests {
             .service
             .list_credentials(&ListCredentialsRequest {
                 vault_id: None,
+                case_sensitive: false,
                 query: None,
                 template_id: None,
                 tags: vec![],
@@ -1136,6 +1159,7 @@ mod tests {
             .service
             .list_credentials(&ListCredentialsRequest {
                 vault_id: None,
+                case_sensitive: false,
                 query: None,
                 template_id: None,
                 tags: vec![],
@@ -1284,6 +1308,7 @@ mod tests {
             .service
             .list_credentials(&ListCredentialsRequest {
                 vault_id: None,
+                case_sensitive: false,
                 query: None,
                 template_id: None,
                 tags: vec!["production".into(), "api-key".into()],
@@ -1302,6 +1327,7 @@ mod tests {
         assert_eq!(all.items.len(), 1);
         let any = fixture.service.list_credentials(&ListCredentialsRequest {
             vault_id: None,
+            case_sensitive: false,
             query: None,
             template_id: None,
             tags: vec!["production".into(), "missing-tag".into()],
@@ -1773,7 +1799,7 @@ mod tests {
             .create("Work", true, false)
             .expect("create second vault");
         assert_eq!(created.vault_revision, Some(0));
-        let active = vaults.status().expect("status");
+        let active = fixture.service.status().expect("status");
         assert_eq!(active.vault_id.as_deref(), Some(created.vault_id.as_str()));
 
         fixture
@@ -1828,5 +1854,147 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].name, "Personal");
         assert!(remaining[0].default);
+    }
+
+    struct CountingFileSystem {
+        inner: LocalProtectedFileSystem,
+        reads: AtomicUsize,
+    }
+
+    impl CountingFileSystem {
+        fn new() -> Self {
+            Self {
+                inner: LocalProtectedFileSystem::new(),
+                reads: AtomicUsize::new(0),
+            }
+        }
+
+        fn reads(&self) -> usize {
+            self.reads.load(Ordering::Relaxed)
+        }
+
+        fn reset(&self) {
+            self.reads.store(0, Ordering::Relaxed);
+        }
+    }
+
+    impl ProtectedFileSystemPort for CountingFileSystem {
+        fn validate_new_file_destination(
+            &self,
+            path: &ProtectedPathBuf,
+        ) -> Result<(), ProtectionError> {
+            self.inner.validate_new_file_destination(path)
+        }
+
+        fn inspect_path(&self, path: &ProtectedPathBuf) -> Result<PathOccupant, ProtectionError> {
+            self.inner.inspect_path(path)
+        }
+
+        fn create_owner_only_file(
+            &self,
+            path: &ProtectedPathBuf,
+            bytes: &[u8],
+        ) -> Result<(), ProtectionError> {
+            self.inner.create_owner_only_file(path, bytes)
+        }
+
+        fn replace_owner_only_file(
+            &self,
+            path: &ProtectedPathBuf,
+            bytes: &[u8],
+        ) -> Result<(), ProtectionError> {
+            self.inner.replace_owner_only_file(path, bytes)
+        }
+
+        fn read_owner_only_file(
+            &self,
+            path: &ProtectedPathBuf,
+            maximum_bytes: u64,
+        ) -> Result<Vec<u8>, ProtectionError> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.inner.read_owner_only_file(path, maximum_bytes)
+        }
+
+        fn ensure_owner_only_directory(
+            &self,
+            path: &ProtectedPathBuf,
+        ) -> Result<(), ProtectionError> {
+            self.inner.ensure_owner_only_directory(path)
+        }
+
+        fn delete_regular_file(&self, path: &ProtectedPathBuf) -> Result<(), ProtectionError> {
+            self.inner.delete_regular_file(path)
+        }
+
+        fn remove_empty_directory(&self, path: &ProtectedPathBuf) -> Result<(), ProtectionError> {
+            self.inner.remove_empty_directory(path)
+        }
+
+        fn canonicalize_for_comparison(
+            &self,
+            path: &Path,
+        ) -> Result<std::path::PathBuf, ProtectionError> {
+            self.inner.canonicalize_for_comparison(path)
+        }
+
+        fn canonicalize_operational(
+            &self,
+            path: &Path,
+        ) -> Result<std::path::PathBuf, ProtectionError> {
+            self.inner.canonicalize_operational(path)
+        }
+    }
+
+    #[test]
+    fn file_store_snapshot_reads_parse_the_container_once() {
+        let fixture = Fixture::new();
+        let status = fixture.service.status().expect("status");
+        let database_id = status.database_id.expect("database id");
+        let vault_id = status.vault_id.expect("vault id");
+        let path = ProtectedPathBuf::new(fixture.dir.join("kavrix.vault")).expect("protected path");
+        let fs = CountingFileSystem::new();
+
+        {
+            let mut store = FileDatabaseStore::new(&fs, path.clone());
+            let database = store
+                .read_database(&database_id)
+                .expect("database read")
+                .expect("database present");
+            let vaults = store.list_vaults(&database_id).expect("vault list");
+            let vault = store
+                .read_vault(&database_id, &vault_id)
+                .expect("vault read")
+                .expect("vault present");
+            assert_eq!(database.id, database_id);
+            assert_eq!(vault.id, vault_id);
+            assert_eq!(vaults.len(), 1);
+            assert_eq!(fs.reads(), 3, "the narrow reads parse three times");
+        }
+
+        {
+            fs.reset();
+            let mut store = FileDatabaseStore::new(&fs, path.clone());
+            let (database, vaults) = store
+                .read_database_with_vaults(&database_id)
+                .expect("snapshot read")
+                .expect("snapshot present");
+            assert_eq!(database.id, database_id);
+            assert_eq!(vaults.len(), 1);
+            assert_eq!(fs.reads(), 1, "the snapshot parses the container once");
+        }
+
+        {
+            fs.reset();
+            let mut store = FileDatabaseStore::new(&fs, path);
+            let result = store
+                .read_database_and_vault(&database_id, &vault_id)
+                .expect("paired read");
+            let DatabaseVaultRead::Found { database, vault } = result else {
+                panic!("expected paired records");
+            };
+            assert_eq!(database.id, database_id);
+            assert_eq!(vault.id, vault_id);
+            assert_eq!(fs.reads(), 1, "the paired read parses the container once");
+        }
     }
 }

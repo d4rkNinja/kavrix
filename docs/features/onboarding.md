@@ -45,7 +45,7 @@ An existing installation is detected before initialization and is not overwritte
 
 ## Request and response contracts
 
-The stable operations are `onboarding_status`, `onboarding_defaults`, `onboarding_validate_storage`, `onboarding_test_connection`, `onboarding_validate_passphrase`, `onboarding_validate_vault`, `onboarding_validate_recovery`, `onboarding_preview`, `onboarding_initialize`, and `onboarding_inspect_incomplete`. Detailed schemas, secret-bearing fields, stage names, and error categories are defined in `docs/contracts/onboarding.md`.
+The stable operations are `onboarding_status`, `onboarding_defaults`, `onboarding_validate_storage`, `onboarding_test_connection`, `onboarding_generate_passphrase`, `onboarding_validate_passphrase`, `onboarding_validate_vault`, `onboarding_validate_recovery`, `onboarding_preview`, `onboarding_initialize`, and `onboarding_inspect_incomplete`. Detailed schemas, secret-bearing fields, stage names, and error categories are defined in `docs/contracts/onboarding.md`.
 
 Responses contain sanitized paths, identifiers, booleans, validation findings, and storage summaries. They never contain passphrases, MongoDB URIs, portable keys, recovery keys, decrypted values, or credential plaintext.
 

@@ -1,0 +1,200 @@
+import { useCallback, useEffect, useState } from "react"
+import { RefreshCw, ScrollText } from "lucide-react"
+
+import { formatTimestamp } from "@/lib/format"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import type { ExecutionDetails, ProjectsService } from "../service"
+import { executionStatusVariant } from "./execution-status"
+
+function Detail({ label, value }: { label: string; value: string | number | undefined }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs tracking-wide text-muted-foreground uppercase">{label}</dt>
+      <dd className="truncate font-mono text-xs">{value ?? "—"}</dd>
+    </div>
+  )
+}
+
+/**
+ * Execution detail with the real stored timeline. Every field comes from the
+ * typed usage response; no placeholder events or synthetic durations exist.
+ */
+export function ExecutionDetailSheet({
+  executionId,
+  service,
+  onOpenChange,
+}: {
+  executionId: string | null
+  service: ProjectsService
+  onOpenChange: (open: boolean) => void
+}) {
+  const [details, setDetails] = useState<ExecutionDetails | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [tracing, setTracing] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(
+    async (mode: "detail" | "trace" = "detail") => {
+      if (!executionId) return
+      if (mode === "trace") setTracing(true)
+      else setLoading(true)
+      setError(null)
+      try {
+        const result =
+          mode === "trace"
+            ? await service.getExecutionTrace(executionId)
+            : await service.getExecution(executionId)
+        setDetails(result)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "The execution could not be loaded.")
+      } finally {
+        setLoading(false)
+        setTracing(false)
+      }
+    },
+    [executionId, service],
+  )
+
+  useEffect(() => {
+    if (executionId) {
+      setDetails(null)
+      void load()
+    }
+  }, [executionId, load])
+
+  const timeline = details ? details.timeline.slice().sort((left, right) => left.sequence - right.sequence) : []
+  const execution = details?.execution
+
+  return (
+    <Sheet open={executionId !== null} onOpenChange={onOpenChange}>
+      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-2xl">
+        <SheetHeader>
+          <SheetTitle className="flex items-center gap-2">
+            <ScrollText className="size-4" /> Execution detail
+          </SheetTitle>
+          <SheetDescription className="truncate font-mono">{executionId}</SheetDescription>
+        </SheetHeader>
+        <div className="grid gap-4 px-4">
+          {loading ? (
+            <div className="grid gap-2" aria-busy="true">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-10 w-2/3" />
+            </div>
+          ) : error ? (
+            <p role="alert" className="text-sm text-destructive">{error}</p>
+          ) : execution ? (
+            <>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant={executionStatusVariant(execution.status)}>{execution.status}</Badge>
+                {execution.exitCode !== undefined ? <Badge variant="outline">exit {execution.exitCode}</Badge> : null}
+                {execution.durationMs !== undefined ? <Badge variant="outline">{execution.durationMs} ms</Badge> : null}
+                {execution.failureClassification ? <Badge variant="destructive">{execution.failureClassification}</Badge> : null}
+                {execution.terminationReason ? <Badge variant="outline">terminated: {execution.terminationReason}</Badge> : null}
+                {execution.cleanupOutcome ? <Badge variant="outline">cleanup: {execution.cleanupOutcome}</Badge> : null}
+              </div>
+              <dl className="grid grid-cols-2 gap-2 rounded-lg border p-3 sm:grid-cols-3">
+                <Detail label="Project" value={execution.projectName} />
+                <Detail label="Environments" value={execution.environmentNames.join(", ")} />
+                <Detail label="Executable" value={execution.executable} />
+                <Detail label="Requested" value={formatTimestamp(execution.requestedAt)} />
+                <Detail label="Completed" value={formatTimestamp(execution.completedAt)} />
+                <Detail label="Runner pid" value={execution.runnerProcessId} />
+                <Detail label="Child pid" value={execution.processId} />
+                <Detail label="Authorized vars" value={execution.authorizedVariableCount} />
+                <Detail label="Delivered vars" value={execution.deliveredVariableCount} />
+              </dl>
+              <section className="grid gap-1">
+                <h4 className="text-xs font-medium">Arguments (exact argv)</h4>
+                <pre className="max-h-24 overflow-auto rounded-lg bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
+                  {execution.arguments.length === 0 ? "(none)" : execution.arguments.join("\n")}
+                </pre>
+                <h4 className="text-xs font-medium">Working directory</h4>
+                <p className="truncate font-mono text-xs text-muted-foreground">{execution.workingDirectory || "—"}</p>
+              </section>
+              <section className="grid gap-1">
+                <h4 className="text-xs font-medium">Environment bindings</h4>
+                <ul className="grid gap-1 text-xs">
+                  {execution.environmentIds.map((id, index) => (
+                    <li key={id} className="flex items-center gap-2 rounded border px-2 py-1">
+                      <span className="truncate font-mono">{id}</span>
+                      <Badge variant="outline" className="ml-auto">rev {execution.environmentRevisions[index] ?? "?"}</Badge>
+                    </li>
+                  ))}
+                  {execution.environmentIds.length === 0 ? <li className="text-muted-foreground">No environment bindings recorded.</li> : null}
+                </ul>
+              </section>
+              <section className="grid gap-1">
+                <h4 className="text-xs font-medium">Credential references (identities only)</h4>
+                <ul className="grid gap-1 text-xs">
+                  {execution.credentialReferences.map((reference) => (
+                    <li key={`${reference.credentialId}-${reference.fieldKey}`} className="flex min-w-0 items-center gap-2 rounded border px-2 py-1">
+                      <span className="truncate font-mono">{reference.credentialId}</span>
+                      <span className="font-mono text-muted-foreground">{reference.fieldKey}</span>
+                      <Badge variant="outline" className="ml-auto shrink-0">rev {reference.credentialRevision}</Badge>
+                    </li>
+                  ))}
+                  {execution.credentialReferences.length === 0 ? <li className="text-muted-foreground">No credential references recorded.</li> : null}
+                </ul>
+              </section>
+              <section className="grid gap-1">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-medium">Timeline ({timeline.length})</h4>
+                  <Button type="button" variant="ghost" size="xs" disabled={tracing} onClick={() => void load("trace")}>
+                    <RefreshCw className={tracing ? "animate-spin motion-reduce:animate-none" : undefined} /> Reload trace
+                  </Button>
+                </div>
+                {timeline.length === 0 ? (
+                  <p className="rounded border p-2 text-xs text-muted-foreground">No timeline events stored for this execution.</p>
+                ) : (
+                  <ol className="grid gap-1.5">
+                    {timeline.map((event) => (
+                      <li key={event.id} className="rounded-lg border p-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="flex size-5 items-center justify-center rounded-full bg-muted font-mono text-xs">
+                            {event.sequence}
+                          </span>
+                          <span className="font-medium">{event.eventType}</span>
+                          <Badge variant="outline">{event.status}</Badge>
+                          <span className="ml-auto text-xs text-muted-foreground">{formatTimestamp(event.timestamp)}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground">
+                          <span>resource: {event.resourceType}</span>
+                          {event.resourceId ? <span>id: {event.resourceId}</span> : null}
+                          {event.projectId ? <span>project: {event.projectId}</span> : null}
+                          {event.environmentId ? <span>env: {event.environmentId}</span> : null}
+                          {event.credentialId ? <span>credential: {event.credentialId}</span> : null}
+                          {event.agentId ? <span>agent: {event.agentId}</span> : null}
+                        </div>
+                        {event.metadata !== undefined ? (
+                          <pre className="mt-1 max-h-24 overflow-auto rounded bg-muted p-1.5 font-mono text-xs whitespace-pre-wrap">
+                            {JSON.stringify(event.metadata, null, 2)}
+                          </pre>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+            </>
+          ) : null}
+        </div>
+        <SheetFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  )
+}

@@ -1,8 +1,6 @@
 //! Thin Tauri adapters for shared folder, tag, credential movement, and
 //! secure-note services. No business rule is implemented in this module.
 
-use std::sync::Arc;
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::State;
@@ -22,8 +20,7 @@ use crate::modules::note::{
 use crate::security::secrets::SecretString;
 
 use super::credential::{
-    DesktopCredentialState, ReferenceTransport, bounded, bounded_optional, bounded_vec,
-    credential_error,
+    ReferenceTransport, bounded, bounded_optional, bounded_vec, credential_error,
 };
 use super::tauri::{IpcError, deserialize_optional_secret_string, internal, ipc_error_named};
 
@@ -34,14 +31,14 @@ pub struct DesktopOrganizationState {
 }
 
 impl DesktopOrganizationState {
+    /// Wraps the organization services composed by `bootstrap`; IPC never
+    /// constructs business services of its own.
     #[must_use]
-    pub(crate) fn new(
-        credentials: Arc<crate::modules::credential::service::CredentialService>,
-    ) -> Self {
+    pub(crate) fn new(folders: FolderService, tags: TagService, notes: NoteService) -> Self {
         Self {
-            folders: FolderService::new(credentials.clone()),
-            tags: TagService::new(credentials.clone()),
-            notes: NoteService::new(credentials),
+            folders,
+            tags,
+            notes,
         }
     }
 }
@@ -356,7 +353,7 @@ pub(crate) struct CredentialMoveTransport {
 }
 
 async fn credential_move_inner(
-    credentials: Arc<crate::modules::credential::service::CredentialService>,
+    folders: FolderService,
     request: CredentialMoveTransport,
 ) -> Result<Value, IpcError> {
     bounded_vec(&request.references, 100, "credential references")?;
@@ -369,14 +366,14 @@ async fn credential_move_inner(
     blocking(move || {
         let references = request.references.into_iter().map(ReferenceTransport::into_reference).collect::<Result<Vec<_>, _>>()?;
         let expected = request.expected_revisions.unwrap_or_else(|| vec![None; references.len()]);
-        FolderService::new(credentials).move_credentials(MoveCredentialsRequest { vault_id: request.vault_id, references, expected_revisions: expected, target_folder: request.target_folder })
+        folders.move_credentials(MoveCredentialsRequest { vault_id: request.vault_id, references, expected_revisions: expected, target_folder: request.target_folder })
             .map(|receipt| json!({"credentialIds":receipt.credential_ids,"vaultRevision":receipt.vault_revision})).map_err(credential_error)
     }).await
 }
 
 #[tauri::command]
 pub(crate) async fn credential_move(
-    state: State<'_, DesktopCredentialState>,
+    state: State<'_, DesktopOrganizationState>,
     request: CredentialMoveTransport,
 ) -> Result<Value, IpcError> {
     if request.references.len() != 1 {
@@ -385,15 +382,15 @@ pub(crate) async fn credential_move(
             "credential_move requires exactly one credential",
         ));
     }
-    credential_move_inner(state.service.clone(), request).await
+    credential_move_inner(state.folders.clone(), request).await
 }
 
 #[tauri::command]
 pub(crate) async fn credential_bulk_move(
-    state: State<'_, DesktopCredentialState>,
+    state: State<'_, DesktopOrganizationState>,
     request: CredentialMoveTransport,
 ) -> Result<Value, IpcError> {
-    credential_move_inner(state.service.clone(), request).await
+    credential_move_inner(state.folders.clone(), request).await
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,17 +1,16 @@
 import { useEffect, useState } from "react"
 import { Copy, Eye } from "lucide-react"
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { useClearOnWindowChange } from "@/hooks/use-clear-on-window-change"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import type { CredentialField, CredentialReference, RevealedFieldValue } from "../contracts"
 import type { CredentialService } from "../service"
 
@@ -76,8 +75,10 @@ export function SensitiveValue({
 
   const canReveal = field.revealPolicy !== "never"
   const canCopy = field.copyable && field.copyPolicy !== "never"
-  const needsConfirm =
-    field.sensitive && (field.revealPolicy === "confirm" || field.copyPolicy === "confirm")
+  function needsConfirm(action: "reveal" | "copy") {
+    if (!field.sensitive) return false
+    return (action === "reveal" ? field.revealPolicy : field.copyPolicy) === "confirm"
+  }
   const isRevealed = revealedText !== null || revealedEmpty
 
   useEffect(() => {
@@ -98,6 +99,14 @@ export function SensitiveValue({
     },
     [],
   )
+
+  useEffect(() => {
+    if (!copied) {
+      return
+    }
+    const timeout = window.setTimeout(() => setCopied(false), 2000)
+    return () => window.clearTimeout(timeout)
+  }, [copied])
 
   async function reveal() {
     setBusy(true)
@@ -131,7 +140,6 @@ export function SensitiveValue({
         autoClearSeconds,
       })
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 2000)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Copy failed.")
     } finally {
@@ -140,7 +148,7 @@ export function SensitiveValue({
   }
 
   function request(action: "reveal" | "copy") {
-    if (needsConfirm) {
+    if (needsConfirm(action)) {
       setConfirming(action)
     } else if (action === "reveal") {
       void reveal()
@@ -154,11 +162,14 @@ export function SensitiveValue({
     setRevealedEmpty(false)
   }
 
+  // A resize, focus loss, or tab hide must not leave plaintext on screen.
+  useClearOnWindowChange(hide)
+
   const shown = isRevealed ? (revealedEmpty ? "(empty)" : revealedText) : stateText(field)
 
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      <span className="max-w-64 truncate whitespace-pre-wrap font-mono text-sm">{shown}</span>
+      <span className="max-w-64 whitespace-pre-wrap break-all font-mono text-sm">{shown}</span>
       {canReveal ? (
         <Button
           type="button"
@@ -168,7 +179,7 @@ export function SensitiveValue({
           onClick={() => (isRevealed ? hide() : request("reveal"))}
           title={isRevealed ? "Hide value" : "Reveal value"}
         >
-          <Eye className="size-4" />
+          <Eye className="size-4" aria-hidden="true" />
           <span className="sr-only">{isRevealed ? "Hide" : "Reveal"}</span>
         </Button>
       ) : null}
@@ -181,30 +192,33 @@ export function SensitiveValue({
           onClick={() => request("copy")}
           title="Copy to clipboard (clears automatically)"
         >
-          <Copy className="size-4" />
+          <Copy className="size-4" aria-hidden="true" />
           <span className="sr-only">Copy</span>
         </Button>
       ) : null}
       {copied ? <span className="text-xs text-muted-foreground">Copied</span> : null}
       {error ? <span className="max-w-72 text-xs text-destructive">{error}</span> : null}
-      <AlertDialog
+      <Dialog
         open={confirming !== null}
         onOpenChange={(open) => !open && setConfirming(null)}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
               {confirming === "reveal" ? "Reveal sensitive value?" : "Copy sensitive value?"}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
+            </DialogTitle>
+            <DialogDescription>
               {confirming === "reveal"
                 ? "The plaintext value will be shown on screen temporarily. Make sure no one can see your display."
                 : `The plaintext value will be placed on the system clipboard${autoClearSeconds ? ` and cleared after ${autoClearSeconds} seconds` : ""}.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirming(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
               onClick={() => {
                 const action = confirming
                 setConfirming(null)
@@ -215,11 +229,11 @@ export function SensitiveValue({
                 }
               }}
             >
-              Confirm
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+              {confirming === "reveal" ? "Reveal value" : "Copy value"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

@@ -103,6 +103,9 @@ export async function loadHighlighter(language: string) {
           line.map((token, index) => (
             <span
               key={index}
+              // Shiki emits per-token theme declarations at runtime; they are
+              // data, not a design-system style choice, so they cannot be classes.
+              // oxlint-disable-next-line shadcn/no-inline-styles
               style={token.htmlStyle as React.CSSProperties}
               className="text-(--shiki-light) dark:text-(--shiki-dark)"
             >

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react"
 import { CircleX, LoaderCircle, ShieldCheck, TriangleAlert } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -65,10 +66,48 @@ export function InitializationOverlay({
   const cancellationPhase = cancellation.phase
   const cancellationSettled =
     cancellationPhase === "requesting" || cancellationPhase === "requested"
+  const overlayRef = useRef<HTMLDivElement>(null)
+
+  // This overlay is intentionally non-dismissable while initialization runs,
+  // so it owns focus and keeps Tab inside the alertdialog until it unmounts.
+  useEffect(() => {
+    const node = overlayRef.current
+    if (!node) return
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    node.focus()
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Tab" || !node) return
+      const focusable = Array.from(
+        node.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      )
+      if (focusable.length === 0) {
+        event.preventDefault()
+        return
+      }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    node.addEventListener("keydown", onKeyDown)
+    return () => {
+      node.removeEventListener("keydown", onKeyDown)
+      previouslyFocused?.focus()
+    }
+  }, [])
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 p-6 backdrop-blur-sm"
+      ref={overlayRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 p-6 outline-none"
       role="alertdialog"
       aria-modal="true"
       aria-label="Setting up your encrypted vault"
@@ -76,10 +115,10 @@ export function InitializationOverlay({
     >
       <section
         aria-live="polite"
-        className="w-full max-w-lg rounded-2xl border bg-card p-6 shadow-lg"
+        className="w-full max-w-lg rounded-xl border bg-card p-6 shadow-sm"
       >
         <div className="flex items-center gap-3">
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border bg-card shadow-sm">
+          <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-card shadow-sm">
             <ShieldCheck className="size-6 text-primary" aria-hidden="true" />
           </div>
           <div className="min-w-0">

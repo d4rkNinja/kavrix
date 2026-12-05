@@ -219,3 +219,7 @@ Every implementation task must expand the row for its operation into a complete 
 ## Current implementation state
 
 The current Rust implementation has real shared-service onboarding operations for the declared KAV-ONB-001 scope, the `kavrix frames` introspection workflow, package version output, and a substantial credential-surface implementation: `CredentialService` backs the CLI credential/template/vault/item/field adapters, the Ratatui TUI credential manager, and the desktop `credential_*`/`template_*` IPC. OP-CRED-013/014/015/018/009/011 and the remaining non-credential operations remain deferred or fail closed as `UNIMPLEMENTED`. This registry is a target contract and implementation index, not evidence that every listed operation currently works; credential evidence is macOS-only and the full gate sweep is pending rerun.
+
+## Project/environment/usage operation note (2026-12-04)
+
+Shared operation implementations now exist for project lifecycle, dynamic environment lifecycle, direct/credential-reference variables, dotenv import, environment comparison/validation, typed managed execution, usage listing/statistics/detail, and encrypted execution timeline persistence. Interface adapters must consume those shared operations; they must not implement parallel vault mutation, dotenv parsing, credential-resolution, or process-lifecycle rules.

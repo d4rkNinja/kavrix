@@ -7,7 +7,7 @@
 //! database and vault records are re-read and re-authenticated for every
 //! operation.
 
-#![allow(dead_code)] // Shared crate-visible service/API surface is consumed by interface adapters in later composition tasks.
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -51,7 +51,9 @@ use crate::modules::database::factory::{verify_and_open_vault, verify_catalog, v
 use crate::modules::database::keyfile::{
     KEYFILE_MAX_BYTES, KeyFilePayloadKind, open_key_file_rich, serialize_local_share_key_file,
 };
-use crate::modules::database::store::{DatabaseStoreFactoryPort, DatabaseStorePort, StoreError};
+use crate::modules::database::store::{
+    DatabaseStoreFactoryPort, DatabaseStorePort, DatabaseVaultRead, StoreError,
+};
 use crate::modules::profile::access::{read_registry, registry_path, resolve_profile};
 use crate::modules::profile::registry::{ProfileEntry, ProfileStorage};
 use crate::modules::vault::payload::{VaultAad, vault_seal};
@@ -292,6 +294,8 @@ impl std::fmt::Debug for CreateCredentialRequest {
 pub(crate) struct ListCredentialsRequest {
     pub vault_id: Option<String>,
     pub query: Option<String>,
+    /// Match the query exactly instead of case-insensitively.
+    pub case_sensitive: bool,
     pub template_id: Option<String>,
     pub tags: Vec<String>,
     pub tag_match: TagMatch,
@@ -737,13 +741,12 @@ impl CredentialService {
         state: &UnlockedState,
         store: &mut Box<dyn DatabaseStorePort + '_>,
     ) -> Result<(), CredentialError> {
-        let database = store
-            .read_database(&state.database_id)
+        let Some((database, vaults)) = store
+            .read_database_with_vaults(&state.database_id)
             .map_err(CredentialError::from_store)?
-            .ok_or(CredentialError::Authentication)?;
-        let vaults = store
-            .list_vaults(&database.id)
-            .map_err(CredentialError::from_store)?;
+        else {
+            return Err(CredentialError::Authentication);
+        };
         let observed =
             observed_anchor_metadata(&database, &vaults).map_err(|_| CredentialError::Malformed)?;
         publish_current_anchor(
@@ -864,13 +867,12 @@ impl CredentialService {
             // acquisition. Refresh it inside the serialized section and require
             // bit-exact logical equality; otherwise a mutation won the race and
             // bootstrap snapshot acceptance must fail closed.
-            let fresh_database = store
-                .read_database(&database.id)
+            let Some((fresh_database, fresh_vaults)) = store
+                .read_database_with_vaults(&database.id)
                 .map_err(CredentialError::from_store)?
-                .ok_or(CredentialError::Authentication)?;
-            let fresh_vaults = store
-                .list_vaults(&database.id)
-                .map_err(CredentialError::from_store)?;
+            else {
+                return Err(CredentialError::Authentication);
+            };
             let fresh_observed = observed_anchor_metadata(&fresh_database, &fresh_vaults)
                 .map_err(|_| CredentialError::Malformed)?;
             if !same_anchor_metadata(&fresh_observed, &observed) {
@@ -1025,10 +1027,12 @@ impl CredentialService {
             request.mongo_uri.as_ref(),
             request.allow_insecure_transport,
         )?;
-        let database = store
-            .read_database(&key_database_id)
+        let Some((database, vaults)) = store
+            .read_database_with_vaults(&key_database_id)
             .map_err(CredentialError::from_store)?
-            .ok_or(CredentialError::Authentication)?;
+        else {
+            return Err(CredentialError::Authentication);
+        };
         if database.key_slot.id != key_slot_id {
             return Err(CredentialError::Authentication);
         }
@@ -1045,27 +1049,23 @@ impl CredentialService {
         database_root.copy_from_slice(root.expose_secret());
         let database_root = Zeroizing::new(database_root);
 
-        let vaults = store
-            .list_vaults(&database.id)
-            .map_err(CredentialError::from_store)?;
-        let selected_vault_id = if let Some(explicit) = request.vault_id.as_deref() {
+        let selected_vault_index = if let Some(explicit) = request.vault_id.as_deref() {
             validate_opaque_id(explicit, "vault id")?;
-            explicit.to_owned()
+            vaults.iter().position(|vault| vault.id == explicit)
         } else if let Some(default) = &profile.default_vault_id {
-            default.clone()
+            vaults.iter().position(|vault| vault.id == *default)
         } else if vaults.len() == 1 {
-            vaults[0].id.clone()
+            Some(0)
         } else {
             return Err(CredentialError::Ambiguous);
         };
-        let vault = store
-            .read_vault(&database.id, &selected_vault_id)
-            .map_err(CredentialError::from_store)?
+        let vault = vaults
+            .get(selected_vault_index.ok_or(CredentialError::NotFound)?)
             .ok_or(CredentialError::NotFound)?;
-        verify_catalog(self.crypto.as_ref(), &database, &vault, &database_root)
+        verify_catalog(self.crypto.as_ref(), &database, vault, &database_root)
             .map_err(|_| CredentialError::Authentication)?;
         let (vault_root, plaintext) =
-            verify_and_open_vault(self.crypto.as_ref(), &database, &vault, &database_root)
+            verify_and_open_vault(self.crypto.as_ref(), &database, vault, &database_root)
                 .map_err(|_| CredentialError::Authentication)?;
         self.reconcile_key_file_anchor(
             &profile,
@@ -1139,14 +1139,14 @@ impl CredentialService {
         state: &'a UnlockedState,
     ) -> Result<AuthenticatedVaultParts<'a>, CredentialError> {
         let mut store = self.open_store(&state.routing)?;
-        let database = store
-            .read_database(&state.database_id)
+        let (database, vault) = match store
+            .read_database_and_vault(&state.database_id, &state.vault_id)
             .map_err(CredentialError::from_store)?
-            .ok_or(CredentialError::Authentication)?;
-        let vault = store
-            .read_vault(&database.id, &state.vault_id)
-            .map_err(CredentialError::from_store)?
-            .ok_or(CredentialError::NotFound)?;
+        {
+            DatabaseVaultRead::DatabaseMissing => return Err(CredentialError::Authentication),
+            DatabaseVaultRead::VaultMissing => return Err(CredentialError::NotFound),
+            DatabaseVaultRead::Found { database, vault } => (*database, *vault),
+        };
         verify_catalog(
             self.crypto.as_ref(),
             &database,
@@ -1285,18 +1285,16 @@ impl CredentialService {
             }
             CredentialReference::Name(name) => {
                 validate_name(name)?;
-                let matches = payload
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, item)| item.deleted_at.is_none() && item.title == *name)
-                    .map(|(index, _)| index)
-                    .collect::<Vec<_>>();
-                match matches.len() {
-                    0 => Err(CredentialError::NotFound),
-                    1 => Ok(matches[0]),
-                    _ => Err(CredentialError::Ambiguous),
+                let mut found = None;
+                for (index, candidate) in payload.items.iter().enumerate() {
+                    if candidate.deleted_at.is_none()
+                        && candidate.title == *name
+                        && found.replace(index).is_some()
+                    {
+                        return Err(CredentialError::Ambiguous);
+                    }
                 }
+                found.ok_or(CredentialError::NotFound)
             }
             CredentialReference::Structured {
                 context,
@@ -1306,38 +1304,33 @@ impl CredentialService {
                 validate_name(context)?;
                 validate_name(service)?;
                 validate_name(item)?;
-                let context_ids = payload
+                let context_ids: HashSet<&str> = payload
                     .project_contexts
                     .iter()
                     .filter(|entry| entry.name == *context)
                     .map(|entry| entry.id.as_str())
-                    .collect::<Vec<_>>();
-                let group_ids = payload
+                    .collect();
+                let group_ids: HashSet<&str> = payload
                     .groups
                     .iter()
                     .filter(|group| {
                         group.deleted_at.is_none()
-                            && context_ids.contains(&group.project_context_id.as_str())
+                            && context_ids.contains(group.project_context_id.as_str())
                             && group.name == *service
                     })
                     .map(|group| group.id.as_str())
-                    .collect::<Vec<_>>();
-                let matches = payload
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, candidate)| {
-                        candidate.deleted_at.is_none()
-                            && candidate.title == *item
-                            && group_ids.contains(&candidate.group_id.as_str())
-                    })
-                    .map(|(index, _)| index)
-                    .collect::<Vec<_>>();
-                match matches.len() {
-                    0 => Err(CredentialError::NotFound),
-                    1 => Ok(matches[0]),
-                    _ => Err(CredentialError::Ambiguous),
+                    .collect();
+                let mut found = None;
+                for (index, candidate) in payload.items.iter().enumerate() {
+                    if candidate.deleted_at.is_none()
+                        && candidate.title == *item
+                        && group_ids.contains(candidate.group_id.as_str())
+                        && found.replace(index).is_some()
+                    {
+                        return Err(CredentialError::Ambiguous);
+                    }
                 }
+                found.ok_or(CredentialError::NotFound)
             }
         }
     }
@@ -2133,6 +2126,37 @@ impl CredentialService {
                 None
             };
             let tag_ids = resolve_tag_ids(payload, &request.tags)?;
+            let case_sensitive = request.case_sensitive;
+            // Fold the query once; case-insensitive matching compares it
+            // against folded haystacks.
+            let query = request.query.as_deref().map(|query| {
+                if case_sensitive {
+                    query.to_owned()
+                } else {
+                    query.to_ascii_lowercase()
+                }
+            });
+            let matches_query = |value: &str| match query.as_deref() {
+                None => true,
+                Some(query) if case_sensitive => value.contains(query),
+                Some(query) => value.to_ascii_lowercase().contains(query),
+            };
+            let tag_names: HashMap<&str, String> = payload
+                .tag_definitions
+                .iter()
+                .map(|tag| {
+                    let name = if case_sensitive {
+                        tag.name.clone()
+                    } else {
+                        tag.name.to_lowercase()
+                    };
+                    (tag.id.as_str(), name)
+                })
+                .collect();
+            let mut groups = HashMap::new();
+            for group in &payload.groups {
+                groups.entry(group.id.as_str()).or_insert(group);
+            }
             let mut rows = Vec::new();
             for item in &payload.items {
                 if !request.include_removed && item.deleted_at.is_some() {
@@ -2174,29 +2198,21 @@ impl CredentialService {
                 {
                     continue;
                 }
-                if let Some(query) = &request.query {
-                    let query = query.to_ascii_lowercase();
-                    let matches = item.title.to_ascii_lowercase().contains(&query)
-                        || item
-                            .subtitle
-                            .as_deref()
-                            .is_some_and(|value| value.to_ascii_lowercase().contains(&query))
-                        || item
-                            .tags
-                            .iter()
-                            .any(|tag| tag.to_ascii_lowercase().contains(&query))
-                        || item.tag_ids.iter().any(|tag_id| {
-                            payload
-                                .tag_definitions
-                                .iter()
-                                .find(|tag| tag.id == *tag_id)
-                                .is_some_and(|tag| tag.name.to_lowercase().contains(&query))
-                        });
-                    if !matches {
-                        continue;
-                    }
+                let matches = matches_query(&item.title)
+                    || item.subtitle.as_deref().is_some_and(&matches_query)
+                    || item.tags.iter().any(|tag| matches_query(tag))
+                    || item.tag_ids.iter().any(|tag_id| {
+                        tag_names
+                            .get(tag_id.as_str())
+                            .is_some_and(|name| matches_query(name))
+                    });
+                if !matches {
+                    continue;
                 }
-                let group = Self::group_for_item(payload, item)?;
+                let group = groups
+                    .get(item.group_id.as_str())
+                    .copied()
+                    .ok_or(CredentialError::Malformed)?;
                 let mut details = project_credential(item, group)?;
                 Self::enrich_organization_projection(payload, &mut details);
                 rows.push(summary(&details));
@@ -3066,7 +3082,7 @@ fn sanitized_issue_message(error: &CredentialError) -> String {
 
 /// Serializes an authorized reveal into clipboard plaintext. Multi-valued
 /// values join lines; environment maps serialize as `KEY=value` lines.
-fn revealed_to_clipboard_text(value: &RevealedFieldValue) -> SecretString {
+pub(crate) fn revealed_to_clipboard_text(value: &RevealedFieldValue) -> SecretString {
     let text = match value {
         RevealedFieldValue::Empty => String::new(),
         RevealedFieldValue::Text(text) => text.clone(),

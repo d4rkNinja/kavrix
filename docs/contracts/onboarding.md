@@ -19,6 +19,7 @@ The following operation names are stable for application-service and desktop IPC
 | `onboarding_defaults` | return platform-specific non-secret defaults | none |
 | `onboarding_validate_storage` | validate storage type, names, paths, TLS policy | MongoDB URI only in the secret-bearing request field |
 | `onboarding_test_connection` | connect, ping, and prove transaction capability | MongoDB URI only in the secret-bearing request field |
+| `onboarding_generate_passphrase` | generate a passphrase embedding one 8-character reference word in cryptographically random characters | reference word and requested length |
 | `onboarding_validate_passphrase` | validate passphrase policy, confirmation, and strength | passphrase and confirmation |
 | `onboarding_validate_vault` | validate first-vault metadata | none |
 | `onboarding_validate_recovery` | validate recovery destination, independent passphrase, and master/recovery separation | master passphrase, recovery passphrase, and recovery confirmation |

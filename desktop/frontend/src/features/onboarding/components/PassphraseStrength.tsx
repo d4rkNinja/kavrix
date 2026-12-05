@@ -15,9 +15,9 @@ function scoreClasses(score: number, index: number): string {
     return "bg-destructive"
   }
   if (score === 2) {
-    return "bg-amber-500 dark:bg-amber-400"
+    return "bg-muted-foreground"
   }
-  return "bg-emerald-600 dark:bg-emerald-400"
+  return "bg-primary"
 }
 
 export function PassphraseStrength({
@@ -34,7 +34,7 @@ export function PassphraseStrength({
   return (
     <section
       aria-live="polite"
-      className="rounded-xl border bg-card p-3 text-sm"
+      className="rounded-lg border border-dashed p-3 text-sm"
       data-testid="passphrase-strength"
     >
       <div className="flex items-center gap-2 text-sm font-medium">

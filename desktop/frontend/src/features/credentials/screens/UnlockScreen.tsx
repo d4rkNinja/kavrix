@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Spinner } from "@/components/ui/spinner"
 import type { CredentialAccessStatus } from "../contracts"
 import { CredentialServiceError, type CredentialService } from "../service"
 
@@ -99,7 +100,7 @@ export function UnlockScreen({
             <Collapsible open={showConnection} onOpenChange={setShowConnection}>
               <CollapsibleTrigger
                 type="button"
-                className="flex w-full items-center justify-between rounded-lg border border-dashed px-3 py-2 text-left text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+                className="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
               >
                 <span>Advanced: remote database connection</span>
                 <ChevronDown
@@ -138,7 +139,13 @@ export function UnlockScreen({
               </Alert>
             ) : null}
             <Button type="submit" disabled={busy || passphrase.length === 0}>
-              {busy ? "Unlocking…" : "Unlock"}
+              {busy ? (
+                <>
+                  <Spinner className="motion-reduce:animate-none" /> Unlocking…
+                </>
+              ) : (
+                "Unlock"
+              )}
             </Button>
             {onForgotPassphrase ? (
               <div className="text-center">

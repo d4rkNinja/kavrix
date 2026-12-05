@@ -1046,6 +1046,55 @@ impl OnboardingEngine<'_> {
         })
     }
 
+    /// Generates a passphrase that embeds one memorable 8-character reference
+    /// word inside cryptographically random characters.
+    ///
+    /// The random parts come from the operating-system random source and
+    /// include lower case, upper case, digits, and symbols. The reference word
+    /// only aids memory; the entropy of the result is carried by the random
+    /// characters, so the word never weakens the generated length policy.
+    ///
+    /// # Errors
+    /// Returns a validation error when the reference word is not exactly eight
+    /// letters or digits or the length is outside the supported range, and an
+    /// internal error when the operating-system random source is unavailable.
+    pub fn generate_passphrase(
+        reference: &str,
+        length: usize,
+    ) -> Result<SecretString, OnboardingError> {
+        validate_reference_word(reference)?;
+        if !(GENERATED_PASSPHRASE_MIN_BYTES..=GENERATED_PASSPHRASE_MAX_BYTES).contains(&length) {
+            return Err(validation(format!(
+                "generated passphrase length must be {GENERATED_PASSPHRASE_MIN_BYTES} to {GENERATED_PASSPHRASE_MAX_BYTES} bytes"
+            )));
+        }
+        for _attempt in 0..GENERATOR_ATTEMPTS {
+            let mut characters = Vec::with_capacity(length);
+            characters.push(generator_pick(GENERATOR_UPPER)?);
+            characters.push(generator_pick(GENERATOR_LOWER)?);
+            characters.push(generator_pick(GENERATOR_DIGITS)?);
+            characters.push(generator_pick(GENERATOR_SYMBOLS)?);
+            while characters.len() < length - reference.len() {
+                characters.push(generator_pick(GENERATOR_MIXED)?);
+            }
+            let insert_at = generator_index(characters.len() + 1)?;
+            characters.splice(insert_at..insert_at, reference.bytes());
+            if generator_max_run(&characters) < 4 {
+                let text = String::from_utf8(characters).map_err(|_| {
+                    onb_error(
+                        FailureCategory::Internal,
+                        "generated passphrase encoding failed",
+                    )
+                })?;
+                return Ok(SecretString::new(text));
+            }
+        }
+        Err(onb_error(
+            FailureCategory::Internal,
+            "could not generate a passphrase without a long repeated run",
+        ))
+    }
+
     /// Derived artifacts are part of the destination contract. Rejects
     /// lexical or canonical collisions among the datastore, lock file,
     /// owner key, recovery kit, both revision anchors, and the profile
@@ -2466,6 +2515,99 @@ impl OnboardingEngine<'_> {
     }
 }
 
+/// Minimum generated passphrase length. It stays well above the shortest
+/// accepted master passphrase so the random part always dominates the entropy.
+const GENERATED_PASSPHRASE_MIN_BYTES: usize = 24;
+/// Maximum generated passphrase length accepted from an interface.
+const GENERATED_PASSPHRASE_MAX_BYTES: usize = 128;
+/// The memorable reference word is exactly this many bytes.
+const REFERENCE_WORD_BYTES: usize = 8;
+/// Rebuild attempts before a pathological repeated-run result is rejected.
+const GENERATOR_ATTEMPTS: usize = 8;
+
+const GENERATOR_LOWER: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
+const GENERATOR_UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+const GENERATOR_DIGITS: &[u8] = b"23456789";
+const GENERATOR_SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{}:,.?/";
+const GENERATOR_MIXED: &[u8] =
+    b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*()-_=+[]{}:,.?/";
+
+/// Longest run of one repeated byte.
+fn generator_max_run(bytes: &[u8]) -> usize {
+    let mut maximum = 1usize;
+    let mut run = 1usize;
+    for pair in bytes.windows(2) {
+        if pair[0] == pair[1] {
+            run += 1;
+            maximum = maximum.max(run);
+        } else {
+            run = 1;
+        }
+    }
+    maximum
+}
+
+fn validate_reference_word(reference: &str) -> Result<(), OnboardingError> {
+    if reference.len() != REFERENCE_WORD_BYTES
+        || !reference.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Err(validation(
+            "the reference word must be exactly 8 letters or digits",
+        ));
+    }
+    if generator_max_run(reference.as_bytes()) >= 3 {
+        return Err(validation(
+            "the reference word must not repeat one character three or more times",
+        ));
+    }
+    Ok(())
+}
+
+fn generator_random_byte() -> Result<u8, OnboardingError> {
+    let mut buffer = [0u8; 1];
+    getrandom::getrandom(&mut buffer).map_err(|_| {
+        onb_error(
+            FailureCategory::Internal,
+            "the operating system random source is unavailable",
+        )
+    })?;
+    Ok(buffer[0])
+}
+
+/// Uniform choice from a non-empty alphabet using rejection sampling.
+fn generator_pick(alphabet: &[u8]) -> Result<u8, OnboardingError> {
+    if alphabet.is_empty() || alphabet.len() > 256 {
+        return Err(onb_error(
+            FailureCategory::Internal,
+            "invalid generator alphabet",
+        ));
+    }
+    let limit = 256 - (256 % alphabet.len());
+    loop {
+        let value = usize::from(generator_random_byte()?);
+        if value < limit {
+            return Ok(alphabet[value % alphabet.len()]);
+        }
+    }
+}
+
+/// Uniform index below `bound` using rejection sampling.
+fn generator_index(bound: usize) -> Result<usize, OnboardingError> {
+    if bound == 0 || bound > 256 {
+        return Err(onb_error(
+            FailureCategory::Internal,
+            "invalid generator bound",
+        ));
+    }
+    let limit = 256 - (256 % bound);
+    loop {
+        let value = usize::from(generator_random_byte()?);
+        if value < limit {
+            return Ok(value % bound);
+        }
+    }
+}
+
 fn map_store_error(error: StoreError) -> OnboardingError {
     match error {
         StoreError::Conflict => onb_error(FailureCategory::Conflict, "storage conflict"),
@@ -2540,4 +2682,58 @@ fn default_config_dir() -> PathBuf {
         return PathBuf::from(home).join(".config").join("kavrix");
     }
     PathBuf::from(".kavrix-config")
+}
+
+#[cfg(test)]
+mod generator_tests {
+    use super::OnboardingEngine;
+
+    fn generated(reference: &str, length: usize) -> String {
+        OnboardingEngine::generate_passphrase(reference, length)
+            .expect("generator succeeds")
+            .expose_secret()
+            .to_owned()
+    }
+
+    #[test]
+    fn generated_passphrases_embed_the_reference_and_every_character_class() {
+        let reference = "Harbor42";
+        let passphrase = generated(reference, 32);
+        assert_eq!(passphrase.len(), 32);
+        assert!(passphrase.contains(reference));
+        assert!(
+            passphrase
+                .chars()
+                .any(|character| character.is_ascii_lowercase())
+        );
+        assert!(
+            passphrase
+                .chars()
+                .any(|character| character.is_ascii_uppercase())
+        );
+        assert!(
+            passphrase
+                .chars()
+                .any(|character| character.is_ascii_digit())
+        );
+        assert!(
+            passphrase
+                .chars()
+                .any(|character| !character.is_ascii_alphanumeric())
+        );
+        assert!(!passphrase.chars().any(char::is_whitespace));
+    }
+
+    #[test]
+    fn generated_passphrases_differ_between_calls() {
+        assert_ne!(generated("Harbor42", 24), generated("Harbor42", 24));
+    }
+
+    #[test]
+    fn generated_passphrases_reject_invalid_inputs() {
+        assert!(OnboardingEngine::generate_passphrase("short", 24).is_err());
+        assert!(OnboardingEngine::generate_passphrase("Harbor4!", 24).is_err());
+        assert!(OnboardingEngine::generate_passphrase("Harbor42", 8).is_err());
+        assert!(OnboardingEngine::generate_passphrase("aaaabbbb", 24).is_err());
+    }
 }

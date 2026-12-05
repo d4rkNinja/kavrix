@@ -2,6 +2,8 @@
 //! connection probing. Structurally zero-knowledge: only ciphertext
 //! envelopes and routing metadata pass through this layer.
 
+use std::sync::Mutex;
+
 use crate::infrastructure::locking::LocalLocking;
 use crate::modules::database::documents::{
     DatabaseDocument, FileContainer, VaultDocument, container_from_bytes, container_to_bytes,
@@ -9,8 +11,8 @@ use crate::modules::database::documents::{
     vault_document_to_json,
 };
 use crate::modules::database::store::{
-    DatabaseStoreFactoryPort, DatabaseStorePort, STORE_INSPECTION_SCAN_LIMIT, StoreError,
-    StoreInspection, StoreProbe,
+    DatabaseStoreFactoryPort, DatabaseStorePort, DatabaseVaultRead, STORE_INSPECTION_SCAN_LIMIT,
+    StoreError, StoreInspection, StoreProbe,
 };
 use crate::security::protection::{
     LockGuard, LockPort, ProtectedFileSystemPort, ProtectionErrorKind,
@@ -161,6 +163,43 @@ impl DatabaseStorePort for FileDatabaseStore<'_> {
             .vaults
             .into_iter()
             .find(|vault| vault.database_id == database_id && vault.id == vault_id))
+    }
+
+    fn read_database_with_vaults(
+        &mut self,
+        database_id: &str,
+    ) -> Result<Option<(DatabaseDocument, Vec<VaultDocument>)>, StoreError> {
+        let Some(container) = self.read_container()? else {
+            return Ok(None);
+        };
+        if container.database.id != database_id {
+            return Ok(None);
+        }
+        Ok(Some((container.database, container.vaults)))
+    }
+
+    fn read_database_and_vault(
+        &mut self,
+        database_id: &str,
+        vault_id: &str,
+    ) -> Result<DatabaseVaultRead, StoreError> {
+        let Some(container) = self.read_container()? else {
+            return Ok(DatabaseVaultRead::DatabaseMissing);
+        };
+        if container.database.id != database_id {
+            return Ok(DatabaseVaultRead::DatabaseMissing);
+        }
+        let Some(vault) = container
+            .vaults
+            .into_iter()
+            .find(|vault| vault.database_id == database_id && vault.id == vault_id)
+        else {
+            return Ok(DatabaseVaultRead::VaultMissing);
+        };
+        Ok(DatabaseVaultRead::Found {
+            database: Box::new(container.database),
+            vault: Box::new(vault),
+        })
     }
 
     fn update_vault(
@@ -863,15 +902,105 @@ pub fn probe_mongo(uri: &str, allow_insecure_transport: bool) -> MongoProbeOutco
     }
 }
 
+/// Maximum number of MongoDB connection pools retained by one factory.
+/// A process normally serves one profile, so this bound only guards against
+/// unbounded growth when callers alternate URIs.
+const MAX_MONGO_CLIENTS: usize = 4;
+
+/// Connection identity for one MongoDB client. The URI itself is digested
+/// rather than retained so a cached entry cannot extend the lifetime of
+/// embedded credentials.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MongoClientKey {
+    uri_digest: [u8; 32],
+    database: String,
+    database_collection: String,
+    vault_collection: String,
+    allow_insecure_transport: bool,
+}
+
+fn mongo_client_key(
+    uri: &str,
+    database: &str,
+    database_collection: &str,
+    vault_collection: &str,
+    allow_insecure_transport: bool,
+) -> MongoClientKey {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(uri.as_bytes());
+    MongoClientKey {
+        uri_digest: hasher.finalize().into(),
+        database: database.to_owned(),
+        database_collection: database_collection.to_owned(),
+        vault_collection: vault_collection.to_owned(),
+        allow_insecure_transport,
+    }
+}
+
+/// Bounded, thread-safe cache for expensive-to-create infrastructure clients.
+///
+/// Entries are evicted wholesale when the bound is exceeded, which drops the
+/// old connection pools instead of accumulating them for the life of the
+/// process. A poisoned lock degrades to creating a fresh value; the cache
+/// never holds a correctness invariant.
+#[derive(Debug)]
+struct ClientCache<K, V> {
+    entries: Mutex<Vec<(K, V)>>,
+    max_entries: usize,
+}
+
+impl<K: PartialEq, V: Clone> ClientCache<K, V> {
+    fn new(max_entries: usize) -> Self {
+        Self {
+            entries: Mutex::new(Vec::new()),
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    fn get_or_create<E>(&self, key: K, create: impl FnOnce() -> Result<V, E>) -> Result<V, E> {
+        if let Ok(entries) = self.entries.lock()
+            && let Some((_, value)) = entries.iter().find(|(candidate, _)| *candidate == key)
+        {
+            return Ok(value.clone());
+        }
+        let value = create()?;
+        if let Ok(mut entries) = self.entries.lock() {
+            if entries.len() >= self.max_entries {
+                entries.clear();
+            }
+            entries.push((key, value.clone()));
+        }
+        Ok(value)
+    }
+}
+
 /// Production store factory implementing the inward feature port.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct LocalDatabaseStoreFactory;
+pub struct LocalDatabaseStoreFactory {
+    mongo_clients: ClientCache<MongoClientKey, mongodb::sync::Client>,
+}
+
+impl std::fmt::Debug for LocalDatabaseStoreFactory {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalDatabaseStoreFactory")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for LocalDatabaseStoreFactory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl LocalDatabaseStoreFactory {
-    /// Constructs the stateless factory.
+    /// Constructs the factory with an empty client cache.
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self {
+            mongo_clients: ClientCache::new(MAX_MONGO_CLIENTS),
+        }
     }
 }
 
@@ -893,8 +1022,19 @@ impl DatabaseStoreFactoryPort for LocalDatabaseStoreFactory {
         allow_insecure_transport: bool,
     ) -> Result<Box<dyn DatabaseStorePort>, StoreError> {
         let options = validate_transport_uri(uri, allow_insecure_transport)?;
-        let client =
-            mongodb::sync::Client::with_options(options).map_err(|_| StoreError::Connection)?;
+        // Reuse the connection pool for repeated operations against the same
+        // storage; a fresh client per vault read would reconnect and re-spawn
+        // topology monitoring every time.
+        let key = mongo_client_key(
+            uri,
+            database,
+            database_collection,
+            vault_collection,
+            allow_insecure_transport,
+        );
+        let client = self.mongo_clients.get_or_create(key, || {
+            mongodb::sync::Client::with_options(options).map_err(|_| StoreError::Connection)
+        })?;
         Ok(Box::new(MongoDatabaseStore::new(
             client,
             database,
@@ -999,5 +1139,38 @@ mod tests {
                 _ => format!("%{byte:02X}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn client_cache_reuses_by_key_and_evicts_at_the_bound() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = super::ClientCache::<String, Arc<AtomicUsize>>::new(2);
+        let creations = Arc::new(AtomicUsize::new(0));
+        let make = |key: &str| {
+            let creations = creations.clone();
+            cache
+                .get_or_create(key.to_owned(), move || {
+                    creations.fetch_add(1, Ordering::Relaxed);
+                    Ok::<_, ()>(Arc::new(AtomicUsize::new(0)))
+                })
+                .expect("infallible creation")
+        };
+
+        let first = make("a");
+        let second = make("a");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "same key must reuse the value"
+        );
+        assert_eq!(creations.load(Ordering::Relaxed), 1);
+        let _ = make("b");
+        assert_eq!(creations.load(Ordering::Relaxed), 2);
+        // The bound is 2, so a third distinct key clears the cache.
+        let _ = make("c");
+        assert_eq!(creations.load(Ordering::Relaxed), 3);
+        let _ = make("a");
+        assert_eq!(creations.load(Ordering::Relaxed), 4);
     }
 }

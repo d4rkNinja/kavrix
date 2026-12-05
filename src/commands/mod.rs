@@ -12,6 +12,7 @@ pub(crate) mod desktop;
 pub(crate) mod destroy;
 pub(crate) mod doctor;
 pub(crate) mod edit;
+pub(crate) mod env;
 pub(crate) mod export;
 pub(crate) mod field;
 pub(crate) mod folder;
@@ -30,6 +31,7 @@ pub(crate) mod migrate;
 pub(crate) mod mv;
 pub(crate) mod note;
 pub(crate) mod policy;
+pub(crate) mod project;
 pub(crate) mod recovery;
 pub(crate) mod remove;
 pub(crate) mod rm;
@@ -44,6 +46,7 @@ pub(crate) mod tag;
 pub(crate) mod template;
 pub(crate) mod tui;
 pub(crate) mod update;
+pub(crate) mod usage;
 pub(crate) mod vault;
 pub(crate) mod view;
 
@@ -74,6 +77,9 @@ pub(crate) fn root_command() -> clap::Command {
         .subcommand(folder::command())
         .subcommand(tag::command())
         .subcommand(template::command())
+        .subcommand(project::command())
+        .subcommand(env::command())
+        .subcommand(usage::command())
         .subcommand(view::command())
         .subcommand(stats::command())
         .subcommand(rm::command())
@@ -331,6 +337,56 @@ pub(crate) enum CommandRoute {
     NoteShow,
     /// `kavrix note remove`.
     NoteRemove,
+    /// `kavrix project create`.
+    ProjectCreate,
+    /// `kavrix project init`.
+    ProjectInit,
+    /// `kavrix project list`.
+    ProjectList,
+    /// `kavrix project show`.
+    ProjectShow,
+    /// `kavrix project edit`.
+    ProjectEdit,
+    /// `kavrix project rename`.
+    ProjectRename,
+    /// `kavrix project remove`.
+    ProjectRemove,
+    /// `kavrix project duplicate`.
+    ProjectDuplicate,
+    /// `kavrix project default-env`.
+    ProjectDefaultEnv,
+    /// `kavrix env create`.
+    EnvCreate,
+    /// `kavrix env list`.
+    EnvList,
+    /// `kavrix env show`.
+    EnvShow,
+    /// `kavrix env edit`.
+    EnvEdit,
+    /// `kavrix env rename`.
+    EnvRename,
+    /// `kavrix env remove`.
+    EnvRemove,
+    /// `kavrix env clone`.
+    EnvClone,
+    /// `kavrix env validate`.
+    EnvValidate,
+    /// `kavrix env compare`.
+    EnvCompare,
+    /// `kavrix env import`.
+    EnvImport,
+    /// `kavrix env variable add`.
+    EnvVariableAdd,
+    /// `kavrix env variable update`.
+    EnvVariableUpdate,
+    /// `kavrix env variable remove`.
+    EnvVariableRemove,
+    /// `kavrix usage list`.
+    UsageList,
+    /// `kavrix usage stats`.
+    UsageStats,
+    /// `kavrix usage show`.
+    UsageShow,
     /// `kavrix run`.
     Run,
     /// `kavrix policy mode`.
@@ -591,6 +647,37 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::NoteAdd, &["note", "add"]),
     (CommandRoute::NoteShow, &["note", "show"]),
     (CommandRoute::NoteRemove, &["note", "remove"]),
+    (CommandRoute::ProjectCreate, &["project", "create"]),
+    (CommandRoute::ProjectInit, &["project", "init"]),
+    (CommandRoute::ProjectList, &["project", "list"]),
+    (CommandRoute::ProjectShow, &["project", "show"]),
+    (CommandRoute::ProjectEdit, &["project", "edit"]),
+    (CommandRoute::ProjectRename, &["project", "rename"]),
+    (CommandRoute::ProjectRemove, &["project", "remove"]),
+    (CommandRoute::ProjectDuplicate, &["project", "duplicate"]),
+    (CommandRoute::ProjectDefaultEnv, &["project", "default-env"]),
+    (CommandRoute::EnvCreate, &["env", "create"]),
+    (CommandRoute::EnvList, &["env", "list"]),
+    (CommandRoute::EnvShow, &["env", "show"]),
+    (CommandRoute::EnvEdit, &["env", "edit"]),
+    (CommandRoute::EnvRename, &["env", "rename"]),
+    (CommandRoute::EnvRemove, &["env", "remove"]),
+    (CommandRoute::EnvClone, &["env", "clone"]),
+    (CommandRoute::EnvValidate, &["env", "validate"]),
+    (CommandRoute::EnvCompare, &["env", "compare"]),
+    (CommandRoute::EnvImport, &["env", "import"]),
+    (CommandRoute::EnvVariableAdd, &["env", "variable", "add"]),
+    (
+        CommandRoute::EnvVariableUpdate,
+        &["env", "variable", "update"],
+    ),
+    (
+        CommandRoute::EnvVariableRemove,
+        &["env", "variable", "remove"],
+    ),
+    (CommandRoute::UsageList, &["usage", "list"]),
+    (CommandRoute::UsageStats, &["usage", "stats"]),
+    (CommandRoute::UsageShow, &["usage", "show"]),
     (CommandRoute::Run, &["run"]),
     (CommandRoute::PolicyMode, &["policy", "mode"]),
     (CommandRoute::PolicyCandidates, &["policy", "candidates"]),
@@ -975,6 +1062,75 @@ pub(crate) fn execute_route(
         CommandRoute::NoteRemove => {
             crate::commands::note::remove::execute(matches, invocation, context)
         }
+        CommandRoute::ProjectCreate => {
+            crate::commands::project::create::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectInit => {
+            crate::commands::project::init::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectList => {
+            crate::commands::project::list::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectShow => {
+            crate::commands::project::show::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectEdit => {
+            crate::commands::project::edit::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectRename => {
+            crate::commands::project::rename::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectRemove => {
+            crate::commands::project::remove::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectDuplicate => {
+            crate::commands::project::duplicate::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectDefaultEnv => {
+            crate::commands::project::default_env::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvCreate => {
+            crate::commands::env::create::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvList => crate::commands::env::list::execute(matches, invocation, context),
+        CommandRoute::EnvShow => crate::commands::env::show::execute(matches, invocation, context),
+        CommandRoute::EnvEdit => crate::commands::env::edit::execute(matches, invocation, context),
+        CommandRoute::EnvRename => {
+            crate::commands::env::rename::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvRemove => {
+            crate::commands::env::remove::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvClone => {
+            crate::commands::env::clone::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvValidate => {
+            crate::commands::env::validate::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvCompare => {
+            crate::commands::env::compare::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvImport => {
+            crate::commands::env::import::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvVariableAdd => {
+            crate::commands::env::variable::add::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvVariableUpdate => {
+            crate::commands::env::variable::update::execute(matches, invocation, context)
+        }
+        CommandRoute::EnvVariableRemove => {
+            crate::commands::env::variable::remove::execute(matches, invocation, context)
+        }
+        CommandRoute::UsageList => {
+            crate::commands::usage::list::execute(matches, invocation, context)
+        }
+        CommandRoute::UsageStats => {
+            crate::commands::usage::stats::execute(matches, invocation, context)
+        }
+        CommandRoute::UsageShow => {
+            crate::commands::usage::show::execute(matches, invocation, context)
+        }
         CommandRoute::Run => crate::commands::run::execute(matches, invocation, context),
         CommandRoute::PolicyMode => {
             crate::commands::policy::mode::execute(matches, invocation, context)
@@ -1132,10 +1288,8 @@ mod tests {
 
     #[test]
     fn catalog_contains_exactly_the_approved_executable_surface() {
-        // 107 legacy-compatible routes + 59 additive auth, credential, template, vault,
-        // folder, tag, secure-note, and migration routes recorded in the
-        // compatibility and organization contracts.
-        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 166);
+        // 166 existing routes + 25 additive project, environment, and usage routes.
+        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 191);
     }
 
     #[test]

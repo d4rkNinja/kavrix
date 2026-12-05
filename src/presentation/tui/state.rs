@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 
+use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroizing;
 
 use crate::modules::credential::domain::{
@@ -98,6 +99,44 @@ pub(crate) enum TextAction {
     KeyFlowNewPassphrase,
     /// Confirmation of the new/share/destination passphrase.
     KeyFlowConfirmPassphrase,
+    /// Name for a new project.
+    ProjectCreateName,
+    /// New display name for the selected project.
+    ProjectRename,
+    /// Description for the selected project.
+    ProjectDescription,
+    /// Name for a duplicated project.
+    ProjectDuplicateName,
+    /// Substring filter over the project list.
+    ProjectFilter,
+    /// Name for a new environment.
+    EnvironmentCreateName,
+    /// New display name for the selected environment.
+    EnvironmentRename,
+    /// Description for the selected environment.
+    EnvironmentDescription,
+    /// Name for a cloned environment.
+    EnvironmentCloneName,
+    /// Path to a `.env` file to import.
+    DotenvPath,
+    /// Pasted `.env` content to import (multiline, masked).
+    DotenvContent,
+    /// Name for a new environment variable.
+    VariableName,
+    /// New name for the selected variable.
+    VariableRename,
+    /// Replacement direct value for a variable (masked).
+    VariableValue,
+    /// Description for the selected variable.
+    VariableDescription,
+    /// Executable for the managed-run builder.
+    RunExecutable,
+    /// One argument appended to the managed-run builder.
+    RunArgument,
+    /// Working directory for the managed-run builder.
+    RunWorkingDirectory,
+    /// Timeout in seconds for the managed-run builder (0 disables).
+    RunTimeout,
 }
 
 /// Action approved through an explicit confirmation dialog.
@@ -129,6 +168,14 @@ pub(crate) enum ConfirmAction {
     ConfirmKeyCopy,
     /// Authorize creating a whole-database share key.
     ConfirmKeyShare,
+    /// Remove the selected project.
+    RemoveProject,
+    /// Remove the selected environment.
+    RemoveEnvironment,
+    /// Remove the selected environment variable.
+    RemoveVariable,
+    /// Run the managed command built in the run builder.
+    RunExecution,
 }
 
 /// Single-line text input dialog with an optional mask.
@@ -142,6 +189,73 @@ pub(crate) struct TextDialog {
     pub(crate) action: TextAction,
     /// Interaction mode to restore when the dialog is cancelled or submitted.
     pub(crate) return_mode: Mode,
+    /// Byte offset of the insertion point, always on a grapheme boundary.
+    pub(crate) cursor: usize,
+}
+
+impl TextDialog {
+    /// Keeps the cursor inside the buffer and on a grapheme boundary.
+    fn clamp_cursor(&mut self) {
+        self.cursor = self.cursor.min(self.buffer.len());
+        while self.cursor > 0 && !self.buffer.is_char_boundary(self.cursor) {
+            self.cursor -= 1;
+        }
+    }
+
+    /// Moves one grapheme left (`forward == false`) or right.
+    pub(crate) fn move_cursor(&mut self, forward: bool) {
+        self.clamp_cursor();
+        if forward {
+            if let Some(grapheme) = self.buffer[self.cursor..].graphemes(true).next() {
+                self.cursor += grapheme.len();
+            }
+        } else if let Some((index, _)) = self.buffer[..self.cursor]
+            .grapheme_indices(true)
+            .next_back()
+        {
+            self.cursor = index;
+        }
+    }
+
+    /// Moves the cursor to the start or end of the buffer.
+    pub(crate) fn cursor_edge(&mut self, end: bool) {
+        self.cursor = if end { self.buffer.len() } else { 0 };
+    }
+
+    /// Inserts a printable character at the cursor within the dialog bound.
+    pub(crate) fn insert_char(&mut self, character: char) {
+        self.clamp_cursor();
+        if character.is_control() || self.buffer.len() + character.len_utf8() > self.bound {
+            return;
+        }
+        self.buffer.insert(self.cursor, character);
+        self.cursor += character.len_utf8();
+    }
+
+    /// Removes the grapheme before the cursor.
+    pub(crate) fn backspace(&mut self) {
+        self.clamp_cursor();
+        if let Some((index, _)) = self.buffer[..self.cursor]
+            .grapheme_indices(true)
+            .next_back()
+        {
+            self.buffer.replace_range(index..self.cursor, "");
+            self.cursor = index;
+        }
+    }
+
+    /// Removes the grapheme after the cursor.
+    pub(crate) fn delete(&mut self) {
+        self.clamp_cursor();
+        let next_len = self.buffer[self.cursor..]
+            .graphemes(true)
+            .next()
+            .map(str::len);
+        if let Some(length) = next_len {
+            self.buffer
+                .replace_range(self.cursor..self.cursor + length, "");
+        }
+    }
 }
 
 /// Explicit yes/no confirmation dialog.
@@ -174,6 +288,8 @@ pub(crate) enum Dialog {
     TypePicker(TypePicker),
     /// Generic row picker for folder/tag/strategy selection.
     ListPicker(ListPicker),
+    /// Multiline text entry over the shared grapheme-safe editor.
+    Multiline(MultilineDialog),
     /// Multiline secure-note editor. Boxed: the editor state is large
     /// (viewport, undo/redo deques) and other dialog variants must not pay
     /// for it in every move of the enum.
@@ -223,8 +339,12 @@ pub(crate) enum TuiAction {
     PrevPage,
     /// Cycle focus across tree/list/details panes.
     CyclePane,
+    /// Cycle focus backwards (Shift-Tab).
+    CyclePaneBack,
     /// Toggle between credentials and notes views.
     ToggleNotesView,
+    /// Toggle the projects workspace view.
+    ToggleProjectsView,
     /// Create a folder under the selected tree row (or vault root).
     CreateFolder,
     /// Rename the selected folder.
@@ -305,6 +425,14 @@ pub(crate) enum TuiAction {
     CopyProtectedKey,
     /// Create a whole-database share key with one-time bootstrap material.
     CreateShareKey,
+    /// Switch to the credentials top-level mode.
+    SwitchToCredentialsMode,
+    /// Switch to the projects top-level mode.
+    SwitchToProjectsMode,
+    /// Switch to the secure notes view.
+    SwitchToNotesMode,
+    /// Open the shared usage/observability view.
+    OpenUsageView,
 }
 
 /// One static command-palette row. Titles and keywords are trusted static
@@ -323,6 +451,30 @@ pub(crate) struct PaletteEntry {
 /// Static palette rows in display order. Availability is computed per state;
 /// rows whose action cannot run in the current context are not offered.
 pub(crate) const PALETTE_ENTRIES: &[PaletteEntry] = &[
+    PaletteEntry {
+        action: TuiAction::SwitchToCredentialsMode,
+        title: "Switch to credentials mode",
+        keywords: "mode workspace vault credentials",
+        key_hint: "1",
+    },
+    PaletteEntry {
+        action: TuiAction::SwitchToProjectsMode,
+        title: "Switch to projects mode",
+        keywords: "mode workspace projects environments",
+        key_hint: "2",
+    },
+    PaletteEntry {
+        action: TuiAction::SwitchToNotesMode,
+        title: "Switch to secure notes",
+        keywords: "mode workspace notes",
+        key_hint: "3",
+    },
+    PaletteEntry {
+        action: TuiAction::OpenUsageView,
+        title: "Open usage and executions",
+        keywords: "usage activity executions events history",
+        key_hint: "4",
+    },
     PaletteEntry {
         action: TuiAction::CreateCredential,
         title: "Create new credential",
@@ -507,13 +659,13 @@ pub(crate) const PALETTE_ENTRIES: &[PaletteEntry] = &[
         action: TuiAction::EditFolderDescription,
         title: "Edit folder description",
         keywords: "folder metadata",
-        key_hint: "g",
+        key_hint: "E",
     },
     PaletteEntry {
         action: TuiAction::MoveFolder,
         title: "Move folder to new parent",
         keywords: "folder move reparent",
-        key_hint: "G",
+        key_hint: "B",
     },
     PaletteEntry {
         action: TuiAction::RemoveFolder,
@@ -740,6 +892,10 @@ pub(crate) fn action_available(state: &AppState, action: TuiAction) -> bool {
     let details_focused = state.effective_mode() == Mode::Details;
     match action {
         TuiAction::Quit | TuiAction::LockAndExit | TuiAction::ShowHelp => true,
+        TuiAction::SwitchToCredentialsMode => state.org.view != View::Credentials,
+        TuiAction::SwitchToProjectsMode => state.org.view != View::Projects,
+        TuiAction::SwitchToNotesMode => state.org.view != View::Notes,
+        TuiAction::OpenUsageView => state.org.view != View::Usage,
         TuiAction::CloseSecurityView
         | TuiAction::RefreshSecurity
         | TuiAction::VerifyIntegrity
@@ -752,7 +908,9 @@ pub(crate) fn action_available(state: &AppState, action: TuiAction) -> bool {
         | TuiAction::RefreshList
         | TuiAction::CreateCredential
         | TuiAction::CyclePane
+        | TuiAction::CyclePaneBack
         | TuiAction::ToggleNotesView
+        | TuiAction::ToggleProjectsView
         | TuiAction::CreateNote => state.org.view != View::Security,
         TuiAction::NextPage => {
             state.org.view != View::Security
@@ -926,6 +1084,15 @@ impl CreateForm {
 pub(crate) struct RevealState {
     pub(crate) title: String,
     pub(crate) body: SecretString,
+    /// Mode restored when the overlay closes, so a note reveal returns to the
+    /// notes workspace instead of dropping into credential details.
+    pub(crate) return_to: Mode,
+    /// First visible body line; the overlay scrolls for long values.
+    pub(crate) scroll: u16,
+    /// Body rows the renderer last displayed. Layout owns this value, so the
+    /// renderer writes it back through interior mutability and key handling
+    /// clamps scrolling to the same window the user actually sees.
+    pub(crate) visible: Cell<u16>,
 }
 
 /// Pending add-custom-field data collected across staged dialogs.
@@ -956,8 +1123,13 @@ pub(crate) enum View {
     Credentials,
     /// Secure-note list and details.
     Notes,
+    /// Project and dynamic-environment workspace.
+    Projects,
     /// Security inspection and key-management workflows.
     Security,
+    /// Usage and execution observability. This view is reachable from both
+    /// top-level modes; `UsagePanel::return_view` remembers where to go back.
+    Usage,
 }
 
 /// Which pane holds focus in the credentials view.
@@ -970,6 +1142,34 @@ pub(crate) enum Pane {
     List,
     /// Details pane.
     Details,
+}
+
+impl Pane {
+    /// Next pane in tab order.
+    #[must_use]
+    pub(crate) const fn next(self) -> Self {
+        match self {
+            Self::Tree => Self::List,
+            Self::List => Self::Details,
+            Self::Details => Self::Tree,
+        }
+    }
+
+    /// Previous pane in tab order (Shift-Tab).
+    #[must_use]
+    pub(crate) const fn previous(self) -> Self {
+        match self {
+            Self::Tree => Self::Details,
+            Self::List => Self::Tree,
+            Self::Details => Self::List,
+        }
+    }
+}
+
+/// Moves a bounded selection index to the first or last element. Empty
+/// collections clamp to zero, so `g`/`G` never panic or point past the end.
+pub(crate) fn move_to_edge(index: &mut usize, len: usize, last: bool) {
+    *index = if last { len.saturating_sub(1) } else { 0 };
 }
 
 /// One visible flattened folder-tree row.
@@ -1098,6 +1298,29 @@ pub(crate) enum PickerPurpose {
     MergeTagTarget,
     /// Folder assignment for the selected standalone note.
     NoteFolder,
+    /// How to obtain `.env` import input: file path or pasted content.
+    DotenvSource,
+    /// Conflict strategy applied to a previewed `.env` import.
+    DotenvStrategy,
+    /// Right-hand environment for a comparison report.
+    CompareEnvironment,
+    /// Whether a variable value is entered directly or references a
+    /// credential field.
+    VariableSource,
+    /// Credential referenced by a variable.
+    CredentialReference,
+    /// Field of the referenced credential.
+    CredentialField,
+    /// Whether a duplicated project keeps direct values.
+    ProjectDuplicateValues,
+    /// Toggles environments included in a managed run.
+    RunEnvironment,
+    /// Usage filter by project.
+    UsageProjectFilter,
+    /// Usage filter by environment.
+    UsageEnvironmentFilter,
+    /// Usage filter by execution status.
+    UsageStatusFilter,
 }
 
 /// Generic row-picker dialog for folder/tag/strategy selection.
@@ -1109,6 +1332,41 @@ pub(crate) struct ListPicker {
     pub(crate) index: usize,
     pub(crate) purpose: PickerPurpose,
     pub(crate) return_mode: Mode,
+}
+
+/// Generic multiline text dialog used for `.env` content and other
+/// line-oriented input that must not pass through a single-line buffer. The
+/// embedded editor zeroizes its document and undo fragments on drop.
+pub(crate) struct MultilineDialog {
+    pub(crate) title: String,
+    pub(crate) editor: NoteTextEditor,
+    /// Whether the document is masked while typing.
+    pub(crate) masked: bool,
+    pub(crate) action: TextAction,
+    pub(crate) return_mode: Mode,
+}
+
+impl std::fmt::Debug for MultilineDialog {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MultilineDialog")
+            .field("title", &self.title)
+            .field("content", &"<redacted>")
+            .field("masked", &self.masked)
+            .field("action", &self.action)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Outcome of one key event delivered to a multiline dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MultilineAction {
+    /// Keep editing.
+    Continue,
+    /// Submit the document to the owning action.
+    Submit,
+    /// Close without submitting.
+    Cancel,
 }
 
 /// Multiline note editor state. The embedded text editor zeroizes the buffer
@@ -1450,6 +1708,9 @@ pub(crate) struct AppState {
     pub(crate) field_index: usize,
     /// Live search query.
     pub(crate) query: String,
+    /// When set, the search query changed at this instant and the list will
+    /// be refreshed once the debounce interval elapses without another key.
+    pub(crate) search_pending: Option<std::time::Instant>,
     /// Total credentials matching the current query.
     pub(crate) total: usize,
     /// Bounded page offset into the filtered credential list. Always a
@@ -1485,6 +1746,12 @@ pub(crate) struct AppState {
     pub(crate) org: OrgState,
     /// Security inspection, verification results, and key-flow state.
     pub(crate) security: SecurityUiState,
+    /// Projects workspace navigation and run-builder state. Kept separate
+    /// from credential state so mode switching never loses either side's
+    /// selection or filters.
+    pub(crate) projects: super::projects::Workspace,
+    /// Usage/observability view state, shared by both top-level modes.
+    pub(crate) usage: super::usage::Panel,
 }
 
 impl AppState {
@@ -1497,6 +1764,7 @@ impl AppState {
             details: None,
             field_index: 0,
             query: String::new(),
+            search_pending: None,
             total: 0,
             offset: 0,
             template_names: std::collections::BTreeMap::new(),
@@ -1514,6 +1782,8 @@ impl AppState {
             lock_requested: false,
             org: OrgState::default(),
             security: SecurityUiState::default(),
+            projects: super::projects::Workspace::default(),
+            usage: super::usage::Panel::default(),
         }
     }
 
@@ -1606,8 +1876,32 @@ impl AppState {
 
     /// Clears the revealed overlay and drops its plaintext buffer.
     pub(crate) fn clear_reveal(&mut self) {
+        if let Some(reveal) = self.reveal.take() {
+            self.mode = reveal.return_to;
+        }
+    }
+
+    /// Drops transient overlays after a terminal resize. Overlays are
+    /// anchored to stale coordinates and may carry revealed plaintext or
+    /// typed secret buffers, so they never survive a resize. A note editor
+    /// with unsaved content is the one exception: silently discarding the
+    /// operator's edit would be worse than re-centering it on the next frame.
+    pub(crate) fn handle_resize(&mut self) {
+        let dirty_note_editor = matches!(
+            &self.dialog,
+            Some(Dialog::NoteEditor(editor)) if editor.has_unsaved_changes()
+        );
         self.reveal = None;
-        self.mode = Mode::Details;
+        self.palette = None;
+        self.create = None;
+        if !dirty_note_editor {
+            self.dialog = None;
+        }
+        if !dirty_note_editor && self.mode != Mode::Normal {
+            self.mode = Mode::Normal;
+        }
+        // Staged import/variable buffers may hold plaintext secrets.
+        self.projects.clear_pending();
     }
 }
 
@@ -1655,15 +1949,17 @@ pub(crate) fn push_bounded(buffer: &mut String, ch: char, bound: usize) {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppState, CreateForm, FieldValueState, Mode, PAGE_SIZE, PaletteState, TuiAction,
-        action_available, clamp_offset, display_buffer, filter_palette, next_page_offset,
-        palette_entries, prev_page_offset, push_bounded, relabel_supported, value_state_text,
+        AppState, CreateForm, FieldValueState, Mode, PAGE_SIZE, PaletteState, Pane, RevealState,
+        TuiAction, action_available, clamp_offset, display_buffer, filter_palette, move_to_edge,
+        next_page_offset, palette_entries, prev_page_offset, push_bounded, relabel_supported,
+        value_state_text,
     };
     use crate::modules::credential::domain::{
         CopyPolicy, CredentialField, CredentialFieldType, CredentialId, CredentialSummary,
         ExportPolicy, FieldKey, FieldOrigin, ReauthenticationPolicy, RevealPolicy, TemplateId,
         ValidationConstraints, VaultId,
     };
+    use crate::security::secrets::SecretString;
 
     fn summary(name: &str) -> CredentialSummary {
         CredentialSummary {
@@ -1780,10 +2076,70 @@ mod tests {
         state.reveal = Some(super::RevealState {
             title: "field".to_owned(),
             body: crate::security::secrets::SecretString::new("synthetic"),
+            return_to: Mode::Details,
+            scroll: 0,
+            visible: std::cell::Cell::new(10),
         });
         state.clear_reveal();
         assert!(state.reveal.is_none());
         assert_eq!(state.mode, Mode::Details);
+    }
+
+    #[test]
+    fn reveal_restores_the_mode_it_opened_from() {
+        let mut state = AppState::new(None);
+        state.mode = Mode::RevealView;
+        state.reveal = Some(RevealState {
+            title: "Note: standup".to_owned(),
+            body: crate::security::secrets::SecretString::new("synthetic"),
+            return_to: Mode::Normal,
+            scroll: 0,
+            visible: std::cell::Cell::new(10),
+        });
+        state.clear_reveal();
+        assert!(state.reveal.is_none());
+        assert_eq!(state.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn text_dialog_edits_at_the_cursor() {
+        let mut dialog = super::TextDialog {
+            title: "name".to_owned(),
+            buffer: zeroize::Zeroizing::new("abcd".to_owned()),
+            masked: false,
+            bound: 16,
+            action: super::TextAction::DuplicateName,
+            return_mode: Mode::Normal,
+            cursor: 4,
+        };
+        dialog.move_cursor(false);
+        dialog.move_cursor(false);
+        dialog.insert_char('X');
+        assert_eq!(&*dialog.buffer, "abXcd");
+        assert_eq!(dialog.cursor, 3);
+        dialog.backspace();
+        assert_eq!(&*dialog.buffer, "abcd");
+        dialog.delete();
+        assert_eq!(&*dialog.buffer, "abd");
+        dialog.cursor_edge(false);
+        dialog.insert_char('Z');
+        assert_eq!(&*dialog.buffer, "Zabd");
+    }
+
+    #[test]
+    fn text_dialog_backspace_removes_a_whole_grapheme() {
+        let mut dialog = super::TextDialog {
+            title: "name".to_owned(),
+            buffer: zeroize::Zeroizing::new("a\u{301}b".to_owned()),
+            masked: false,
+            bound: 16,
+            action: super::TextAction::DuplicateName,
+            return_mode: Mode::Normal,
+            cursor: 3,
+        };
+        dialog.backspace();
+        assert_eq!(&*dialog.buffer, "b");
+        assert_eq!(dialog.cursor, 0);
     }
 
     #[test]
@@ -2090,5 +2446,73 @@ mod tests {
         assert!(!rendered.contains("current-canary"));
         assert!(!rendered.contains("new-canary"));
         assert!(rendered.contains("<redacted>"));
+    }
+
+    #[test]
+    fn pane_tab_order_round_trips() {
+        assert_eq!(Pane::Tree.next(), Pane::List);
+        assert_eq!(Pane::List.next(), Pane::Details);
+        assert_eq!(Pane::Details.next(), Pane::Tree);
+        for pane in [Pane::Tree, Pane::List, Pane::Details] {
+            assert_eq!(pane.next().previous(), pane);
+            assert_eq!(pane.previous().next(), pane);
+        }
+    }
+
+    #[test]
+    fn move_to_edge_clamps_to_the_collection() {
+        let mut index = 5;
+        move_to_edge(&mut index, 3, false);
+        assert_eq!(index, 0);
+        move_to_edge(&mut index, 3, true);
+        assert_eq!(index, 2);
+        move_to_edge(&mut index, 0, true);
+        assert_eq!(index, 0, "an empty collection clamps to zero");
+    }
+
+    #[test]
+    fn resize_clears_overlays_and_revealed_plaintext() {
+        let mut state = AppState::new(None);
+        state.mode = Mode::RevealView;
+        state.reveal = Some(RevealState {
+            title: "password".to_owned(),
+            body: SecretString::new("resize-canary".to_owned()),
+            return_to: Mode::Details,
+            scroll: 0,
+            visible: std::cell::Cell::new(10),
+        });
+        state.palette = Some(PaletteState {
+            query: "queued".to_owned(),
+            index: 1,
+            return_mode: Mode::Normal,
+        });
+        state.handle_resize();
+        assert!(
+            state.reveal.is_none(),
+            "resize must drop revealed plaintext"
+        );
+        assert!(state.palette.is_none(), "resize must clear stale overlays");
+        assert_eq!(state.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn resize_preserves_a_dirty_note_editor() {
+        let mut state = AppState::new(None);
+        let mut editor = super::NoteEditor::for_create(
+            "New note".to_owned(),
+            "title".to_owned(),
+            None,
+            Mode::Normal,
+        );
+        editor.editor.insert_paste("unsaved secret draft");
+        assert!(editor.has_unsaved_changes());
+        state.mode = Mode::ConfirmDialog;
+        state.dialog = Some(super::Dialog::NoteEditor(Box::new(editor)));
+        state.handle_resize();
+        assert!(
+            matches!(state.dialog, Some(super::Dialog::NoteEditor(_))),
+            "a dirty editor is never discarded silently"
+        );
+        assert_eq!(state.mode, Mode::ConfirmDialog);
     }
 }

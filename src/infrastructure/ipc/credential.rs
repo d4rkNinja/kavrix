@@ -1138,6 +1138,7 @@ pub(crate) async fn credential_list(
         let page: CredentialListPage = service
             .list_credentials(&ListCredentialsRequest {
                 vault_id: request.vault_id,
+                case_sensitive: false,
                 query: request.query,
                 template_id: request.template_id,
                 tags: request.tags,

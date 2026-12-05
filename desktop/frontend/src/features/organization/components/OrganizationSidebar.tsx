@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus, GitMerge, Settings2, Tag as TagIcon, Trash2 } from "lucide-react"
+import type { CSSProperties } from "react"
+import { Check, ChevronDown, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus, GitMerge, Settings2, Tag as TagIcon, Trash2 } from "lucide-react"
 
 import {
   AlertDialog,
@@ -33,6 +34,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -263,10 +265,10 @@ export function OrganizationSidebar({
     const row = (
       <div
         className={cn(
-          "group flex h-8 items-center gap-1 rounded-md px-1 text-sm hover:bg-accent/60",
+          "group flex h-8 items-center gap-1 rounded-md pl-(--folder-indent) pr-1 text-sm hover:bg-accent/60",
           selected && "bg-accent text-accent-foreground",
         )}
-        style={{ paddingLeft: `${depth * 14 + 4}px` }}
+        style={{ "--folder-indent": `${depth * 16 + 4}px` } as CSSProperties}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => void dropCredential(event, folder)}
         draggable
@@ -292,32 +294,27 @@ export function OrganizationSidebar({
         >
           {node.children.length > 0 ? (isExpanded ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />) : <span className="size-3" />}
         </Button>
-        <button
+        <Button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          variant="ghost"
+          size="sm"
+          className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-1 py-0 text-left"
           onClick={() => onSelect({ kind: "folder", folder })}
         >
-          <FolderIcon className="size-3.5 shrink-0" style={folder.color ? { color: folder.color } : undefined} />
-          <span className="truncate">{folder.name}</span>
+          <FolderIcon
+            className={cn("size-3.5 shrink-0", folder.color && "text-(--folder-color)")}
+            style={folder.color ? ({ "--folder-color": folder.color } as CSSProperties) : undefined}
+          />
+          <span className="truncate" title={folder.name}>{folder.name}</span>
           <span className="ml-auto text-xs text-muted-foreground">{folder.credentialCount}</span>
-        </button>
-        <div className="hidden items-center group-hover:flex">
+        </Button>
+        <div className="flex items-center">
           {selectedCredential ? (
             <Tooltip>
               <TooltipTrigger render={<Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs" onClick={() => void moveSelected(folder)}>Move</Button>} />
               <TooltipContent>Move the selected credential here. Folders organize credentials; they are not separate security boundaries.</TooltipContent>
             </Tooltip>
           ) : null}
-          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Create subfolder in ${folder.name}`} onClick={() => openEditor({ mode: "create-folder", parent: folder })}>
-            <FolderPlus className="size-3.5" />
-          </Button>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move ${folder.name} to another parent`} onClick={() => setMoveFolderState(folder)}>
-            <FolderInput className="size-3.5" />
-          </Button>
-          <Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs" onClick={() => openEditor({ mode: "rename-folder", folder })}>Rename</Button>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${folder.name}`} onClick={() => setRemoveFolder(folder)}>
-            <Trash2 className="size-3.5" />
-          </Button>
         </div>
       </div>
     )
@@ -425,11 +422,18 @@ export function OrganizationSidebar({
             {tags.map((tag) => {
               const tagSelected = selection.kind === "tag" && selection.tag.id === tag.id
               const badge = (
-                <button type="button" onClick={() => onSelect({ kind: "tag", tag })} onDoubleClick={() => openEditor({ mode: "rename-tag", tag })}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-auto p-0 hover:bg-transparent"
+                  onClick={() => onSelect({ kind: "tag", tag })}
+                  onDoubleClick={() => openEditor({ mode: "rename-tag", tag })}
+                >
                   <Badge variant={tagSelected ? "default" : "secondary"} className="cursor-pointer">
-                    {tag.name} <span className="text-[10px] opacity-70">{tag.usageCount}</span>
+                    {tag.name} <span className="text-xs opacity-70">{tag.usageCount}</span>
                   </Badge>
-                </button>
+                </Button>
               )
               return (
                 /*
@@ -457,11 +461,11 @@ export function OrganizationSidebar({
                           return (
                             <ContextMenuItem key={color || "none"} disabled={busy} onClick={() => void changeTagColor(tag, color)}>
                               <span
-                                className="size-3 rounded-full border"
-                                style={color ? { backgroundColor: color } : { background: "transparent" }}
+                                className="size-3 rounded-full border bg-(--tag-color)"
+                                style={{ "--tag-color": color || "transparent" } as CSSProperties}
                               />
                               {color || "No color"}
-                              {active ? <span className="ml-auto text-xs">✓</span> : null}
+                              {active ? <Check className="ml-auto size-3.5" aria-hidden="true" /> : null}
                             </ContextMenuItem>
                           )
                         })}
@@ -501,10 +505,10 @@ export function OrganizationSidebar({
             {editor?.mode === "create-folder" ? (
               <div className="grid gap-1.5">
                 <Label htmlFor="organization-parent">Parent folder</Label>
-                <select id="organization-parent" className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm" value={parent} onChange={(event) => setParent(event.target.value)}>
-                  <option value="">Vault root</option>
-                  {folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.path}</option>)}
-                </select>
+                <NativeSelect id="organization-parent" className="w-full" value={parent} onChange={(event) => setParent(event.target.value)}>
+                  <NativeSelectOption value="">Vault root</NativeSelectOption>
+                  {folders.map((folder) => <NativeSelectOption key={folder.id} value={folder.id}>{folder.path}</NativeSelectOption>)}
+                </NativeSelect>
               </div>
             ) : null}
             {error ? <p className="text-sm text-destructive">{error}</p> : null}
@@ -525,12 +529,12 @@ export function OrganizationSidebar({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Label htmlFor="folder-remove-strategy">Content handling</Label>
-          <select id="folder-remove-strategy" className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm" value={strategy} onChange={(event) => setStrategy(event.target.value as FolderRemoveStrategy)}>
-            <option value="empty">Only if empty</option>
-            <option value="move-contents-to-parent">Move contents to parent folder</option>
-            <option value="move-contents-to-root">Move contents to vault root</option>
-            <option value="recursive">Recursively archive contents</option>
-          </select>
+          <NativeSelect id="folder-remove-strategy" className="w-full" value={strategy} onChange={(event) => setStrategy(event.target.value as FolderRemoveStrategy)}>
+            <NativeSelectOption value="empty">Only if empty</NativeSelectOption>
+            <NativeSelectOption value="move-contents-to-parent">Move contents to parent folder</NativeSelectOption>
+            <NativeSelectOption value="move-contents-to-root">Move contents to vault root</NativeSelectOption>
+            <NativeSelectOption value="recursive">Recursively archive contents</NativeSelectOption>
+          </NativeSelect>
           {strategy === "recursive" ? <p className="text-sm text-destructive">Recursive removal archives affected credentials and notes. This is destructive and requires this explicit confirmation.</p> : null}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

@@ -27,7 +27,7 @@ The simplified `Vault → Credential (+optional folder)` model is projected onto
 
 - `credential_remove` is a non-permanent tombstone in the simplified model (`deletedAt` set, record retained); exact legacy hard-delete semantics are a separate approved decision, not silently folded in.
 - `add --overwrite` preserves credential identity by replacing the primary value field on single-value templates; it does not destroy/recreate the item.
-- `context *`, `service *`, `note *`, and `item history *` management commands remain deferred — they belong to organization, notes, and history feature modules, not this feature.
+- `context *`, `service *`, and `note *` management commands remain deferred (`item history list|show|restore` are wired) — they belong to organization, notes, and history feature modules, not this feature.
 - User-defined reusable template lifecycle verbs return `TEMPLATE_UNSUPPORTED` (`UNCLASSIFIED_FAILURE`/1) per contract — not `UNIMPLEMENTED`, not success.
 - Every credential command now accepts the documented stdin secret channels (`--passphrase-stdin`, `--mongo-uri-stdin`, `--value-stdin`, `--values-stdin`, `--definition-stdin`); plaintext secret arguments are still rejected.
 

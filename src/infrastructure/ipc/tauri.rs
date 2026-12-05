@@ -6,9 +6,15 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::modules::activity::UsageService;
+use crate::modules::credential::folders::FolderService;
 use crate::modules::credential::service::CredentialService;
+use crate::modules::credential::tags::TagService;
 use crate::modules::database::DatabaseService;
+use crate::modules::environment::EnvironmentService;
+use crate::modules::execution::ExecutionService;
 use crate::modules::key::KeyService;
+use crate::modules::note::NoteService;
 use crate::modules::onboarding::application::OnboardingService;
 use crate::modules::onboarding::service::OnboardingEngine;
 use crate::modules::onboarding::service::{
@@ -16,6 +22,7 @@ use crate::modules::onboarding::service::{
     InitializationReceipt, InitializationRequest, StorageSelection, storage_summary,
 };
 use crate::modules::profile::ProfileService;
+use crate::modules::project::ProjectService;
 use crate::modules::security::SecurityService;
 use crate::modules::vault::VaultService;
 use crate::security::secrets::SecretString;
@@ -454,6 +461,36 @@ struct PassphraseRequest {
     passphrase: SecretString,
     #[serde(deserialize_with = "deserialize_secret_string")]
     passphrase_confirmation: SecretString,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+struct GeneratePassphraseRequest {
+    /// Memorable 8-character base word. It is never echoed in errors or logs.
+    reference: String,
+    length: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GeneratedPassphraseResult {
+    passphrase: String,
+}
+
+#[tauri::command]
+async fn onboarding_generate_passphrase(
+    request: GeneratePassphraseRequest,
+) -> Result<GeneratedPassphraseResult, IpcError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let passphrase = OnboardingEngine::generate_passphrase(&request.reference, request.length)
+            .map_err(|error| ipc_error(error.category, error.message))?;
+        Ok(GeneratedPassphraseResult {
+            passphrase: passphrase.expose_secret().to_owned(),
+        })
+    })
+    .await
+    .map_err(|_| internal("passphrase generation task failed"))?
 }
 
 #[tauri::command]
@@ -1134,6 +1171,7 @@ async fn onboarding_pick_file(request: PickRequest) -> Result<PickResult, IpcErr
 /// This generic constructor is shared by the production desktop runtime and
 /// by raw mock-runtime IPC probes, so Feature 04/05 command registration
 /// cannot drift between the two paths.
+#[allow(clippy::too_many_lines)] // Registration table is intentionally explicit and auditable.
 pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
 -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
@@ -1213,6 +1251,31 @@ pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
         super::key::key_recovery_reset,
         super::key::key_copy_protected,
         super::key::key_create_share,
+        super::project::project_list,
+        super::project::project_get,
+        super::project::project_create,
+        super::project::project_update,
+        super::project::project_remove,
+        super::project::project_duplicate,
+        super::project::project_set_default_environment,
+        super::project::environment_list,
+        super::project::environment_get,
+        super::project::environment_create,
+        super::project::environment_update,
+        super::project::environment_remove,
+        super::project::environment_clone,
+        super::project::environment_import_preview,
+        super::project::environment_import,
+        super::project::environment_compare,
+        super::project::environment_validate,
+        super::project::environment_variable_add,
+        super::project::environment_variable_update,
+        super::project::environment_variable_remove,
+        super::project::usage_list,
+        super::project::usage_stats,
+        super::project::usage_get_execution,
+        super::project::usage_trace,
+        super::project::execution_run,
     ]
 }
 
@@ -1223,6 +1286,7 @@ fn onboarding_invoke_handler()
         onboarding_defaults,
         onboarding_validate_storage,
         onboarding_test_connection,
+        onboarding_generate_passphrase,
         onboarding_validate_passphrase,
         onboarding_validate_vault,
         onboarding_validate_recovery,
@@ -1256,7 +1320,8 @@ fn desktop_invoke_handler()
 #[allow(
     clippy::default_trait_access,
     clippy::manual_string_new,
-    clippy::single_match_else
+    clippy::single_match_else,
+    clippy::too_many_arguments // Invoke routing receives every wired service explicitly.
 )]
 fn run(
     onboarding: Arc<OnboardingService>,
@@ -1266,13 +1331,23 @@ fn run(
     vault: Arc<VaultService>,
     key: Arc<KeyService>,
     security: Arc<SecurityService>,
+    projects: Arc<ProjectService>,
+    environments: Arc<EnvironmentService>,
+    usage: Arc<UsageService>,
+    execution: Arc<ExecutionService>,
+    folders: FolderService,
+    tags: TagService,
+    notes: NoteService,
 ) -> Result<(), IpcError> {
     let onboarding_state = DesktopOnboardingState::new(onboarding);
-    let organization_state = super::organization::DesktopOrganizationState::new(credential.clone());
+    let organization_state =
+        super::organization::DesktopOrganizationState::new(folders, tags, notes);
     let storage_state =
         super::storage::DesktopStorageState::new(profile, database, vault, credential.clone());
     let credential_state = DesktopCredentialState::new(credential);
     let key_security_state = super::security::DesktopKeySecurityState::new(key, security);
+    let project_state =
+        super::project::DesktopProjectState::new(projects, environments, usage, execution);
     let context = tauri::tauri_build_context!();
     let app = tauri::Builder::default()
         .manage(onboarding_state)
@@ -1280,6 +1355,7 @@ fn run(
         .manage(organization_state)
         .manage(storage_state)
         .manage(key_security_state)
+        .manage(project_state)
         .invoke_handler(desktop_invoke_handler())
         .build(context)
         .map_err(|_| internal("desktop runtime initialization failed"))?;
@@ -1296,10 +1372,18 @@ pub struct TauriDesktopLauncher {
     vault: Arc<VaultService>,
     key: Arc<KeyService>,
     security: Arc<SecurityService>,
+    projects: Arc<ProjectService>,
+    environments: Arc<EnvironmentService>,
+    usage: Arc<UsageService>,
+    execution: Arc<ExecutionService>,
+    folders: Arc<FolderService>,
+    tags: Arc<TagService>,
+    notes: Arc<NoteService>,
 }
 
 impl TauriDesktopLauncher {
     #[must_use]
+    #[allow(clippy::too_many_arguments)] // Composition root passes each wired service once.
     pub(crate) fn new(
         onboarding: Arc<OnboardingService>,
         credential: Arc<CredentialService>,
@@ -1308,6 +1392,13 @@ impl TauriDesktopLauncher {
         vault: Arc<VaultService>,
         key: Arc<KeyService>,
         security: Arc<SecurityService>,
+        projects: Arc<ProjectService>,
+        environments: Arc<EnvironmentService>,
+        usage: Arc<UsageService>,
+        execution: Arc<ExecutionService>,
+        folders: Arc<FolderService>,
+        tags: Arc<TagService>,
+        notes: Arc<NoteService>,
     ) -> Self {
         Self {
             onboarding,
@@ -1317,6 +1408,13 @@ impl TauriDesktopLauncher {
             vault,
             key,
             security,
+            projects,
+            environments,
+            usage,
+            execution,
+            folders,
+            tags,
+            notes,
         }
     }
 }
@@ -1331,6 +1429,13 @@ impl crate::core::contracts::DesktopLauncher for TauriDesktopLauncher {
             self.vault.clone(),
             self.key.clone(),
             self.security.clone(),
+            self.projects.clone(),
+            self.environments.clone(),
+            self.usage.clone(),
+            self.execution.clone(),
+            self.folders.as_ref().clone(),
+            self.tags.as_ref().clone(),
+            self.notes.as_ref().clone(),
         )
         .map_err(|error| crate::core::errors::AppError::unclassified(error.message))
     }

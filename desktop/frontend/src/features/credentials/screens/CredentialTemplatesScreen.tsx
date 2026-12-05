@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { FIELD_TYPE_LABELS } from "../contracts"
@@ -10,7 +9,7 @@ import type {
   CredentialTemplateDetail,
   CredentialTemplateMetadata,
 } from "../contracts"
-import { CredentialServiceError, type CredentialService } from "../service"
+import { type CredentialService } from "../service"
 import { TemplatePicker } from "../components/TemplatePicker"
 
 export function CredentialTemplatesScreen({
@@ -22,7 +21,6 @@ export function CredentialTemplatesScreen({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<CredentialTemplateDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const detailRequest = useRef(0)
 
@@ -62,43 +60,20 @@ export function CredentialTemplatesScreen({
       })
   }, [selectedId, service])
 
-  const unsupported = useCallback(async (action: () => Promise<void>) => {
-    setActionError(null)
-    try {
-      await action()
-    } catch (cause) {
-      if (
-        cause instanceof CredentialServiceError &&
-        cause.category === "unsupported"
-      ) {
-        setActionError(
-          "User-defined templates are not supported by this engine yet. Built-in templates are read-only.",
-        )
-      } else {
-        setActionError(cause instanceof Error ? cause.message : "Operation failed.")
-      }
-    }
-  }, [])
-
   const sortedFields = useMemo(
     () => (detail ? detail.fields.slice().sort((a, b) => a.sortOrder - b.sortOrder) : []),
     [detail],
   )
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(220px,340px)_1fr]">
-      <div className="grid content-start gap-3 border-b p-3 lg:border-b-0 lg:border-r">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(220px,340px)_1fr] lg:overflow-hidden">
+      <div className="flex min-h-0 flex-col gap-3 border-b p-4 max-lg:shrink-0 lg:border-b-0 lg:border-r">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Built-in templates</h2>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void unsupported(() => service.templateCreate())}
-          >
-            New template
-          </Button>
         </div>
+        <p className="text-xs text-muted-foreground">
+          Built-in templates are read-only in this engine; create credentials from them in the vault.
+        </p>
         {templates === null && error !== null ? (
           <p className="text-sm text-muted-foreground">Templates could not be loaded.</p>
         ) : templates === null ? (
@@ -109,24 +84,19 @@ export function CredentialTemplatesScreen({
           </div>
         ) : (
           <TemplatePicker
+            className="min-h-0 lg:flex-1"
             templates={templates}
             selectedId={selectedId ?? undefined}
             onSelect={(templateId) => {
               setDetail(null)
               setError(null)
-              setActionError(null)
               setSelectedId(templateId)
             }}
           />
         )}
       </div>
-      <ScrollArea>
-        <div className="grid gap-4 p-4">
-          {actionError ? (
-            <Alert>
-              <AlertDescription>{actionError}</AlertDescription>
-            </Alert>
-          ) : null}
+      <ScrollArea className="max-lg:shrink-0">
+        <div className="grid min-w-0 grid-cols-1 gap-4 p-4">
           {error ? (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
@@ -140,7 +110,7 @@ export function CredentialTemplatesScreen({
               ))}
             </div>
           ) : !detail ? (
-            <p className="pt-10 text-center text-sm text-muted-foreground">
+            <p className="flex min-h-60 items-center justify-center text-center text-sm text-muted-foreground">
               Select a template to preview its field schema.
             </p>
           ) : (
@@ -178,22 +148,9 @@ export function CredentialTemplatesScreen({
                 ))}
               </div>
               <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void unsupported(() => service.templateUpdate())}
-                >
-                  Edit template
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void unsupported(() => service.templateRemove())}
-                >
-                  Remove template
-                </Button>
+                <p className="text-xs text-muted-foreground">
+                  Templates are read-only. Use a template from the vault to create a credential.
+                </p>
               </div>
             </>
           )}

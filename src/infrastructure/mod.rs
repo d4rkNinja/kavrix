@@ -1,9 +1,9 @@
-//! Infrastructure ports.
+//! Infrastructure ports and their platform adapters.
 //!
-//! These modules define capability boundaries only. Phase 1 intentionally has
-//! no cryptographic, storage, keychain, IPC, locking, or child-process
-//! implementation. Ports are written so future adapters can be integrated
-//! without letting platform details leak into feature services.
+//! Cryptography, local-file and MongoDB storage, IPC, protected filesystem
+//! operations, and locking have concrete adapters here. The keychain and
+//! child-process ports are still boundaries without a production adapter.
+//! Ports keep platform details from leaking into feature services.
 
 use thiserror::Error;
 

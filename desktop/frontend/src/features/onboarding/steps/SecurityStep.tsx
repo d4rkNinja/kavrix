@@ -1,7 +1,8 @@
 import { useState } from "react"
-import { FileKey, TriangleAlert } from "lucide-react"
+import { FileKey, Sparkles, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
 import type {
   OnboardingDraft,
   OnboardingPickerOutcome,
@@ -10,8 +11,10 @@ import type {
 } from "../contracts"
 import { firstIssueForField, unmappedIssues } from "../contracts/validation"
 import { ArtifactPathField } from "../components/ArtifactPathField"
+import { PassphraseGeneratorDialog } from "../components/PassphraseGeneratorDialog"
 import { PassphraseStrength } from "../components/PassphraseStrength"
 import { SecretInput } from "../components/SecretInput"
+import type { OnboardingService } from "../service"
 
 const SECURITY_FIELDS = [
   "keyFile",
@@ -20,6 +23,7 @@ const SECURITY_FIELDS = [
 ]
 
 export function SecurityStep({
+  service,
   draft,
   secrets,
   validation,
@@ -28,6 +32,7 @@ export function SecurityStep({
   onSecretsChange,
   onPickFile,
 }: {
+  service: OnboardingService
   draft: OnboardingDraft
   secrets: OnboardingSecretDraft
   validation: OnboardingStepValidationState
@@ -37,6 +42,7 @@ export function SecurityStep({
   onPickFile: () => Promise<OnboardingPickerOutcome>
 }) {
   const [pickerMessage, setPickerMessage] = useState<string | null>(null)
+  const [generatorOpen, setGeneratorOpen] = useState(false)
   const keyFileIssue = firstIssueForField(validation.issues, "keyFile")
   const masterIssue = firstIssueForField(validation.issues, "masterPassphrase")
   const confirmationIssue = firstIssueForField(
@@ -108,6 +114,18 @@ export function SecurityStep({
         />
       </div>
 
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={() => setGeneratorOpen(true)}
+        >
+          <Sparkles aria-hidden="true" /> Generate a strong master passphrase
+        </Button>
+      </div>
+
       <PassphraseStrength
         status={validation.status}
         authoritative={validation.authoritative}
@@ -140,6 +158,22 @@ export function SecurityStep({
             <li key={`${issue.field}:${issue.code}`}>{issue.message}</li>
           ))}
         </ul>
+      ) : null}
+      {generatorOpen ? (
+        <PassphraseGeneratorDialog
+          service={service}
+          title="Generate master passphrase"
+          description="Pick one 8-character word you can remember. Kavrix builds a strong passphrase around it with random letters, digits, and symbols."
+          length={24}
+          onClose={() => setGeneratorOpen(false)}
+          onUse={(passphrase) => {
+            onSecretsChange({
+              masterPassphrase: passphrase,
+              masterPassphraseConfirmation: passphrase,
+            })
+            setGeneratorOpen(false)
+          }}
+        />
       ) : null}
     </div>
   )

@@ -13,6 +13,6 @@ The active tree uses nested route folders. Examples:
 - `db profile add` -> `src/commands/db/profile/add/`
 - `backup restore-firewall` -> `src/commands/backup/restore-firewall/`
 
-Non-executing groups such as `policy`, `grant`, `db`, and `item history` are
+Non-executing groups such as `policy`, `grant`, and `db` are
 parser namespaces only. `doctor` is both executable and parent of
 `doctor health`.

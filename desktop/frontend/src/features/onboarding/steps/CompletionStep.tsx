@@ -43,7 +43,7 @@ export function CompletionStep({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-start gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
           <CircleCheck className="size-5" aria-hidden="true" />
         </div>
         <div className="space-y-1">
@@ -67,7 +67,7 @@ export function CompletionStep({
           </AlertDescription>
         </Alert>
       ) : (
-        <section className="rounded-xl border bg-card p-4" aria-label="Verified initialization result">
+        <section className="rounded-lg border border-dashed p-4" aria-label="Verified initialization result">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="secondary">Verified initialization</Badge>
             <Badge variant="outline">{result.storageType}</Badge>
@@ -98,7 +98,11 @@ export function CompletionStep({
               ["Profile selected", result.verification.profileSelected],
             ].map(([label, verified]) => (
               <li key={String(label)} className="flex items-center gap-2">
-                <CircleCheck className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                {verified ? (
+                  <CircleCheck className="size-4 text-primary" aria-hidden="true" />
+                ) : (
+                  <TriangleAlert className="size-4 text-muted-foreground" aria-hidden="true" />
+                )}
                 {label}: {verified ? "verified" : "not verified"}
               </li>
             ))}
@@ -106,7 +110,7 @@ export function CompletionStep({
         </section>
       )}
 
-      <section className="rounded-xl border border-dashed p-4" aria-label="Finishing up">
+      <section className="rounded-lg border border-dashed p-4" aria-label="Finishing up">
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <ShieldCheck className="size-4" aria-hidden="true" />
           Finishing up
@@ -124,10 +128,9 @@ export function CompletionStep({
               files do not depend on this window staying open.
             </li>
             <li>
-              Desktop vault and credential screens are not part of this
-              application yet, so there is nothing further to do in this window.
-              The verified installation above is the complete result; no vault
-              workspace is implied beyond it.
+              Continue in the vault workspace: unlock with your master
+              passphrase to manage credentials, projects, and secure notes. The
+              verified installation above is the complete setup result.
             </li>
           </ul>
         ) : (

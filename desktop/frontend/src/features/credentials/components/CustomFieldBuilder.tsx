@@ -81,7 +81,7 @@ export function CustomFieldBuilder({
         return (
           <fieldset key={field.draftId} className="grid gap-2 rounded-md border p-3">
             <legend className="px-1 text-xs font-medium">Custom field {index + 1}</legend>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="grid gap-1">
                 <Label htmlFor={`cf-key-${field.draftId}`}>Key</Label>
                 <Input
@@ -89,13 +89,22 @@ export function CustomFieldBuilder({
                   value={field.key}
                   onChange={(event) => update(index, { key: event.target.value })}
                   placeholder="lowercase-key"
-                  aria-invalid={duplicate}
+                  aria-invalid={duplicate || malformed}
+                  aria-describedby={
+                    duplicate
+                      ? `cf-key-duplicate-${field.draftId}`
+                      : malformed
+                        ? `cf-key-malformed-${field.draftId}`
+                        : undefined
+                  }
                 />
                 {duplicate ? (
-                  <p className="text-xs text-destructive">Key already used.</p>
+                  <p id={`cf-key-duplicate-${field.draftId}`} className="text-xs text-destructive">
+                    Key already used.
+                  </p>
                 ) : null}
                 {malformed ? (
-                  <p className="text-xs text-destructive">
+                  <p id={`cf-key-malformed-${field.draftId}`} className="text-xs text-destructive">
                     Use lowercase letters, digits, dots, underscores, or hyphens; start with a letter.
                   </p>
                 ) : null}
@@ -121,7 +130,7 @@ export function CustomFieldBuilder({
                 }
               />
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="grid gap-1">
                 <Label htmlFor={`cf-type-${field.draftId}`}>Type</Label>
                 <NativeSelect
@@ -150,7 +159,7 @@ export function CustomFieldBuilder({
                   ))}
                 </NativeSelect>
               </div>
-              <div className="flex items-end gap-4 pb-1">
+              <div className="flex flex-wrap items-end gap-4 pb-1">
                 <span className="flex items-center gap-1.5">
                   <Checkbox
                     id={`cf-required-${field.draftId}`}

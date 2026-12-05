@@ -180,7 +180,7 @@ describe("credential row context menu", () => {
     expect(input).toHaveValue("Router admin")
     await user.clear(input)
     await user.type(input, "Router primary")
-    await user.click(screen.getByRole("button", { name: "Confirm" }))
+    await user.click(screen.getByRole("button", { name: "Rename credential" }))
     await waitFor(() =>
       expect(service.rename).toHaveBeenCalledWith({
         reference: { id: "item_1" },
@@ -202,7 +202,7 @@ describe("credential row context menu", () => {
     fireEvent.contextMenu(rowOf("Router admin"))
     await user.click(await screen.findByRole("menuitem", { name: "Duplicate…" }))
     expect(await screen.findByText("Duplicate credential")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Confirm" }))
+    await user.click(screen.getByRole("button", { name: "Duplicate credential" }))
     await waitFor(() =>
       expect(service.duplicate).toHaveBeenCalledWith({
         reference: { id: "item_1" },
@@ -220,14 +220,14 @@ describe("credential row context menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Remove…" }))
     expect(await screen.findByText("Remove credential")).toBeInTheDocument()
     expect(service.remove).not.toHaveBeenCalled()
-    const confirmButton = screen.getByRole("button", { name: "Remove" })
+    const confirmButton = screen.getByRole("button", { name: "Remove credential" })
     expect(confirmButton).toBeDisabled()
     await user.type(screen.getByLabelText("Confirm name"), "Wrong name")
     expect(confirmButton).toBeDisabled()
     await user.clear(screen.getByLabelText("Confirm name"))
     await user.type(screen.getByLabelText("Confirm name"), "Router admin")
-    expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled()
-    await user.click(screen.getByRole("button", { name: "Remove" }))
+    expect(screen.getByRole("button", { name: "Remove credential" })).toBeEnabled()
+    await user.click(screen.getByRole("button", { name: "Remove credential" }))
     await waitFor(() =>
       expect(service.remove).toHaveBeenCalledWith({
         reference: { id: "item_1" },

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { ArrowDown, ArrowUp, Copy, Pencil, Plus, Trash2 } from "lucide-react"
 
+import { formatTimestamp } from "@/lib/format"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,6 +32,8 @@ import type {
 } from "../contracts"
 import type { CredentialService } from "../service"
 import { FIELD_TYPE_LABELS } from "../contracts"
+import type { CredentialUsageReader } from "../usage"
+import { CredentialUsageSection } from "./CredentialUsageSection"
 import { SensitiveValue } from "./SensitiveValue"
 import type { CredentialActionKind, CredentialActionTarget } from "./CredentialActionDialog"
 import { CustomFieldBuilder, createCustomFieldDraft, type CustomFieldDraft } from "./CustomFieldBuilder"
@@ -203,21 +206,28 @@ export function CredentialField({
   }
 
   return (
-    <div className="flex items-start justify-between gap-4 border-b py-3 last:border-0">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">{field.label}</span>
-          <Badge variant="outline">{FIELD_TYPE_LABELS[field.fieldType] ?? field.fieldType}</Badge>
-          {field.sensitive ? <Badge variant="secondary">sensitive</Badge> : null}
-          {field.required ? <Badge variant="secondary">required</Badge> : null}
-          {field.origin === "custom" ? <Badge variant="outline">custom</Badge> : null}
+    <div role="listitem" className="border-b py-3 last:border-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium">{field.label}</span>
+            <Badge variant="outline">
+              {[
+                FIELD_TYPE_LABELS[field.fieldType] ?? field.fieldType,
+                field.sensitive ? "sensitive" : null,
+                field.required ? "required" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Badge>
+          </div>
+          <p className="mt-0.5 font-mono text-xs text-muted-foreground">key: {field.key}</p>
+          {field.description ? (
+            <p className="mt-0.5 text-xs text-muted-foreground">{field.description}</p>
+          ) : null}
         </div>
-        <p className="mt-0.5 font-mono text-xs text-muted-foreground">key: {field.key}</p>
-        {field.description ? (
-          <p className="mt-0.5 text-xs text-muted-foreground">{field.description}</p>
-        ) : null}
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-1">
+      <div className="mt-1 flex flex-wrap items-center gap-2">
         <SensitiveValue
           field={field}
           reference={{ id: credential.id }}
@@ -227,28 +237,30 @@ export function CredentialField({
         />
         {onMove ? (
           <span className="flex gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={!canMoveUp}
-              onClick={() => onMove(-1)}
-              title="Move field up"
-            >
-              <ArrowUp className="size-3.5" />
-              <span className="sr-only">Move field up</span>
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={!canMoveDown}
-              onClick={() => onMove(1)}
-              title="Move field down"
-            >
-              <ArrowDown className="size-3.5" />
-              <span className="sr-only">Move field down</span>
-            </Button>
+            {canMoveUp ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onMove(-1)}
+                title="Move field up"
+              >
+                <ArrowUp className="size-3.5" />
+                <span className="sr-only">Move field up</span>
+              </Button>
+            ) : null}
+            {canMoveDown ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onMove(1)}
+                title="Move field down"
+              >
+                <ArrowDown className="size-3.5" />
+                <span className="sr-only">Move field down</span>
+              </Button>
+            ) : null}
           </span>
         ) : null}
         {field.origin === "custom" ? (
@@ -390,7 +402,7 @@ function AddCustomFieldDialog({
           }
         }}
       >
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+        <DialogContent className="dialog-body sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Add custom field</DialogTitle>
             <DialogDescription>
@@ -463,6 +475,7 @@ export function CredentialDetailsPane({
   credential,
   loading,
   service,
+  usageReader,
   onChanged,
   onEdit,
   onCredentialAction,
@@ -470,6 +483,7 @@ export function CredentialDetailsPane({
   credential: CredentialDetails | null
   loading: boolean
   service: CredentialService
+  usageReader?: CredentialUsageReader
   onChanged: () => void
   onEdit: () => void
   onCredentialAction: (kind: CredentialActionKind, target: CredentialActionTarget) => void
@@ -525,15 +539,15 @@ export function CredentialDetailsPane({
   }
 
   return (
-    <div className="grid gap-4 p-4">
+    <div className="mx-auto grid w-full max-w-2xl gap-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="truncate text-lg font-semibold">{credential.name}</h2>
+          <h2 className="break-words text-lg font-semibold">{credential.name}</h2>
           {credential.description ? (
             <p className="text-sm text-muted-foreground">{credential.description}</p>
           ) : null}
-          <p className="mt-1 text-xs text-muted-foreground">
-            {credential.templateId} · revision {credential.revision} · updated {credential.updatedAt}
+          <p className="mt-1 break-words text-xs text-muted-foreground">
+            {credential.templateId} · revision {credential.revision} · updated {formatTimestamp(credential.updatedAt)}
           </p>
           {credential.tags.length > 0 ? (
             <div className="mt-1 flex flex-wrap gap-1">
@@ -543,7 +557,7 @@ export function CredentialDetailsPane({
             </div>
           ) : null}
         </div>
-        <div className="flex flex-col items-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <CredentialActions
             credential={credential}
             onAction={onCredentialAction}
@@ -560,6 +574,11 @@ export function CredentialDetailsPane({
       </div>
       {reorderError ? <p className="text-sm text-destructive">{reorderError}</p> : null}
       <AttachedNotes credential={credential} service={noteService} />
+      {orderedFields.length === 0 ? (
+        <p className="py-4 text-sm text-muted-foreground">
+          No fields on this credential yet. Add a custom field to start.
+        </p>
+      ) : null}
       <div role="list" aria-label="Fields">
         {orderedFields.map((field, index) => (
           <CredentialField
@@ -574,6 +593,7 @@ export function CredentialDetailsPane({
           />
         ))}
       </div>
+      <CredentialUsageSection credentialId={credential.id} reader={usageReader} />
     </div>
   )
 }

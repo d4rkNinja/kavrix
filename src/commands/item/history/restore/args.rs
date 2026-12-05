@@ -25,6 +25,11 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "name",
                 "Service/group name.",
             ),
+            crate::commands::support::flag(
+                "yes",
+                "yes",
+                "Confirm restoring the selected version without prompting.",
+            ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
         ],
         trailing: None,

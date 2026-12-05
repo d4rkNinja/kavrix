@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { ChevronDown, FolderOpen } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -67,7 +66,6 @@ export function ArtifactPathField({
         <p className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
           {trimmed.length > 0 ? sanitizeDisplayText(trimmed, 240) : "No location chosen yet"}
         </p>
-        {trimmed.length > 0 ? <Badge variant="secondary">Automatic</Badge> : null}
         <Button
           type="button"
           variant="outline"

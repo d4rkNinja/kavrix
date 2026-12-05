@@ -7,6 +7,7 @@ import {
   TriangleAlert,
 } from "lucide-react"
 
+import { Button } from "@/components/ui/button"
 import type { OnboardingStepDescriptor, OnboardingStepId, OnboardingStepperStatus } from "../contracts"
 import { cn } from "@/lib/utils"
 
@@ -43,30 +44,15 @@ function statusIcon(status: OnboardingStepperStatus, locked: boolean) {
   }
 }
 
-function itemClasses(status: OnboardingStepperStatus): string {
-  switch (status) {
-    case "complete":
-      return "border-emerald-500/30 bg-emerald-500/5 text-foreground dark:border-emerald-400/25 dark:bg-emerald-400/10"
-    case "invalid":
-      return "border-destructive/40 bg-destructive/5 text-foreground"
-    case "in-progress":
-      return "border-amber-500/30 bg-amber-500/5 text-foreground dark:border-amber-400/25 dark:bg-amber-400/10"
-    case "done":
-      return "border-emerald-600/40 bg-emerald-600/10 text-foreground dark:border-emerald-400/30 dark:bg-emerald-400/15"
-    case "upcoming":
-      return "border-border bg-card text-muted-foreground"
-  }
-}
-
 function numberClasses(status: OnboardingStepperStatus): string {
   switch (status) {
     case "complete":
     case "done":
-      return "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-emerald-950"
+      return "border-primary bg-primary text-primary-foreground"
     case "invalid":
       return "border-destructive bg-destructive text-destructive-foreground"
     case "in-progress":
-      return "border-amber-500 bg-amber-500 text-amber-950 dark:border-amber-400 dark:bg-amber-400"
+      return "border-ring bg-muted text-foreground"
     case "upcoming":
       return "border-border bg-muted text-muted-foreground"
   }
@@ -151,8 +137,9 @@ export function OnboardingStepper({
           const descriptionId = `onboarding-step-${step.id}-description`
           return (
             <li key={step.id} className="min-w-44 lg:min-w-0">
-              <button
+              <Button
                 type="button"
+                variant="ghost"
                 data-testid={`onboarding-step-${step.id}`}
                 data-status={step.status}
                 data-current={step.current || undefined}
@@ -161,8 +148,12 @@ export function OnboardingStepper({
                 aria-describedby={descriptionId}
                 onClick={() => onSelect(step.id)}
                 className={cn(
-                  "flex h-full w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-70 motion-reduce:transition-none",
-                  itemClasses(step.status),
+                  "flex h-full w-full items-start justify-start gap-3 rounded-xl border px-3 py-2.5 text-left whitespace-normal transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-70 motion-reduce:transition-none",
+                  step.status === "complete" && "border-primary/30 bg-primary/5 text-foreground",
+                  step.status === "invalid" && "border-destructive/40 bg-destructive/5 text-foreground",
+                  step.status === "in-progress" && "border-ring/50 bg-muted text-foreground",
+                  step.status === "done" && "border-primary/40 bg-primary/10 text-foreground",
+                  step.status === "upcoming" && "border-border bg-card text-muted-foreground",
                   step.current && CURRENT_POSITION_CLASSES,
                 )}
               >
@@ -186,13 +177,13 @@ export function OnboardingStepper({
                   >
                     {step.description}
                   </span>
-                  <span className="mt-1 block text-[0.68rem] font-medium tracking-wide text-muted-foreground uppercase">
+                  <span className="mt-1 block text-xs font-medium tracking-wide text-muted-foreground uppercase">
                     {step.locked && step.status === "upcoming"
                       ? "Complete previous steps"
                       : statusLabel(step.status)}
                   </span>
                 </span>
-              </button>
+              </Button>
             </li>
           )
         })}

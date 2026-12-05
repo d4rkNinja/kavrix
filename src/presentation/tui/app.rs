@@ -16,6 +16,7 @@ use ratatui::crossterm::terminal::{
 };
 use zeroize::Zeroizing;
 
+use crate::modules::activity::UsageService;
 use crate::modules::credential::domain::{
     CredentialError, CredentialFieldType, CredentialSort, EnvironmentMapEntryInput,
     EnvironmentMapValueInput, FieldValueInput, MaskedUpdate, SortDirection, TagMatch,
@@ -33,11 +34,14 @@ use crate::modules::credential::service::{
     UpdateFieldRequest,
 };
 use crate::modules::credential::tags::{CreateTagRequest, TagService, UpdateTagRequest};
+use crate::modules::environment::EnvironmentService;
+use crate::modules::execution::ExecutionService;
 use crate::modules::key::{KeyContextRequest, KeyService};
 use crate::modules::note::{
     CreateNoteRequest, ListNotesRequest, NoteFormat, NoteReference, NoteSensitivity, NoteService,
     UpdateNoteRequest,
 };
+use crate::modules::project::ProjectService;
 use crate::modules::security::SecurityService;
 use crate::security::secrets::SecretString;
 
@@ -47,17 +51,20 @@ use super::note_editor::{EditResult, NoteTextEditor};
 use super::state::{
     AppState, ConfirmAction, ConfirmDialog, CreateFlow, Dialog, KeyFlow, KeyFlowKind, KeyFlowStep,
     ListPicker, MAX_DESCRIPTION_CHARS, MAX_KEY_PATH_CHARS, MAX_NAME_CHARS, MAX_PALETTE_QUERY_CHARS,
-    MAX_VALUE_CHARS, Mode, NoteEditor, PAGE_SIZE, PaletteState, Pane, PickerPurpose, RevealState,
-    TextAction, TextDialog, TuiAction, TypePicker, View, clamp_offset, filter_palette,
-    next_page_offset, palette_entries, prev_page_offset, push_bounded, relabel_supported,
+    MAX_VALUE_CHARS, Mode, MultilineAction, NoteEditor, PAGE_SIZE, PaletteState, Pane,
+    PickerPurpose, RevealState, TextAction, TextDialog, TuiAction, TypePicker, View, clamp_offset,
+    filter_palette, move_to_edge, next_page_offset, palette_entries, prev_page_offset,
+    push_bounded, relabel_supported,
 };
 use super::theme::Theme;
 use super::{TuiOptions, screens};
 
 /// Idle period after which the session locks itself.
 const IDLE_LOCK: Duration = Duration::from_secs(300);
-/// Event poll cadence; also bounds idle-lock detection latency.
-const POLL: Duration = Duration::from_millis(500);
+/// Quiet period after the last search keystroke before the list is refreshed.
+/// Each refresh is a full authoritative vault read, so typing must not pay one
+/// per character.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 /// Clipboard auto-clear delay requested for copies.
 const CLIPBOARD_CLEAR_SECONDS: u64 = 45;
 
@@ -95,6 +102,10 @@ pub(crate) struct OrgServices {
     pub(crate) notes: NoteService,
     pub(crate) keys: Arc<KeyService>,
     pub(crate) security: Arc<SecurityService>,
+    pub(crate) projects: Arc<ProjectService>,
+    pub(crate) environments: Arc<EnvironmentService>,
+    pub(crate) usage: Arc<UsageService>,
+    pub(crate) execution: Arc<ExecutionService>,
     pub(crate) key_context: KeyContext,
 }
 
@@ -151,19 +162,36 @@ pub(crate) fn run(
         .iter()
         .map(|template| (template.id.clone(), template.display_name.clone()))
         .collect();
-    refresh_list(service, &mut state);
-    refresh_details(service, &mut state);
+    refresh_list_and_details(service, &mut state);
     refresh_org(org, &mut state);
     refresh_security(org, &mut state);
     let mut last_activity = Instant::now();
+    // Redraw only when input changed state: idle timeouts must not re-render
+    // (and re-parse) the whole frame twice a second.
+    let mut dirty = true;
 
     while !state.quit && !state.lock_requested {
-        guard
-            .terminal
-            .draw(|frame| screens::render(frame, &state, theme))
-            .map_err(|error| AppError::unclassified(error.to_string()))?;
-        if !event::poll(POLL).map_err(|error| AppError::unclassified(error.to_string()))? {
-            if last_activity.elapsed() >= IDLE_LOCK {
+        if dirty {
+            guard
+                .terminal
+                .draw(|frame| screens::render(frame, &state, theme))
+                .map_err(|error| AppError::unclassified(error.to_string()))?;
+            dirty = false;
+        }
+        // Block until terminal input, the pending-search debounce deadline, or
+        // the idle-lock deadline. Input wakes the poll immediately, so there is
+        // no reason to wake twice a second just to re-check elapsed time.
+        let idle_wait = IDLE_LOCK.saturating_sub(last_activity.elapsed());
+        let wait = match state.search_pending {
+            Some(started) => idle_wait.min(SEARCH_DEBOUNCE.saturating_sub(started.elapsed())),
+            None => idle_wait,
+        };
+        if !event::poll(wait).map_err(|error| AppError::unclassified(error.to_string()))? {
+            if state.search_pending.is_some() {
+                state.search_pending = None;
+                refresh_list_and_details(service, &mut state);
+                dirty = true;
+            } else {
                 state.lock_requested = true;
             }
             continue;
@@ -175,10 +203,17 @@ pub(crate) fn run(
                 }
                 last_activity = Instant::now();
                 handle_key(service, org, &mut state, key);
+                dirty = true;
             }
             Event::Paste(text) => {
                 last_activity = Instant::now();
                 handle_editor_paste(&mut state, text);
+                dirty = true;
+            }
+            Event::Resize(_, _) => {
+                last_activity = Instant::now();
+                state.handle_resize();
+                dirty = true;
             }
             _ => {}
         }
@@ -223,6 +258,7 @@ fn fetch_page(
 ) -> Result<CredentialListPage, CredentialError> {
     service.list_credentials(&ListCredentialsRequest {
         vault_id: None,
+        case_sensitive: false,
         query: if state.query.is_empty() {
             None
         } else {
@@ -309,6 +345,25 @@ fn refresh_details(service: &CredentialService, state: &mut AppState) {
             state.details = None;
             state.set_status(error.to_string(), true);
         }
+    }
+}
+
+/// Refreshes the list, then reloads details only when the authoritative page
+/// just read shows the selected credential changed. The list read already
+/// re-authenticated the payload, so an unchanged revision means the loaded
+/// projection is current and a second full vault decrypt would repeat
+/// identical work. Selection changes and mutations still reload details.
+fn refresh_list_and_details(service: &CredentialService, state: &mut AppState) {
+    refresh_list(service, state);
+    let current = state
+        .details
+        .as_ref()
+        .zip(state.selected_summary())
+        .is_some_and(|(details, summary)| {
+            details.id.as_str() == summary.id.as_str() && details.revision == summary.revision
+        });
+    if !current {
+        refresh_details(service, state);
     }
 }
 
@@ -465,6 +520,7 @@ fn open_text_dialog(
         buffer: Zeroizing::default(),
         masked,
         bound,
+        cursor: 0,
         action,
         return_mode,
     }));
@@ -492,13 +548,23 @@ fn open_confirm(
 }
 
 fn handle_key(service: &CredentialService, org: &OrgServices, state: &mut AppState, key: KeyEvent) {
+    // Top-level mode switching is presentation-only and deliberately global
+    // to the normal/detail focus, but never while the run builder owns an
+    // unsaved draft.
+    if matches!(state.mode, Mode::Normal | Mode::Details)
+        && state.projects.run.is_none()
+        && let Some(action) = mode_action_for_key(key.code)
+    {
+        dispatch(service, org, state, action);
+        return;
+    }
     match state.mode {
         Mode::Help => {
             if matches!(key.code, KeyCode::Esc | KeyCode::Char('q' | '?')) {
                 state.mode = Mode::Normal;
             }
         }
-        Mode::RevealView => handle_reveal_key(service, state, key),
+        Mode::RevealView => handle_reveal_key(service, org, state, key),
         Mode::ConfirmDialog => handle_dialog_key(service, org, state, key),
         Mode::Create => handle_create_key(service, state, key),
         Mode::Search => handle_search_key(service, state, key),
@@ -506,6 +572,20 @@ fn handle_key(service: &CredentialService, org: &OrgServices, state: &mut AppSta
         Mode::Details => handle_details_key(service, org, state, key),
         Mode::Palette => handle_palette_key(service, org, state, key),
     }
+}
+
+/// Top-level workspace and usage switching. These keys are handled before
+/// view-specific routing so they work from every focus, and they are also
+/// listed in the normal mapping so the palette invariant test can prove each
+/// palette row shares a real keybinding path.
+fn mode_action_for_key(code: KeyCode) -> Option<TuiAction> {
+    Some(match code {
+        KeyCode::Char('1') => TuiAction::SwitchToCredentialsMode,
+        KeyCode::Char('2') => TuiAction::SwitchToProjectsMode,
+        KeyCode::Char('3') => TuiAction::SwitchToNotesMode,
+        KeyCode::Char('4') => TuiAction::OpenUsageView,
+        _ => return None,
+    })
 }
 
 /// Action-key mapping for the credential-list focus. Navigation keys and the
@@ -528,6 +608,7 @@ fn normal_action_for_key(code: KeyCode) -> Option<TuiAction> {
         KeyCode::Char(']') | KeyCode::PageDown => TuiAction::NextPage,
         KeyCode::Char('b') => TuiAction::CyclePane,
         KeyCode::Char('N') => TuiAction::ToggleNotesView,
+        KeyCode::Char('P') => TuiAction::ToggleProjectsView,
         KeyCode::Char('v') => TuiAction::ToggleMark,
         KeyCode::Char('V') => TuiAction::ClearMarks,
         KeyCode::Char('f') => TuiAction::FilterByFolder,
@@ -535,8 +616,8 @@ fn normal_action_for_key(code: KeyCode) -> Option<TuiAction> {
         KeyCode::Char('u') => TuiAction::ClearOrgFilter,
         KeyCode::Char('F') => TuiAction::CreateFolder,
         KeyCode::Char('w') => TuiAction::RenameFolder,
-        KeyCode::Char('g') => TuiAction::EditFolderDescription,
-        KeyCode::Char('G') => TuiAction::MoveFolder,
+        KeyCode::Char('E') => TuiAction::EditFolderDescription,
+        KeyCode::Char('B') => TuiAction::MoveFolder,
         KeyCode::Char('X') => TuiAction::RemoveFolder,
         KeyCode::Char('M') => TuiAction::MoveCredentialsToFolder,
         KeyCode::Char('O') => TuiAction::MoveCredentialsToRoot,
@@ -548,6 +629,10 @@ fn normal_action_for_key(code: KeyCode) -> Option<TuiAction> {
         KeyCode::Char('T') => TuiAction::AddTagFilter,
         KeyCode::Char('a') => TuiAction::ToggleTagMatch,
         KeyCode::Char('y') => TuiAction::MergeTags,
+        KeyCode::Char('1') => TuiAction::SwitchToCredentialsMode,
+        KeyCode::Char('2') => TuiAction::SwitchToProjectsMode,
+        KeyCode::Char('3') => TuiAction::SwitchToNotesMode,
+        KeyCode::Char('4') => TuiAction::OpenUsageView,
         _ => return None,
     })
 }
@@ -571,6 +656,7 @@ fn notes_action_for_key(code: KeyCode) -> Option<TuiAction> {
         KeyCode::Char('?') => TuiAction::ShowHelp,
         KeyCode::Char('b') => TuiAction::CyclePane,
         KeyCode::Char('N') => TuiAction::ToggleNotesView,
+        KeyCode::Char('P') => TuiAction::ToggleProjectsView,
         _ => return None,
     })
 }
@@ -625,12 +711,31 @@ fn handle_normal_key(
         handle_security_key(service, org, state, key);
         return;
     }
-    if key.code == KeyCode::Tab {
-        dispatch(service, org, state, TuiAction::CyclePane);
-        return;
+    // Pane cycling belongs to the credential workspace; project, usage, and
+    // notes views own their Tab semantics and must receive the event.
+    if state.org.view == View::Credentials {
+        match key.code {
+            KeyCode::Tab => {
+                dispatch(service, org, state, TuiAction::CyclePane);
+                return;
+            }
+            KeyCode::BackTab => {
+                dispatch(service, org, state, TuiAction::CyclePaneBack);
+                return;
+            }
+            _ => {}
+        }
     }
     if state.org.view == View::Credentials && state.org.pane == Pane::Tree {
         handle_tree_key(service, org, state, key);
+        return;
+    }
+    if state.org.view == View::Projects {
+        super::projects::handle_key(org, state, key);
+        return;
+    }
+    if state.org.view == View::Usage {
+        super::usage::handle_key(org, state, key);
         return;
     }
     if state.org.view == View::Notes {
@@ -644,6 +749,14 @@ fn handle_normal_key(
         }
         KeyCode::Char('k') | KeyCode::Up => {
             state.select_prev();
+            refresh_details(service, state);
+        }
+        KeyCode::Char('g') => {
+            move_to_edge(&mut state.selected, state.credentials.len(), false);
+            refresh_details(service, state);
+        }
+        KeyCode::Char('G') => {
+            move_to_edge(&mut state.selected, state.credentials.len(), true);
             refresh_details(service, state);
         }
         KeyCode::Enter => {
@@ -702,6 +815,16 @@ fn handle_tree_key(
         KeyCode::Char('k') | KeyCode::Up => {
             state.org.tree_selected = state.org.tree_selected.saturating_sub(1);
         }
+        KeyCode::Char('g') => move_to_edge(
+            &mut state.org.tree_selected,
+            state.org.tree_rows.len(),
+            false,
+        ),
+        KeyCode::Char('G') => move_to_edge(
+            &mut state.org.tree_selected,
+            state.org.tree_rows.len(),
+            true,
+        ),
         KeyCode::Char('l') | KeyCode::Right => {
             if let Some(row) = state.org.selected_row()
                 && row.has_children
@@ -751,6 +874,19 @@ fn handle_notes_key(
         KeyCode::Char('k') | KeyCode::Up => {
             state.org.note_selected = state.org.note_selected.saturating_sub(1);
         }
+        KeyCode::Char('g') => {
+            move_to_edge(&mut state.org.note_selected, state.org.notes.len(), false);
+        }
+        KeyCode::Char('G') => {
+            move_to_edge(&mut state.org.note_selected, state.org.notes.len(), true);
+        }
+        KeyCode::Tab | KeyCode::BackTab | KeyCode::Char('b') => {
+            state.org.pane = match state.org.pane {
+                Pane::Details => Pane::List,
+                _ => Pane::Details,
+            };
+        }
+        KeyCode::Esc if state.org.pane == Pane::Details => state.org.pane = Pane::List,
         KeyCode::Char(':') => open_palette(state),
         _ => {
             if let Some(action) = notes_action_for_key(key.code) {
@@ -773,18 +909,83 @@ fn handle_details_key(
     state: &mut AppState,
     key: KeyEvent,
 ) {
+    let field_count = state
+        .details
+        .as_ref()
+        .map_or(0, |details| details.fields.len());
     match key.code {
         KeyCode::Esc | KeyCode::Char('h') | KeyCode::Left => state.mode = Mode::Normal,
         KeyCode::Char('j') | KeyCode::Down => state.field_next(),
         KeyCode::Char('k') | KeyCode::Up => state.field_prev(),
+        KeyCode::Char('g') => move_to_edge(&mut state.field_index, field_count, false),
+        KeyCode::Char('G') => move_to_edge(&mut state.field_index, field_count, true),
         KeyCode::Char(':') => open_palette(state),
         KeyCode::Tab => dispatch(service, org, state, TuiAction::CyclePane),
+        KeyCode::BackTab => dispatch(service, org, state, TuiAction::CyclePaneBack),
         _ => {
             if let Some(action) = details_action_for_key(key.code) {
                 dispatch(service, org, state, action);
             }
         }
     }
+}
+
+/// Switches the top-level workspace. This changes presentation state only:
+/// profile, vault, authentication, and cryptographic context are untouched.
+/// Credential and project navigation state live in separate structs and are
+/// preserved across switches. Revealed plaintext and transient drafts are
+/// dropped; an unsaved note editor blocks the switch rather than being
+/// silently discarded.
+pub(crate) fn switch_workspace(org: &OrgServices, state: &mut AppState, target: View) {
+    if !apply_workspace_switch(state, target) {
+        return;
+    }
+    match target {
+        View::Projects => super::projects::refresh(org, state),
+        View::Usage => {
+            super::projects::refresh(org, state);
+            super::usage::refresh(org, state);
+        }
+        View::Notes => refresh_notes(org, state),
+        View::Credentials | View::Security => {}
+    }
+}
+
+/// Pure presentation half of a workspace switch. Returns whether the switch
+/// was applied. Credential and project navigation state live in separate
+/// structs, so switching never loses either side's selection or filters.
+fn apply_workspace_switch(state: &mut AppState, target: View) -> bool {
+    if state.org.view == target {
+        return false;
+    }
+    let editor_is_dirty =
+        matches!(&state.dialog, Some(Dialog::NoteEditor(editor)) if editor.has_unsaved_changes());
+    if editor_is_dirty {
+        state.set_status(
+            "Save or discard the note edit (Esc) before switching workspace.",
+            true,
+        );
+        return false;
+    }
+    if target == View::Usage {
+        state.usage.return_view = state.org.view;
+    }
+    clear_transient_overlays(state);
+    state.mode = Mode::Normal;
+    state.org.view = target;
+    state.org.pane = Pane::List;
+    true
+}
+
+/// Drops every transient overlay and staged buffer. Revealed plaintext and
+/// typed secret buffers never survive a mode switch or a resize.
+fn clear_transient_overlays(state: &mut AppState) {
+    state.reveal = None;
+    state.create = None;
+    state.dialog = None;
+    state.palette = None;
+    // Staged import/variable buffers may hold plaintext secrets.
+    state.projects.clear_pending();
 }
 
 /// Central action dispatcher. Keybindings and command-palette rows both
@@ -819,8 +1020,7 @@ fn dispatch(
                 if state.org.view == View::Notes {
                     refresh_notes(org, state);
                 } else {
-                    refresh_list(service, state);
-                    refresh_details(service, state);
+                    refresh_list_and_details(service, state);
                 }
                 state.set_status("Returned to the previous view.", false);
             }
@@ -859,8 +1059,7 @@ fn dispatch(
             state.mode = Mode::Search;
         }
         TuiAction::RefreshList => {
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
             state.set_status("Refreshed.", false);
         }
         TuiAction::CreateCredential => start_create(service, state),
@@ -877,11 +1076,15 @@ fn dispatch(
         TuiAction::NextPage => change_page(service, state, PageStep::Next),
         TuiAction::PrevPage => change_page(service, state, PageStep::Prev),
         TuiAction::CyclePane => {
-            state.org.pane = match state.org.pane {
-                Pane::Tree => Pane::List,
-                Pane::List => Pane::Details,
-                Pane::Details => Pane::Tree,
-            };
+            state.org.pane = state.org.pane.next();
+            if state.org.pane == Pane::Details && state.details.is_some() {
+                state.mode = Mode::Details;
+            } else {
+                state.mode = Mode::Normal;
+            }
+        }
+        TuiAction::CyclePaneBack => {
+            state.org.pane = state.org.pane.previous();
             if state.org.pane == Pane::Details && state.details.is_some() {
                 state.mode = Mode::Details;
             } else {
@@ -889,9 +1092,10 @@ fn dispatch(
             }
         }
         TuiAction::ToggleNotesView => {
+            clear_transient_overlays(state);
             state.org.view = match state.org.view {
                 View::Credentials => View::Notes,
-                View::Notes | View::Security => View::Credentials,
+                View::Notes | View::Security | View::Projects | View::Usage => View::Credentials,
             };
             state.org.pane = Pane::List;
             state.mode = Mode::Normal;
@@ -899,6 +1103,30 @@ fn dispatch(
                 refresh_notes(org, state);
             }
         }
+        TuiAction::ToggleProjectsView => {
+            clear_transient_overlays(state);
+            state.org.view = match state.org.view {
+                View::Projects => View::Credentials,
+                _ => View::Projects,
+            };
+            state.org.pane = Pane::List;
+            state.mode = Mode::Normal;
+            if state.org.view == View::Projects {
+                super::projects::refresh(org, state);
+            }
+        }
+        TuiAction::SwitchToCredentialsMode => switch_workspace(org, state, View::Credentials),
+        TuiAction::SwitchToProjectsMode => switch_workspace(org, state, View::Projects),
+        TuiAction::SwitchToNotesMode => switch_workspace(org, state, View::Notes),
+        TuiAction::OpenUsageView => {
+            let target = if state.org.view == View::Usage {
+                state.usage.return_view
+            } else {
+                View::Usage
+            };
+            switch_workspace(org, state, target);
+        }
+
         TuiAction::CreateFolder => open_text_dialog(
             state,
             "New folder name (created under the selected tree folder or vault root)".to_owned(),
@@ -991,15 +1219,13 @@ fn dispatch(
                 state.offset = 0;
                 state.selected = 0;
                 state.details = None;
-                refresh_list(service, state);
-                refresh_details(service, state);
+                refresh_list_and_details(service, state);
                 state.set_status(format!("Filtered to folder {}.", row.path), false);
             } else {
                 state.org.folder_filter = None;
                 state.org.unfiled_only = false;
                 state.offset = 0;
-                refresh_list(service, state);
-                refresh_details(service, state);
+                refresh_list_and_details(service, state);
                 state.set_status("Folder filter cleared.".to_owned(), false);
             }
         }
@@ -1007,8 +1233,7 @@ fn dispatch(
             state.org.unfiled_only = true;
             state.org.folder_filter = None;
             state.offset = 0;
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
             state.set_status("Showing unfiled credentials.".to_owned(), false);
         }
         TuiAction::ClearOrgFilter => {
@@ -1016,8 +1241,7 @@ fn dispatch(
             state.org.unfiled_only = false;
             state.org.tag_filter.clear();
             state.offset = 0;
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
             state.set_status("Organization filters cleared.".to_owned(), false);
         }
         TuiAction::ToggleMark => {
@@ -1117,8 +1341,7 @@ fn dispatch(
         TuiAction::ToggleTagMatch => {
             state.org.tag_match_all = !state.org.tag_match_all;
             state.offset = 0;
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
             state.set_status(
                 if state.org.tag_match_all {
                     "Tag filter matches ALL tags."
@@ -1405,6 +1628,9 @@ fn reveal_note(org: &OrgServices, state: &mut AppState) {
             state.reveal = Some(RevealState {
                 title: format!("Note: {}", note.title),
                 body: content,
+                return_to: state.mode,
+                scroll: 0,
+                visible: std::cell::Cell::new(0),
             });
             state.mode = Mode::RevealView;
         }
@@ -1488,8 +1714,7 @@ fn change_page(service: &CredentialService, state: &mut AppState, step: PageStep
     state.offset = offset;
     state.selected = 0;
     state.details = None;
-    refresh_list(service, state);
-    refresh_details(service, state);
+    refresh_list_and_details(service, state);
     state.set_status(
         format!(
             "Page {} of {}.",
@@ -1714,7 +1939,7 @@ fn copy_action(service: &CredentialService, state: &mut AppState) {
 /// list overlay: rows are static trusted labels, the filter input is bounded
 /// and control-free, and invoking a row dispatches its `TuiAction` through
 /// exactly the same path as the keybinding.
-fn open_palette(state: &mut AppState) {
+pub(crate) fn open_palette(state: &mut AppState) {
     state.palette = Some(PaletteState {
         query: String::new(),
         index: 0,
@@ -2200,25 +2425,27 @@ fn handle_search_key(service: &CredentialService, state: &mut AppState, key: Key
         KeyCode::Esc => {
             state.query.clear();
             state.offset = 0;
+            state.search_pending = None;
             state.mode = Mode::Normal;
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
         }
         KeyCode::Enter => {
+            state.search_pending = None;
             state.mode = Mode::Normal;
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
         }
+        // Every search-text change restarts at the first page so the operator
+        // is never stranded on a deep offset of a narrowing result set. The
+        // refresh itself is debounced by the event loop so typing does not
+        // perform one full vault read per character.
         KeyCode::Backspace => {
             state.query.pop();
             state.offset = 0;
-            refresh_list(service, state);
+            state.search_pending = Some(Instant::now());
         }
-        // Every search-text change restarts at the first page so the operator
-        // is never stranded on a deep offset of a narrowing result set.
         KeyCode::Char(_) if text_input_char(&mut state.query, key, MAX_NAME_CHARS) => {
             state.offset = 0;
-            refresh_list(service, state);
+            state.search_pending = Some(Instant::now());
         }
         _ => {}
     }
@@ -2392,25 +2619,41 @@ fn note_editor_key(
 /// wrapper drops before this function returns.
 fn handle_editor_paste(state: &mut AppState, text: String) {
     let text = Zeroizing::new(text);
-    let Some(Dialog::NoteEditor(editor)) = state.dialog.as_mut() else {
-        return;
-    };
-    if editor.is_preview() {
-        return;
-    }
-    let sanitized = Zeroizing::new(super::note_editor::sanitize_note_paste(&text));
-    if sanitized.is_empty() {
-        return;
-    }
-    editor.clear_discard_armed();
-    match editor.editor.insert_paste(sanitized.as_str()) {
-        super::note_editor::EditResult::ExceedsBound => {
-            state.set_status(
-                "Paste exceeds the note size limit; not inserted.".to_owned(),
-                true,
-            );
+    match state.dialog.as_mut() {
+        Some(Dialog::NoteEditor(editor)) => {
+            if editor.is_preview() {
+                return;
+            }
+            let sanitized = Zeroizing::new(super::note_editor::sanitize_note_paste(&text));
+            if sanitized.is_empty() {
+                return;
+            }
+            editor.clear_discard_armed();
+            match editor.editor.insert_paste(sanitized.as_str()) {
+                super::note_editor::EditResult::ExceedsBound => {
+                    state.set_status(
+                        "Paste exceeds the note size limit; not inserted.".to_owned(),
+                        true,
+                    );
+                }
+                super::note_editor::EditResult::Applied | super::note_editor::EditResult::Noop => {}
+            }
         }
-        super::note_editor::EditResult::Applied | super::note_editor::EditResult::Noop => {}
+        Some(Dialog::Multiline(dialog)) => {
+            let sanitized = Zeroizing::new(super::note_editor::sanitize_note_paste(&text));
+            if sanitized.is_empty() {
+                return;
+            }
+            if dialog.editor.insert_paste(sanitized.as_str())
+                == super::note_editor::EditResult::ExceedsBound
+            {
+                state.set_status(
+                    "Paste exceeds the input size limit; not inserted.".to_owned(),
+                    true,
+                );
+            }
+        }
+        _ => {}
     }
 }
 
@@ -2427,7 +2670,9 @@ fn handle_dialog_key(
     };
     match dialog {
         Dialog::Confirm(confirm) => match key.code {
-            KeyCode::Enter => {
+            // Explicit `y` only: a destructive or authorizing action is never
+            // approved by a stray Enter press.
+            KeyCode::Char('y') => {
                 state.mode = confirm.return_mode;
                 match confirm.action {
                     ConfirmAction::RevealField => {
@@ -2456,22 +2701,7 @@ fn handle_dialog_key(
                     }
                     ConfirmAction::RevealNote => reveal_note(org, state),
                     ConfirmAction::EditNoteContent => open_note_editor_for_existing(org, state),
-                    ConfirmAction::CopyNote => {
-                        if let Some(note) = state.org.selected_note() {
-                            let reference = note_reference(note);
-                            match org.notes.copy_content(
-                                None,
-                                &reference,
-                                note.sensitivity == "sensitive",
-                                Some(CLIPBOARD_CLEAR_SECONDS),
-                            ) {
-                                Ok(()) => {
-                                    state.set_status("Note copied; clipboard auto-clears.", false);
-                                }
-                                Err(error) => state.set_status(error.to_string(), true),
-                            }
-                        }
-                    }
+                    ConfirmAction::CopyNote => copy_note_content(org, state),
                     ConfirmAction::RemoveNote => {
                         if let Some(note) = state.org.selected_note().cloned() {
                             let reference = note_reference(&note);
@@ -2514,8 +2744,7 @@ fn handle_dialog_key(
                                 Ok(_) => {
                                     state.org.folder_filter = None;
                                     refresh_org(org, state);
-                                    refresh_list(service, state);
-                                    refresh_details(service, state);
+                                    refresh_list_and_details(service, state);
                                     state.set_status("Folder removed.".to_owned(), false);
                                 }
                                 Err(error) => state.set_status(error.to_string(), true),
@@ -2526,6 +2755,12 @@ fn handle_dialog_key(
                     | ConfirmAction::ConfirmKeyCopy
                     | ConfirmAction::ConfirmKeyShare => {
                         confirm_key_flow(org, state, confirm.action);
+                    }
+                    ConfirmAction::RemoveProject
+                    | ConfirmAction::RemoveEnvironment
+                    | ConfirmAction::RemoveVariable
+                    | ConfirmAction::RunExecution => {
+                        super::projects::confirm(org, state, confirm.action);
                     }
                 }
             }
@@ -2539,7 +2774,10 @@ fn handle_dialog_key(
         },
         Dialog::TypePicker(picker) => handle_type_picker_key(state, picker, key),
         Dialog::ListPicker(mut picker) => match key.code {
-            KeyCode::Esc => state.mode = picker.return_mode,
+            KeyCode::Esc => {
+                super::projects::picker_cancelled(state, &picker.purpose);
+                state.mode = picker.return_mode;
+            }
             KeyCode::Char('j') | KeyCode::Down => {
                 if picker.index + 1 < picker.rows.len() {
                     picker.index += 1;
@@ -2564,6 +2802,18 @@ fn handle_dialog_key(
             NoteEditorAction::Close => state.mode = editor.return_mode,
             NoteEditorAction::Continue => state.dialog = Some(Dialog::NoteEditor(editor)),
         },
+        Dialog::Multiline(mut multiline) => {
+            match super::projects::multiline_key(&mut multiline, key) {
+                MultilineAction::Submit => {
+                    let action = multiline.action;
+                    let content = Zeroizing::new(multiline.editor.content().to_owned());
+                    state.mode = multiline.return_mode;
+                    submit_text(service, org, state, action, content);
+                }
+                MultilineAction::Cancel => state.mode = multiline.return_mode,
+                MultilineAction::Continue => state.dialog = Some(Dialog::Multiline(multiline)),
+            }
+        }
         Dialog::Text(mut text) => match key.code {
             KeyCode::Esc => {
                 if is_key_flow_text_action(text.action) {
@@ -2572,12 +2822,35 @@ fn handle_dialog_key(
                 state.mode = text.return_mode;
             }
             KeyCode::Backspace => {
-                text.buffer.pop();
+                text.backspace();
+                state.dialog = Some(Dialog::Text(text));
+            }
+            KeyCode::Delete => {
+                text.delete();
+                state.dialog = Some(Dialog::Text(text));
+            }
+            KeyCode::Left => {
+                text.move_cursor(false);
+                state.dialog = Some(Dialog::Text(text));
+            }
+            KeyCode::Right => {
+                text.move_cursor(true);
+                state.dialog = Some(Dialog::Text(text));
+            }
+            KeyCode::Home => {
+                text.cursor_edge(false);
+                state.dialog = Some(Dialog::Text(text));
+            }
+            KeyCode::End => {
+                text.cursor_edge(true);
                 state.dialog = Some(Dialog::Text(text));
             }
             KeyCode::Char(_) => {
-                let bound = text.bound;
-                text_input_char(&mut text.buffer, key, bound);
+                if let KeyCode::Char(character) = key.code
+                    && plain_text_modifiers(key.modifiers)
+                {
+                    text.insert_char(character);
+                }
                 state.dialog = Some(Dialog::Text(text));
             }
             KeyCode::Enter => {
@@ -2603,6 +2876,11 @@ fn submit_text(
     action: TextAction,
     buffer: Zeroizing<String>,
 ) {
+    // Project workflows own their zeroizing buffer when they handle the
+    // action; otherwise it flows back here unchanged.
+    let Some(buffer) = super::projects::submit_text(org, state, action, buffer) else {
+        return;
+    };
     match action {
         TextAction::KeyFlowDestinationPath
         | TextAction::KeyFlowCurrentPassphrase
@@ -2622,8 +2900,7 @@ fn submit_text(
             }) {
                 Ok(receipt) => {
                     state.set_status(format!("Duplicated (id {}).", receipt.credential_id), false);
-                    refresh_list(service, state);
-                    refresh_details(service, state);
+                    refresh_list_and_details(service, state);
                 }
                 Err(error) => state.set_status(error.to_string(), true),
             }
@@ -2645,8 +2922,7 @@ fn submit_text(
                     state.details = None;
                     state.mode = Mode::Normal;
                     state.set_status("Credential removed.", false);
-                    refresh_list(service, state);
-                    refresh_details(service, state);
+                    refresh_list_and_details(service, state);
                 }
                 Err(error) => state.set_status(error.to_string(), true),
             }
@@ -2844,6 +3120,9 @@ fn submit_text(
                 }
             }
         }
+        // Project and run-builder actions were routed above and never reach
+        // this credential/notes router.
+        _ => {}
     }
 }
 
@@ -2857,12 +3136,17 @@ fn submit_picker(
     purpose: &PickerPurpose,
     value: &str,
 ) {
+    if super::projects::submit_picker(org, state, purpose, value) {
+        return;
+    }
+    if super::usage::submit_picker(org, state, purpose, value) {
+        return;
+    }
     match purpose {
         PickerPurpose::MoveCredentialsToFolder => {
             let target = if value.is_empty() { None } else { Some(value) };
             move_credentials(org, state, target);
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
         }
         PickerPurpose::MoveFolderToParent => {
             if let Some(row) = state.org.selected_row().cloned() {
@@ -2965,8 +3249,7 @@ fn submit_picker(
                 state.org.tag_filter.push(value.to_owned());
             }
             state.offset = 0;
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
             state.set_status(
                 format!("Filtering by tags: {}", state.org.tag_filter.join(", ")),
                 false,
@@ -3029,6 +3312,8 @@ fn submit_picker(
                 }
             }
         }
+        // Project and usage purposes were routed above.
+        _ => {}
     }
 }
 
@@ -3123,8 +3408,7 @@ fn submit_rename(service: &CredentialService, state: &mut AppState, new_name: &s
     }) {
         Ok(_) => {
             state.set_status("Credential renamed.", false);
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
         }
         Err(error) => state.set_status(error.to_string(), true),
     }
@@ -3160,8 +3444,7 @@ fn submit_description(service: &CredentialService, state: &mut AppState, text: &
     }) {
         Ok(_) => {
             state.set_status("Description updated.", false);
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
         }
         Err(error) => state.set_status(error.to_string(), true),
     }
@@ -3282,6 +3565,9 @@ fn reveal_field(service: &CredentialService, state: &mut AppState, field_key: &s
             state.reveal = Some(RevealState {
                 title: field_key.to_owned(),
                 body: revealed_to_secret(&value),
+                return_to: state.mode,
+                scroll: 0,
+                visible: std::cell::Cell::new(0),
             });
             state.mode = Mode::RevealView;
         }
@@ -3308,14 +3594,78 @@ fn copy_field(service: &CredentialService, state: &mut AppState, field_key: &str
     }
 }
 
-fn handle_reveal_key(service: &CredentialService, state: &mut AppState, key: KeyEvent) {
+/// Copies the selected note's content through the authorized note service.
+fn copy_note_content(org: &OrgServices, state: &mut AppState) {
+    let Some(note) = state.org.selected_note() else {
+        return;
+    };
+    let reference = note_reference(note);
+    match org.notes.copy_content(
+        None,
+        &reference,
+        note.sensitivity == "sensitive",
+        Some(CLIPBOARD_CLEAR_SECONDS),
+    ) {
+        Ok(()) => state.set_status("Note copied; clipboard auto-clears.", false),
+        Err(error) => state.set_status(error.to_string(), true),
+    }
+}
+
+fn handle_reveal_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
     match key.code {
         KeyCode::Esc | KeyCode::Char('q') => state.clear_reveal(),
+        KeyCode::Down | KeyCode::Char('j') => scroll_reveal(state, 1),
+        KeyCode::Up | KeyCode::Char('k') => scroll_reveal(state, -1),
+        KeyCode::PageDown => scroll_reveal(state, 10),
+        KeyCode::PageUp => scroll_reveal(state, -10),
+        KeyCode::Home => scroll_reveal_to(state, 0),
+        KeyCode::End => scroll_reveal_to(state, u16::MAX),
         // Clipboard exposure is an independently authorized action and shares
         // the exact details-pane copy path, including its explicit confirm.
-        KeyCode::Char('c') => copy_action(service, state),
+        // The revealed value is dropped before the confirm opens so plaintext
+        // never stays visible behind a dialog.
+        KeyCode::Char('c') => {
+            let return_to = state.reveal.as_ref().map(|reveal| reveal.return_to);
+            state.clear_reveal();
+            match return_to {
+                Some(Mode::Details) | None => {
+                    state.mode = Mode::Details;
+                    copy_action(service, state);
+                }
+                // A note reveal must never fall through to the details pane:
+                // `state.details` can still hold an unrelated credential.
+                Some(_) => copy_note_content(org, state),
+            }
+        }
         _ => {}
     }
+}
+
+/// Last scroll offset that still changes the rendered window.
+fn reveal_last_start(reveal: &crate::presentation::tui::state::RevealState) -> u16 {
+    let lines = u16::try_from(reveal.body.expose_secret().lines().count()).unwrap_or(u16::MAX);
+    lines.saturating_sub(reveal.visible.get().max(1))
+}
+
+fn scroll_reveal(state: &mut AppState, delta: i32) {
+    let Some(reveal) = state.reveal.as_mut() else {
+        return;
+    };
+    let last = reveal_last_start(reveal);
+    let next = i32::from(reveal.scroll) + delta;
+    reveal.scroll = u16::try_from(next.clamp(0, i32::from(last))).unwrap_or(0);
+}
+
+fn scroll_reveal_to(state: &mut AppState, line: u16) {
+    let Some(reveal) = state.reveal.as_mut() else {
+        return;
+    };
+    reveal.scroll = line.min(reveal_last_start(reveal));
 }
 
 fn handle_create_key(service: &CredentialService, state: &mut AppState, key: KeyEvent) {
@@ -3452,8 +3802,7 @@ fn submit_create(
                 format!("Credential created (id {}).", receipt.credential_id),
                 false,
             );
-            refresh_list(service, state);
-            refresh_details(service, state);
+            refresh_list_and_details(service, state);
         }
         Err(error) => {
             state.set_status(error.to_string(), true);
@@ -3521,9 +3870,10 @@ mod tests {
 
     use super::super::state::{
         AppState, Dialog, KeyFlowKind, KeyFlowStep, Mode, NoteEditor, PALETTE_ENTRIES,
-        PaletteState, RevealState, TextAction, TuiAction, TypePicker,
+        PaletteState, RevealState, TextAction, TuiAction, TypePicker, View,
     };
     use super::super::theme::{Theme, ThemeId};
+    use super::super::usage::ExecutionRow;
     use crate::modules::credential::domain::{
         CopyPolicy, CredentialDetails, CredentialField, CredentialFieldType, CredentialId,
         CredentialSummary, ExportPolicy, FieldKey, FieldOrigin, FieldValueState,
@@ -3620,6 +3970,42 @@ mod tests {
             .collect()
     }
 
+    /// Reassembles the frame row by row, skipping the continuation cells of
+    /// wide graphemes so CJK/emoji user data reads as it was authored.
+    fn buffer_rows(terminal: &Terminal<TestBackend>) -> Vec<String> {
+        let buffer = terminal.backend().buffer();
+        let area = *buffer.area();
+        (area.top()..area.bottom())
+            .map(|y| {
+                let mut row = String::new();
+                let mut x = area.left();
+                while x < area.right() {
+                    let symbol = buffer[(x, y)].symbol();
+                    row.push_str(symbol);
+                    let width = super::super::components::display_width(symbol).max(1);
+                    x += u16::try_from(width).unwrap();
+                }
+                row.trim_end().to_owned()
+            })
+            .collect()
+    }
+
+    /// Asserts that the only non-ASCII characters in the frame belong to
+    /// user-authored content: every chrome string must be printable ASCII
+    /// under `--ascii`.
+    fn assert_ascii_chrome(terminal: &Terminal<TestBackend>, user_content: &str) {
+        let allowed: std::collections::BTreeSet<char> =
+            user_content.chars().filter(|c| !c.is_ascii()).collect();
+        for row in buffer_rows(terminal) {
+            for character in row.chars().filter(|c| !c.is_ascii()) {
+                assert!(
+                    allowed.contains(&character),
+                    "non-ASCII chrome character {character:?} reached the buffer: {row:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn renders_names_and_masked_states_without_plaintext() {
         let backend = TestBackend::new(120, 40);
@@ -3666,6 +4052,9 @@ mod tests {
         state.reveal = Some(RevealState {
             title: "password".to_owned(),
             body: SecretString::new("synthetic-secret-canary"),
+            return_to: Mode::Details,
+            scroll: 0,
+            visible: std::cell::Cell::new(10),
         });
         terminal
             .draw(|frame| super::super::screens::render(frame, &state, theme()))
@@ -3682,6 +4071,26 @@ mod tests {
     }
 
     #[test]
+    fn reveal_scroll_stops_at_the_last_visible_window() {
+        let mut state = AppState::new(None);
+        state.mode = Mode::RevealView;
+        state.reveal = Some(RevealState {
+            title: "long".to_owned(),
+            body: SecretString::new("line\n".repeat(20)),
+            return_to: Mode::Details,
+            scroll: 0,
+            visible: std::cell::Cell::new(10),
+        });
+        // 20 lines with 10 visible rows: the last useful start is 10, not 19.
+        super::scroll_reveal_to(&mut state, u16::MAX);
+        assert_eq!(state.reveal.as_ref().map(|reveal| reveal.scroll), Some(10));
+        super::scroll_reveal(&mut state, -1);
+        assert_eq!(state.reveal.as_ref().map(|reveal| reveal.scroll), Some(9));
+        super::scroll_reveal(&mut state, 100);
+        assert_eq!(state.reveal.as_ref().map(|reveal| reveal.scroll), Some(10));
+    }
+
+    #[test]
     fn degraded_terminal_renders_message() {
         let backend = TestBackend::new(30, 8);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -3691,6 +4100,143 @@ mod tests {
             .unwrap();
         let text = buffer_text(&terminal);
         assert!(text.contains("Terminal too small"));
+    }
+
+    #[test]
+    fn minimum_terminal_hides_detail_pane_and_keeps_hints() {
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        let mut wide = summary("wide");
+        wide.name = "日本語".to_owned();
+        state.credentials = vec![summary("alpha"), wide];
+        state.total = 2;
+        state.details = Some(details());
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Credentials"), "mode bar must stay visible");
+        assert!(
+            !text.contains(" Details "),
+            "the detail pane is hidden at the 80-column minimum"
+        );
+        assert!(text.contains("alpha"), "the list keeps the full region");
+        assert!(
+            text.contains('日') && text.contains('本') && text.contains('語'),
+            "wide user data renders intact"
+        );
+        assert!(text.contains("j/k move"), "the hint line must stay visible");
+
+        // Enter switches the shared region to the details table; Esc returns.
+        state.mode = Mode::Details;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains(" Details "));
+        assert!(text.contains("password"));
+    }
+
+    #[test]
+    fn ascii_mode_keeps_chrome_ascii_and_preserves_user_content() {
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        // Wide user-authored content: CJK plus an emoji grapheme.
+        let user_name = "日本語 🚀";
+        let mut state = AppState::new(Some("vault_1".to_owned()));
+        let mut wide = summary("wide");
+        wide.name = user_name.to_owned();
+        state.credentials = vec![summary("alpha"), wide];
+        state.total = 2;
+        state.details = Some(details());
+
+        // Credentials list.
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        assert_ascii_chrome(&terminal, user_name);
+        let text = buffer_rows(&terminal).join("\n");
+        assert!(
+            text.contains("日本語") && text.contains('🚀'),
+            "wide user content must survive the ASCII fallback"
+        );
+
+        // Credentials details.
+        state.mode = Mode::Details;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        assert_ascii_chrome(&terminal, user_name);
+
+        // Projects workspace with a filtered list, environment, and variable.
+        state.mode = Mode::Normal;
+        state.org.view = View::Projects;
+        state.projects.filter = "prod".to_owned();
+        state.projects.projects = vec![crate::modules::project::ProjectSummary {
+            id: "proj_1".to_owned(),
+            vault_id: "vault_1".to_owned(),
+            name: "platform".to_owned(),
+            description: None,
+            icon: None,
+            color: None,
+            default_environment_id: None,
+            environment_count: 1,
+            variable_count: 1,
+            revision: 1,
+            created_at: "2024-01-01T00:00:00Z".to_owned(),
+            updated_at: "2024-01-02T00:00:00Z".to_owned(),
+            last_used_at: None,
+        }];
+        state.projects.environments = vec![crate::modules::environment::EnvironmentSummary {
+            id: "env_1".to_owned(),
+            project_id: "proj_1".to_owned(),
+            vault_id: "vault_1".to_owned(),
+            name: "staging".to_owned(),
+            description: None,
+            variable_count: 1,
+            sensitive_count: 1,
+            revision: 1,
+            created_at: "2024-01-01T00:00:00Z".to_owned(),
+            updated_at: "2024-01-02T00:00:00Z".to_owned(),
+            is_default: true,
+        }];
+        state.projects.variables = vec![crate::modules::environment::EnvironmentVariableDetails {
+            id: "var_1".to_owned(),
+            name: "DATABASE_URL".to_owned(),
+            source_kind: "direct".to_owned(),
+            credential_id: None,
+            field_key: None,
+            sensitive: true,
+            description: None,
+            required: true,
+            revision: 1,
+            created_at: "2024-01-01T00:00:00Z".to_owned(),
+            updated_at: "2024-01-02T00:00:00Z".to_owned(),
+            empty: false,
+        }];
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        assert_ascii_chrome(&terminal, user_name);
+
+        // Usage view with one execution row so the `·`-separated detail line
+        // is exercised as well.
+        state.org.view = View::Usage;
+        state.usage.executions = vec![ExecutionRow {
+            id: "exec_1".to_owned(),
+            project: "platform".to_owned(),
+            environments: "staging".to_owned(),
+            executable: "deploy".to_owned(),
+            status: "succeeded".to_owned(),
+            requested_at: "2024-01-01T00:00:00Z".to_owned(),
+            duration: "120ms".to_owned(),
+            exit: "0".to_owned(),
+        }];
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        assert_ascii_chrome(&terminal, user_name);
     }
 
     #[test]
@@ -3860,6 +4406,26 @@ mod tests {
     }
 
     #[test]
+    fn g_and_shift_g_are_navigation_and_folder_ops_have_distinct_keys() {
+        use super::normal_action_for_key as map;
+        assert_eq!(
+            map(KeyCode::Char('g')),
+            None,
+            "g must stay first-item navigation"
+        );
+        assert_eq!(
+            map(KeyCode::Char('G')),
+            None,
+            "G must stay last-item navigation"
+        );
+        assert_eq!(
+            map(KeyCode::Char('E')),
+            Some(TuiAction::EditFolderDescription)
+        );
+        assert_eq!(map(KeyCode::Char('B')), Some(TuiAction::MoveFolder));
+    }
+
+    #[test]
     fn details_mode_keys_map_to_expected_actions() {
         use super::details_action_for_key as map;
         assert_eq!(map(KeyCode::Char('q')), Some(TuiAction::Quit));
@@ -3957,6 +4523,7 @@ mod tests {
         // dispatch can never diverge into a palette-only fake action.
         let candidates: Vec<KeyCode> = ('a'..='z')
             .chain('A'..='Z')
+            .chain('1'..='4')
             .chain(['/', '?', '[', ']'])
             .map(KeyCode::Char)
             .chain([KeyCode::Delete, KeyCode::PageUp, KeyCode::PageDown])
@@ -3983,6 +4550,27 @@ mod tests {
                 entry.title,
                 entry.action
             );
+            // A single-character hint is a promise about the shortcut. If the
+            // key was rebound (for example `g`/`G` became list navigation),
+            // the palette row must be updated with it.
+            let mut hint_chars = entry.key_hint.chars();
+            if let (Some(hint), None) = (hint_chars.next(), hint_chars.next()) {
+                let code = KeyCode::Char(hint);
+                let bound = [
+                    super::normal_action_for_key(code),
+                    super::details_action_for_key(code),
+                    super::notes_action_for_key(code),
+                    super::security_action_for_key(code),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|action| action == entry.action);
+                assert!(
+                    bound,
+                    "palette row '{}' advertises '{}' but no mode binds it to {:?}",
+                    entry.title, entry.key_hint, entry.action
+                );
+            }
         }
     }
 
@@ -4567,7 +5155,10 @@ mod tests {
             text.contains("markdown"),
             "format must appear in the chrome"
         );
-        assert!(text.contains('●'), "dirty marker must appear in the chrome");
+        assert!(
+            text.contains('*') && !text.contains('●'),
+            "the dirty marker must appear as ASCII in --ascii chrome"
+        );
         assert!(text.contains("Ctrl+S save"));
         assert!(text.contains("Ln 1, Col 8"));
     }
@@ -4661,5 +5252,92 @@ mod tests {
             cell.modifier.contains(ratatui::style::Modifier::REVERSED) && cell.symbol() == "a"
         });
         assert!(has_reversed, "selected grapheme must render reversed");
+    }
+
+    #[test]
+    fn workspace_switch_preserves_mode_local_navigation() {
+        let mut state = AppState::new(None);
+        state.credentials = vec![summary("alpha"), summary("beta")];
+        state.selected = 1;
+        state.projects.project_selected = 3;
+        assert!(super::apply_workspace_switch(
+            &mut state,
+            super::View::Projects
+        ));
+        assert_eq!(state.org.view, super::View::Projects);
+        // Both sides keep their own selection; switching is not a reset.
+        assert_eq!(state.selected, 1);
+        assert_eq!(state.projects.project_selected, 3);
+        assert!(super::apply_workspace_switch(
+            &mut state,
+            super::View::Credentials
+        ));
+        assert_eq!(state.selected, 1);
+        assert_eq!(state.projects.project_selected, 3);
+    }
+
+    #[test]
+    fn workspace_switch_clears_revealed_plaintext_and_staged_buffers() {
+        let mut state = AppState::new(None);
+        state.reveal = Some(RevealState {
+            title: "field".to_owned(),
+            body: SecretString::new("revealed-canary".to_owned()),
+            return_to: Mode::Details,
+            scroll: 0,
+            visible: std::cell::Cell::new(10),
+        });
+        state.projects.pending_dotenv = Some(zeroize::Zeroizing::new(b"TOKEN=canary".to_vec()));
+        assert!(super::apply_workspace_switch(
+            &mut state,
+            super::View::Projects
+        ));
+        assert!(state.reveal.is_none());
+        assert!(state.projects.pending_dotenv.is_none());
+    }
+
+    #[test]
+    fn workspace_switch_refuses_dirty_note_editor() {
+        let mut state = AppState::new(None);
+        let mut editor = note_editor();
+        editor.editor.insert_paste("unsaved");
+        state.dialog = Some(Dialog::NoteEditor(Box::new(editor)));
+        state.mode = Mode::ConfirmDialog;
+        assert!(!super::apply_workspace_switch(
+            &mut state,
+            super::View::Projects
+        ));
+        assert_eq!(state.org.view, super::View::Credentials);
+        assert!(state.dialog.is_some());
+        assert!(state.status_is_error);
+    }
+
+    #[test]
+    fn projects_and_usage_views_render_mode_bar_and_sanitize_reports() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        state.org.view = super::View::Projects;
+        state.projects.report_title = "Import preview".to_owned();
+        state.projects.report_lines = vec!["before\u{1b}[2Jafter".to_owned()];
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(!text.contains('\u{1b}'), "report content must be sanitized");
+        assert!(text.contains("Credentials"), "mode bar must be visible");
+        assert!(text.contains("Projects"), "mode bar must offer projects");
+
+        state.projects.report_lines.clear();
+        state.org.view = super::View::Usage;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(
+            text.contains("Usage"),
+            "usage view must render its tab strip"
+        );
+        assert!(text.contains("Executions"));
+        assert!(text.contains("No executions recorded."));
     }
 }

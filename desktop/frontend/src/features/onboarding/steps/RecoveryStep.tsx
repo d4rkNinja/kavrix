@@ -1,7 +1,8 @@
 import { useState } from "react"
-import { LifeBuoy, TriangleAlert } from "lucide-react"
+import { LifeBuoy, Sparkles, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FieldDescription, FieldError } from "@/components/ui/field"
 import { Label } from "@/components/ui/label"
@@ -14,8 +15,10 @@ import type {
 import { firstIssueForField, unmappedIssues } from "../contracts/validation"
 import { describedBy } from "@/lib/utils"
 import { ArtifactPathField } from "../components/ArtifactPathField"
+import { PassphraseGeneratorDialog } from "../components/PassphraseGeneratorDialog"
 import { PassphraseStrength } from "../components/PassphraseStrength"
 import { SecretInput } from "../components/SecretInput"
+import type { OnboardingService } from "../service"
 
 const RECOVERY_FIELDS = [
   "recoveryFile",
@@ -25,6 +28,7 @@ const RECOVERY_FIELDS = [
 ]
 
 export function RecoveryStep({
+  service,
   draft,
   secrets,
   validation,
@@ -33,6 +37,7 @@ export function RecoveryStep({
   onSecretsChange,
   onPickFile,
 }: {
+  service: OnboardingService
   draft: OnboardingDraft
   secrets: OnboardingSecretDraft
   validation: OnboardingStepValidationState
@@ -42,6 +47,7 @@ export function RecoveryStep({
   onPickFile: () => Promise<OnboardingPickerOutcome>
 }) {
   const [pickerMessage, setPickerMessage] = useState<string | null>(null)
+  const [generatorOpen, setGeneratorOpen] = useState(false)
   const recoveryFileIssue = firstIssueForField(validation.issues, "recoveryFile")
   const passphraseIssue = firstIssueForField(
     validation.issues,
@@ -131,6 +137,18 @@ export function RecoveryStep({
         />
       </div>
 
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={() => setGeneratorOpen(true)}
+        >
+          <Sparkles aria-hidden="true" /> Generate a strong recovery passphrase
+        </Button>
+      </div>
+
       <PassphraseStrength
         status={validation.status}
         authoritative={validation.authoritative}
@@ -138,7 +156,7 @@ export function RecoveryStep({
         label="Recovery passphrase strength"
       />
 
-      <div className="rounded-xl border bg-card p-4">
+      <div className="rounded-lg border border-dashed p-4">
         <div className="flex items-start gap-3">
           <Checkbox
             id="recovery-acknowledged"
@@ -186,6 +204,22 @@ export function RecoveryStep({
             <li key={`${issue.field}:${issue.code}`}>{issue.message}</li>
           ))}
         </ul>
+      ) : null}
+      {generatorOpen ? (
+        <PassphraseGeneratorDialog
+          service={service}
+          title="Generate recovery passphrase"
+          description="Pick one 8-character word you can remember. Kavrix builds a strong independent recovery passphrase around it with random letters, digits, and symbols."
+          length={32}
+          onClose={() => setGeneratorOpen(false)}
+          onUse={(passphrase) => {
+            onSecretsChange({
+              recoveryPassphrase: passphrase,
+              recoveryPassphraseConfirmation: passphrase,
+            })
+            setGeneratorOpen(false)
+          }}
+        />
       ) : null}
     </div>
   )

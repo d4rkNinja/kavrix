@@ -308,7 +308,11 @@ export function CredentialFieldRenderer({
             : "Every entry shares the field sensitivity: all values are stored as non-secret. Per-entry secret markers are not supported here."}
         </p>
       ) : null}
-      {inputWarning ? <p className="text-xs text-muted-foreground">{inputWarning}</p> : null}
+      {inputWarning ? (
+        <p className="text-xs text-destructive" role="status">
+          {inputWarning}
+        </p>
+      ) : null}
     </div>
   )
 }

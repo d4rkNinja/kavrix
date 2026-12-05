@@ -127,4 +127,42 @@
   html {
     @apply font-sans;
     }
+  :root {
+    color-scheme: light;
+    }
+  .dark {
+    color-scheme: dark;
+    }
+}
+
+/* AS-013: one bounded scroll body for dialogs and sheets instead of magic viewport heights. */
+.dialog-body {
+  max-height: 85vh;
+  overflow: auto;
+}
+
+/* A bounded dialog frame: header and footer stay pinned while the body scrolls. */
+.dialog-frame {
+  display: flex;
+  max-height: 85vh;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dialog-scroll {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+/* AS-017: motion is feedback only. Users who ask for less motion get none. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

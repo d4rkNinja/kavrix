@@ -55,3 +55,7 @@ Current implementation note (2026-12-04): the credential-surface subset of this 
 ## Exit contract
 
 Stable CLI exit codes are owned by `docs/contracts/error-codes.md`. Usage errors exit 2. Semantic failures use documented stable codes. Child execution propagates child exits/signals exactly as documented.
+
+## Project/environment/usage implementation note (2026-12-04)
+
+The typed managed project-environment subset now implements `project init/create/list/show/edit/rename/remove/duplicate/default-environment`, `env create/list/show/edit/rename/remove/clone/compare/validate`, `env import preview/apply`, `env variable add/update/remove/list`, `usage list/stats/show`, and typed `run --project ... --environment ... -- <executable> [args...]`. These routes use the protected stdin-frame contract: passphrase first, optional MongoDB URI second when configured, then command-specific protected value frames. JSON projections omit direct secret values. Legacy policy/grant/agent flags on `run` fail closed until those services exist.

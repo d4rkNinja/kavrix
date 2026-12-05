@@ -100,6 +100,19 @@ describe("SecurityScreen", () => {
     expect(screen.getByText("Cryptographic information")).toBeInTheDocument()
   })
 
+  it("explains an inspection without owner-key status and retries", async () => {
+    const service = serviceMock()
+    vi.mocked(service.inspect).mockResolvedValueOnce({ status: { key: null } } as never)
+    const user = userEvent.setup()
+    render(<SecurityScreen service={service} />)
+
+    expect(await screen.findByText(/did not include owner-key status/)).toBeInTheDocument()
+    expect(screen.queryByText("Owner key status")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    expect(await screen.findByText("Owner key status")).toBeInTheDocument()
+  })
+
   it("sends verify passphrases only through the typed operation request", async () => {
     const service = serviceMock()
     const user = userEvent.setup()

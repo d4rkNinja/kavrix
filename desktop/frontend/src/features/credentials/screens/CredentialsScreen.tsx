@@ -13,6 +13,15 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import { FolderTree, ArrowLeft } from "lucide-react"
+import { cn } from "cn"
 import type {
   CredentialDetails,
   CredentialListPage,
@@ -22,6 +31,7 @@ import type {
   VaultSummary,
 } from "../contracts"
 import type { CredentialService } from "../service"
+import type { CredentialUsageReader } from "../usage"
 import { CredentialDetailsPane } from "../components/CredentialDetailsPane"
 import { CredentialEditor } from "../components/CredentialEditor"
 import { CredentialList } from "../components/CredentialList"
@@ -36,10 +46,14 @@ import { moveCredentialsToFolder } from "@/features/organization/operations"
 export function CredentialsScreen({
   service,
   activeVaultId,
+  usageReader,
+  onDirtyChange,
   onVaultSwitch,
 }: {
   service: CredentialService
   activeVaultId?: string
+  usageReader?: CredentialUsageReader
+  onDirtyChange?: (dirty: boolean) => void
   onVaultSwitch?: (vaultId: string) => void
 }) {
   // Credential operations are scoped to the vault selected at unlock, so the
@@ -48,6 +62,7 @@ export function CredentialsScreen({
   // cross-vault operation.
   const organizationService = useMemo(() => createTauriOrganizationService(), [])
   const [organizationSelection, setOrganizationSelection] = useState<OrganizationSelection>({ kind: "all" })
+  const [organizationOpen, setOrganizationOpen] = useState(false)
   const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(new Set())
   const [filters, setFilters] = useState<CredentialListRequest>({
     sort: "name",
@@ -62,11 +77,15 @@ export function CredentialsScreen({
   const [templates, setTemplates] = useState<CredentialTemplateMetadata[]>([])
   const [selected, setSelected] = useState<CredentialSummary | null>(null)
   const [details, setDetails] = useState<CredentialDetails | null>(null)
+  // Below the lg breakpoint the list and the detail pane share one column, so
+  // only one of them is shown at a time: selecting a credential opens details.
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const [loadingList, setLoadingList] = useState(true)
   const [loadingDetails, setLoadingDetails] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editorExisting, setEditorExisting] = useState<CredentialDetails | null>(null)
+  const [editorDirty, setEditorDirty] = useState(false)
   const [credentialAction, setCredentialAction] = useState<CredentialActionRequest | null>(null)
   const [organizeRequest, setOrganizeRequest] = useState<CredentialOrganizeRequest | null>(null)
   const listRequest = useRef(0)
@@ -80,6 +99,13 @@ export function CredentialsScreen({
     return () => window.clearTimeout(timeout)
   }, [query])
 
+  // A mode switch unmounts this screen, so an open dirty editor must be
+  // confirmed before that happens: its plaintext draft is deliberately not
+  // retained anywhere else.
+  useEffect(() => {
+    onDirtyChange?.(editorOpen && editorDirty)
+  }, [editorOpen, editorDirty, onDirtyChange])
+
   const refresh = useCallback(async () => {
     const requestId = ++listRequest.current
     setLoadingList(true)
@@ -88,16 +114,24 @@ export function CredentialsScreen({
         ...filters,
         ...(submittedQuery ? { query: submittedQuery } : {}),
       }
-      const [list, vaultList] = await Promise.all([
-        service.list(request),
-        service.vaults().catch(() => [] as VaultSummary[]),
-      ])
+      // The vault inventory only changes through vault administration, which
+      // re-locks the app, so it is loaded once per service instead of on every
+      // list refresh (search, filter, sort, page, and each mutation).
+      const list = await service.list(request)
       if (requestId !== listRequest.current) {
         return
       }
       setPage(list)
-      setVaults(vaultList)
       setError(null)
+      // Bulk actions only ever act on rows the user can still see. Prune
+      // selections that left the page (pagination, filter, or refresh)
+      // instead of silently carrying them into an invisible operation.
+      const visible = new Set(list.items.map((item) => item.id))
+      setCheckedIds((current) => {
+        if (current.size === 0) return current
+        const next = new Set([...current].filter((id) => visible.has(id)))
+        return next.size === current.size ? current : next
+      })
     } catch (cause) {
       if (requestId === listRequest.current) {
         setError(cause instanceof Error ? cause.message : "Failed to load credentials.")
@@ -118,6 +152,13 @@ export function CredentialsScreen({
       .templateList()
       .then(setTemplates)
       .catch(() => setTemplates([]))
+  }, [service])
+
+  useEffect(() => {
+    service
+      .vaults()
+      .then(setVaults)
+      .catch(() => setVaults([]))
   }, [service])
 
   useEffect(() => {
@@ -173,6 +214,7 @@ export function CredentialsScreen({
 
   function select(item: CredentialSummary) {
     setSelected(item)
+    setMobileDetailOpen(true)
     void loadDetails(item)
   }
 
@@ -186,6 +228,7 @@ export function CredentialsScreen({
   function handleCredentialRemoved() {
     setSelected(null)
     setDetails(null)
+    setMobileDetailOpen(false)
     void refresh()
   }
 
@@ -268,6 +311,11 @@ export function CredentialsScreen({
     onClearSelection: () => setCheckedIds(new Set()),
   }
 
+  function openNewEditor() {
+    setEditorExisting(null)
+    setEditorOpen(true)
+  }
+
   return (
     <div className="flex h-full flex-col">
       <CredentialToolbar
@@ -292,10 +340,7 @@ export function CredentialsScreen({
           setFilters((f) => ({ ...f, sort, direction, offset: 0 }))
         }
         onRefresh={() => void refresh()}
-        onCreate={() => {
-          setEditorExisting(null)
-          setEditorOpen(true)
-        }}
+        onCreate={openNewEditor}
       />
       {error ? (
         <Alert variant="destructive" className="m-3 mb-0">
@@ -308,7 +353,22 @@ export function CredentialsScreen({
         onMoveToRoot={(items) => void moveItemsToRoot(items)}
         onClear={() => setCheckedIds(new Set())}
       />
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[220px_minmax(220px,300px)_1fr]">
+      <div className="flex items-center gap-2 border-b px-4 py-2 lg:hidden">
+        <Button type="button" variant="outline" size="sm" onClick={() => setOrganizationOpen(true)}>
+          <FolderTree className="size-4" aria-hidden="true" />
+          Folders &amp; tags
+        </Button>
+        <span className="truncate text-xs text-muted-foreground">
+          {organizationSelection.kind === "all"
+            ? "Showing everything in this vault"
+            : organizationSelection.kind === "folder"
+              ? `Folder: ${organizationSelection.folder.name}`
+              : organizationSelection.kind === "unfiled"
+                ? "Unfiled credentials"
+                : `Tag: ${organizationSelection.tag.name}`}
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[220px_minmax(220px,300px)_1fr]">
         <div className="hidden min-h-0 border-r lg:flex lg:flex-col">
           <OrganizationSidebar
             service={organizationService}
@@ -318,8 +378,13 @@ export function CredentialsScreen({
             onChanged={refreshSelected}
           />
         </div>
-        <div className="flex min-h-0 flex-col border-b lg:border-b-0 lg:border-r">
-          <ScrollArea className="max-h-72 lg:max-h-none lg:flex-1">
+        <div
+          className={cn(
+            "min-h-0 flex-col border-b lg:flex lg:border-b-0 lg:border-r",
+            mobileDetailOpen ? "hidden lg:flex" : "flex flex-1",
+          )}
+        >
+          <ScrollArea className="min-h-0 flex-1">
             <CredentialList
               items={page?.items ?? null}
               loading={loadingList}
@@ -334,6 +399,7 @@ export function CredentialsScreen({
                 })
               }
               onSelect={select}
+              onCreate={openNewEditor}
               menuActions={rowMenuActions}
             />
           </ScrollArea>
@@ -377,20 +443,50 @@ export function CredentialsScreen({
             </div>
           ) : null}
         </div>
-        <ScrollArea>
-          <CredentialDetailsPane
-            credential={details}
-            loading={loadingDetails}
-            service={service}
-            onChanged={refreshSelected}
-            onEdit={() => {
-              setEditorExisting(details)
-              setEditorOpen(true)
-            }}
-            onCredentialAction={openCredentialAction}
-          />
-        </ScrollArea>
+        <div className={cn("min-h-0 flex-col lg:flex", mobileDetailOpen ? "flex flex-1" : "hidden")}>
+          <div className="flex items-center border-b px-3 py-1.5 lg:hidden">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setMobileDetailOpen(false)}>
+              <ArrowLeft className="size-4" aria-hidden="true" /> Back to list
+            </Button>
+          </div>
+          <ScrollArea className="min-h-0 flex-1">
+            <CredentialDetailsPane
+              credential={details}
+              loading={loadingDetails}
+              service={service}
+              usageReader={usageReader}
+              onChanged={refreshSelected}
+              onEdit={() => {
+                setEditorExisting(details)
+                setEditorOpen(true)
+              }}
+              onCredentialAction={openCredentialAction}
+            />
+          </ScrollArea>
+        </div>
       </div>
+      <Sheet open={organizationOpen} onOpenChange={setOrganizationOpen}>
+        <SheetContent side="left" className="w-80 gap-0 p-0">
+          <SheetHeader className="border-b p-3">
+            <SheetTitle className="text-sm">Folders and tags</SheetTitle>
+            <SheetDescription className="text-xs">
+              Filter this vault or manage its organization.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1">
+            <OrganizationSidebar
+              service={organizationService}
+              selection={organizationSelection}
+              selectedCredential={selected}
+              onSelect={(next) => {
+                setOrganizationSelection(next)
+                setOrganizationOpen(false)
+              }}
+              onChanged={refreshSelected}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
       <CredentialEditor
         open={editorOpen}
         templates={templates}
@@ -399,6 +495,7 @@ export function CredentialsScreen({
         service={service}
         onClose={() => setEditorOpen(false)}
         onSaved={refreshSelected}
+        onDirtyChange={setEditorDirty}
       />
       <CredentialActionDialog
         action={credentialAction}

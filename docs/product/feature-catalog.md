@@ -75,13 +75,13 @@ Registry statuses use the exact lifecycle vocabulary in `rules/00-source-of-trut
 | `KAV-GRANT-004` | Grant management | Exact command/operation/executable restrictions | Legacy shipped | Not implemented | Existing | Existing |
 | `KAV-GRANT-005` | Grant management | Atomic usage consumption/concurrency protection | Legacy shipped | Not implemented | Existing | Existing |
 | `KAV-GRANT-006` | Grant management | Approval/audited outcomes | Legacy audit support | Not implemented | Existing | Existing + enhancement |
-| `KAV-EXEC-001` | Secure execution | Run external applications shell-free | Legacy shipped | Scaffolded | Existing | Existing |
+| `KAV-EXEC-001` | Secure execution | Run external applications shell-free | Legacy shipped | Implemented typed managed shell-free execution for project environments on macOS CLI with argv arrays, ordered multi-environment layering, a secret-free shared-resolver dry-run preview, no implicit shell, minimal child environment, and black-box success evidence; stored policy/grant/agent modes remain fail-closed and cross-platform evidence is absent | In progress | Existing + enhancement |
 | `KAV-EXEC-002` | Secure execution | Multiple credential/field injection | Legacy shipped | Not implemented | Existing | Existing |
-| `KAV-EXEC-003` | Secure execution | Environment mappings/project configs | Legacy shipped | Not implemented | Existing | Existing |
+| `KAV-EXEC-003` | Secure execution | Environment mappings/project configs | Legacy shipped | Implemented dynamic project environment merging plus strict non-secret JSON/conservative-YAML project configuration discovery; full legacy mapping/policy semantics incomplete | In progress | Existing + enhancement |
 | `KAV-EXEC-004` | Secure execution | Executable resolution/hash verification | Legacy shipped | Not implemented | Existing | Existing |
 | `KAV-EXEC-005` | Secure execution | Pre-execution policy/grant evaluation/confirmation | Legacy shipped | Not implemented | Existing | Existing |
-| `KAV-EXEC-006` | Secure execution | Child lifecycle/signals/exit codes/time/output bounds | Legacy shipped | Not implemented | Existing | Existing |
-| `KAV-EXEC-007` | Secure execution | Secret redaction and sanitized audit | Legacy shipped | Not implemented | Existing | Existing |
+| `KAV-EXEC-006` | Secure execution | Child lifecycle/signals/exit codes/time/output bounds | Legacy shipped | Implemented bounded capture, timeout/output-limit termination, Unix process-group best effort, child exit/signal classification, and exit-code mirroring (124 timeout, 143 output limit, 128+signal, otherwise child code) in both text and JSON modes; detached descendant cleanup and Windows Job Objects are not proven | In progress | Existing + honest enhancement |
+| `KAV-EXEC-007` | Secure execution | Secret redaction and sanitized audit | Legacy shipped | Implemented exact injected-value redaction for bounded captured output and secret-free execution metadata; black-box canary evidence covers one macOS CLI path | In progress | Existing |
 | `KAV-EXEC-008` | Secure execution | Cross-platform script restrictions | Legacy shipped | Not implemented | Existing | Existing |
 | `KAV-AGENT-001` | AI agent management | Named agent configurations | Legacy project config shipped | Scaffolded | Existing | Existing |
 | `KAV-AGENT-002` | AI agent management | Launch agents without vault credentials | Legacy shipped | Scaffolded | Existing | Existing |
@@ -101,11 +101,15 @@ Registry statuses use the exact lifecycle vocabulary in `rules/00-source-of-trut
 | `KAV-SESS-007` | Session management | Broker session distinction | Legacy broker exists | Not implemented | Existing | Existing documentation requirement |
 | `KAV-ACT-001` | Activity management | Unified activity interface over audit engine | Legacy audit CLI/TUI | Scaffolded | Existing | Existing + terminology enhancement |
 | `KAV-ACT-002` | Activity management | Credential/reveal/authorization/grant events | Legacy runtime audit shipped | Not implemented | Existing | Existing |
-| `KAV-ACT-003` | Activity management | Agent/execution/confirmation events | Legacy shipped | Not implemented | Existing | Existing |
+| `KAV-ACT-003` | Activity management | Agent/execution/confirmation events | Legacy shipped | Implemented execution-request/process-start/process-exit events for managed local execution; agent, policy, grant, approval, and confirmation event integration remains incomplete | In progress | Existing + enhancement |
 | `KAV-ACT-004` | Activity management | Session/recovery/configuration events | Legacy partial | Not implemented | Planned | Planned enhancement |
-| `KAV-ACT-005` | Activity management | Activity list/search/filter/details/export | Legacy list/json subset | Scaffolded | Planned | Planned enhancement |
-| `KAV-ACT-006` | Activity management | Bounded sanitized authenticated retention | Legacy encrypted 512-event ring/sidecar | Not implemented | Existing | Existing |
-| `KAV-DATA-001` | Data management | .env import | Legacy shipped | Scaffolded | Existing | Existing |
+| `KAV-ACT-005` | Activity management | Activity list/search/filter/details/export | Legacy list/json subset | Implemented usage event/execution list, statistics, sanitized export, and execution detail/timeline in the engine plus CLI, Ratatui, and desktop views; complete faceted search and live desktop runtime evidence remain incomplete | In progress | Planned enhancement |
+| `KAV-ACT-006` | Activity management | Bounded sanitized authenticated retention | Legacy encrypted 512-event ring/sidecar | Implemented bounded encrypted usage/execution collections (2,000 events, 500 executions) inside the authenticated vault payload; compaction and legacy audit migration evidence incomplete | In progress | Existing + enhancement |
+| `KAV-PRJ-001` | Project management | Product project workspaces | Absent in legacy as product Projects | Implemented core encrypted model/service with CLI, Ratatui, and desktop presentation parity over the shared engine; macOS black-box subset and mock-backed desktop tests only | In progress | Planned enhancement |
+| `KAV-PRJ-002` | Project management | Dynamic project environments and variables | Absent as first-class nested product entities | Implemented encrypted nested environments, direct values, CRUD, validation/comparison, and bounded revision metadata across CLI, Ratatui, and desktop IPC; live desktop runtime evidence incomplete | In progress | Planned enhancement |
+| `KAV-PRJ-003` | Project management | Credential-reference environment values | Absent | Implemented stable credential/field references with underlying reveal-policy enforcement and missing-reference validation; authorization policy integration incomplete | In progress | Planned enhancement |
+| `KAV-PRJ-004` | Project management | Project duplication and environment cloning | Absent | Implemented core service/CLI behavior with explicit direct-value stripping controls plus Ratatui and desktop IPC parity | In progress | Planned enhancement |
+| `KAV-DATA-001` | Data management | .env import | Legacy shipped | Implemented strict dotenv parse/preview/import into project environments with no interpolation, malformed-input failure, and skip/overwrite/fail conflict modes across CLI, Ratatui, and desktop; source-file cleanup and legacy import compatibility remain incomplete | In progress | Existing + enhancement |
 | `KAV-DATA-002` | Data management | Encrypted archive import/export | Legacy shipped | Scaffolded | Existing | Existing |
 | `KAV-DATA-003` | Data management | Structured export/import and metadata transfer | Legacy 0.3.4 shipped | Scaffolded | Existing | Existing |
 | `KAV-DATA-004` | Data management | Optional inert policy export/import activation | Legacy 0.3.4 shipped | Scaffolded | Existing | Existing |
@@ -116,7 +120,7 @@ Registry statuses use the exact lifecycle vocabulary in `rules/00-source-of-trut
 | `KAV-DATA-009` | Data management | Best-effort source-file cleanup | Legacy import env support | Scaffolded | Existing | Existing with honest deletion limits |
 | `KAV-DEV-001` | Developer tools | Password/token generation formats/classes/length | Legacy shipped | Scaffolded | Existing | Existing |
 | `KAV-DEV-002` | Developer tools | Direct encrypted secret storage | Legacy shipped | Scaffolded | Existing | Existing |
-| `KAV-DEV-003` | Developer tools | Project configuration discovery/validation | Legacy shipped | Not implemented | Existing | Existing |
+| `KAV-DEV-003` | Developer tools | Project configuration discovery/validation | Legacy shipped | Implemented strict non-secret project config discovery for JSON plus conservative YAML subset with ambiguity/unknown-key fail-closed behavior; full legacy schema parity incomplete | In progress | Existing + constrained enhancement |
 | `KAV-DEV-004` | Developer tools | Environment secret mappings/project policies | Legacy shipped | Not implemented | Existing | Existing |
 | `KAV-DEV-005` | Developer tools | Agent permission configuration | Legacy shipped | Not implemented | Existing | Existing |
 | `KAV-DEV-006` | Developer tools | Dry-run/machine-readable output/stdin frames/exit codes | Legacy shipped | Partial scaffold | Existing | Existing |

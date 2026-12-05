@@ -42,14 +42,14 @@ export function OnboardingHeader({
   const nextTheme = theme === "dark" ? "light" : "dark"
 
   return (
-    <header className="border-b bg-background/95 px-4 py-4 backdrop-blur sm:px-6">
+    <header className="border-b bg-background px-4 py-4 sm:px-6">
       <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card shadow-xs">
             <ShieldCheck className="size-5" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-sm font-semibold tracking-tight">Kavrix setup</p>
+            <h1 className="text-sm font-semibold tracking-tight">Kavrix setup</h1>
             <p className="truncate text-xs text-muted-foreground">
               Local-first secrets firewall onboarding
             </p>
@@ -60,8 +60,14 @@ export function OnboardingHeader({
           <Badge variant={badge.variant}>{badge.label}</Badge>
           <Popover>
             <PopoverTrigger
-              aria-label="How this setup works"
-              className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="How this setup works"
+                />
+              }
             >
               <Info className="size-4" aria-hidden="true" />
             </PopoverTrigger>

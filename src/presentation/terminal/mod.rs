@@ -1,24 +1,6 @@
 //! Terminal safety and capability primitives.
 
-/// Replaces terminal control characters with escaped forms.
-///
-/// C0 controls other than newline, DEL, and C1 controls are never emitted
-/// directly. This prevents command names, paths, labels, and errors from
-/// smuggling terminal control sequences into human output.
-#[must_use]
-pub fn sanitize_control_text(value: &str) -> String {
-    use std::fmt::Write as _;
-    let mut output = String::with_capacity(value.len());
-    for character in value.chars() {
-        let code = u32::from(character);
-        if code < 0x20 && character != '\n' || (0x7f..=0x9f).contains(&code) {
-            let _ = write!(output, "\\u{code:04x}");
-        } else {
-            output.push(character);
-        }
-    }
-    output
-}
+pub use crate::shared::text::sanitize_control_text;
 
 /// Terminal color policy for machine-safe output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

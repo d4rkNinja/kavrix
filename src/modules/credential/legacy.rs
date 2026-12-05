@@ -7,10 +7,10 @@
 //! notes, policy candidates) are retained as strict JSON values and are never
 //! dropped by projection or mutation.
 
-#![allow(dead_code)] // Shared crate-visible service/API surface is consumed by interface adapters in later composition tasks.
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::modules::activity::model::{ExecutionRecord, UsageEventRecord, valid_execution_status};
 use crate::modules::credential::domain::{
     CopyPolicy, CredentialError, CredentialField, CredentialFieldType, CredentialId, ExportPolicy,
     FieldKey, FieldOrigin, FieldValueInput, FieldValueState, ReauthenticationPolicy, RevealPolicy,
@@ -18,8 +18,11 @@ use crate::modules::credential::domain::{
     validate_opaque_id, validate_tag,
 };
 use crate::modules::credential::templates::TemplateSpec;
+use crate::modules::project::model::{
+    MAX_ENVIRONMENTS_PER_PROJECT, ProjectRecord, validate_environment, validate_project,
+    validate_variable,
+};
 use crate::security::crypto::CryptoPrimitives;
-use crate::security::secrets::constant_time_eq;
 use crate::shared::identifiers::prefixed_uuid4_from_bytes;
 use crate::shared::time::is_canonical_timestamp;
 use crate::shared::validation::{MAX_LEGACY_SAFE_REVISION, is_legacy_opaque_id};
@@ -30,10 +33,6 @@ fn malformed() -> CredentialError {
 
 fn validation(message: &'static str) -> CredentialError {
     CredentialError::Validation(message.into())
-}
-
-fn opt_string() -> Option<String> {
-    None
 }
 
 /// Legacy field definition. Optional unknown data is not accepted; optional
@@ -403,6 +402,12 @@ pub(crate) struct StructuredVaultPayload {
     pub tag_definitions: Vec<LegacyTagDefinition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secure_notes: Vec<LegacySecureNote>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usage_events: Vec<UsageEventRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub executions: Vec<ExecutionRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub organization_migration: Option<LegacyOrganizationMigration>,
     pub attachments: Vec<Value>,
@@ -587,7 +592,7 @@ fn validate_opaque_array(
 pub(crate) fn validate_structured_payload(
     payload: &StructuredVaultPayload,
 ) -> Result<(), CredentialError> {
-    if !(1..=3).contains(&payload.version) || !is_legacy_opaque_id(&payload.vault_id) {
+    if !(1..=4).contains(&payload.version) || !is_legacy_opaque_id(&payload.vault_id) {
         return Err(malformed());
     }
     if payload.version == 1
@@ -829,6 +834,8 @@ pub(crate) fn validate_structured_payload(
         }
     }
 
+    validate_projects_usage_and_executions(payload, &mut global_ids)?;
+
     // Vault-wide active-name uniqueness is deliberate for the simplified
     // credential projection. It is stricter than legacy group-local uniqueness
     // and prevents ambiguous name routing across internally managed template
@@ -840,6 +847,104 @@ pub(crate) fn validate_structured_payload(
         .filter(|item| item.deleted_at.is_none())
     {
         if !active_names.insert(item.title.clone()) {
+            return Err(malformed());
+        }
+    }
+    Ok(())
+}
+
+fn validate_projects_usage_and_executions(
+    payload: &StructuredVaultPayload,
+    global_ids: &mut std::collections::BTreeSet<String>,
+) -> Result<(), CredentialError> {
+    let mut project_ids = std::collections::BTreeSet::new();
+    let mut project_names = std::collections::BTreeSet::new();
+    let mut environment_ids = std::collections::BTreeSet::new();
+    for project in &payload.projects {
+        if !validate_project(project, &payload.vault_id)
+            || !project_ids.insert(project.id.clone())
+            || !global_ids.insert(project.id.clone())
+            || !project_names.insert(project.normalized_name.clone())
+        {
+            return Err(malformed());
+        }
+        let mut environment_names = std::collections::BTreeSet::new();
+        for environment in &project.environments {
+            if !validate_environment(environment, project, &payload.vault_id)
+                || !environment_ids.insert(environment.id.clone())
+                || !global_ids.insert(environment.id.clone())
+                || !environment_names.insert(environment.normalized_name.clone())
+            {
+                return Err(malformed());
+            }
+            let mut variable_ids = std::collections::BTreeSet::new();
+            let mut variable_names = std::collections::BTreeSet::new();
+            for variable in &environment.variables {
+                if !validate_variable(variable)
+                    || !variable_ids.insert(variable.id.clone())
+                    || !global_ids.insert(variable.id.clone())
+                    || !variable_names.insert(variable.name.to_ascii_lowercase())
+                {
+                    return Err(malformed());
+                }
+            }
+        }
+        if let Some(default) = &project.default_environment_id
+            && !project
+                .environments
+                .iter()
+                .any(|environment| environment.id == *default)
+        {
+            return Err(malformed());
+        }
+        if project.environments.len() > MAX_ENVIRONMENTS_PER_PROJECT {
+            return Err(malformed());
+        }
+    }
+
+    let mut usage_ids = std::collections::BTreeSet::new();
+    for event in &payload.usage_events {
+        if !event.valid(&payload.vault_id)
+            || !usage_ids.insert(event.id.clone())
+            || !global_ids.insert(event.id.clone())
+        {
+            return Err(malformed());
+        }
+    }
+    let mut execution_ids = std::collections::BTreeSet::new();
+    for execution in &payload.executions {
+        if !execution.valid(&payload.vault_id)
+            || !valid_execution_status(&execution.status)
+            || !execution_ids.insert(execution.id.clone())
+            || !global_ids.insert(execution.id.clone())
+            || !project_ids.contains(&execution.project_id)
+            || execution
+                .environment_ids
+                .iter()
+                .any(|id| !environment_ids.contains(id))
+        {
+            return Err(malformed());
+        }
+    }
+    for event in &payload.usage_events {
+        if let Some(execution_id) = &event.execution_id
+            && !execution_ids.contains(execution_id)
+        {
+            return Err(malformed());
+        }
+        if let Some(project_id) = &event.project_id
+            && !project_ids.contains(project_id)
+        {
+            return Err(malformed());
+        }
+        if let Some(environment_id) = &event.environment_id
+            && !environment_ids.contains(environment_id)
+        {
+            return Err(malformed());
+        }
+        if let Some(credential_id) = &event.credential_id
+            && !payload.items.iter().any(|item| item.id == *credential_id)
+        {
             return Err(malformed());
         }
     }
@@ -2033,18 +2138,6 @@ pub(crate) fn project_credential(
         favorite: item.favorite,
         production_sensitive: item.production_sensitive,
     })
-}
-
-/// Constant-time comparison helper used when authentication code compares
-/// wrapped root material without revealing which bytes differed.
-pub(crate) fn keys_equal(left: &[u8], right: &[u8]) -> bool {
-    constant_time_eq(left, right)
-}
-
-/// Avoid unused import typechecking drift if optional serde helpers change.
-#[allow(dead_code)]
-fn unused_option_helper() -> Option<String> {
-    opt_string()
 }
 
 #[cfg(test)]

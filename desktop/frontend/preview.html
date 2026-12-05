@@ -1,0 +1,19 @@
+<!doctype html>
+<!--
+  Development-only web preview of the desktop UI. Run `npm run preview:web`
+  and open http://localhost:5199/preview.html. It renders the real React app
+  against the in-memory IPC mock in src/dev/mock-ipc.ts; it is not part of the
+  production bundle.
+-->
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kavrix desktop UI preview</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/dev/web-preview.tsx"></script>
+  </body>
+</html>

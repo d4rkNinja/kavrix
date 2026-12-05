@@ -11,14 +11,17 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, Wrap};
 
 use super::components::{
-    border_set, cell, centered, render_confirm_dialog, render_keymap, render_palette,
-    render_picker, render_text_dialog,
+    ascii_fallback, border_set, cell, centered, display_width, pad, render_confirm_dialog,
+    render_keymap, render_palette, render_picker, render_text_dialog, truncate, window_start,
 };
 use super::state::{
-    AppState, CreateFlow, Dialog, Mode, PAGE_SIZE, Pane, View, filter_palette, palette_entries,
-    value_state_text,
+    AppState, CreateFlow, Dialog, Mode, MultilineDialog, PAGE_SIZE, Pane, View, filter_palette,
+    palette_entries, value_state_text,
 };
 use super::theme::Theme;
+
+mod projects;
+mod usage;
 
 const MIN_WIDTH: u16 = 56;
 const MIN_HEIGHT: u16 = 12;
@@ -39,74 +42,150 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState, theme: Theme) {
 
     let rows = Layout::vertical([
         Constraint::Length(1),
+        Constraint::Length(1),
         Constraint::Min(5),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
     .split(area);
 
-    render_toolbar(frame, state, theme, rows[0]);
+    render_mode_bar(frame, state, theme, rows[0]);
+    render_toolbar(frame, state, theme, rows[1]);
 
-    if state.org.view == View::Security {
-        render_security(frame, state, theme, rows[1]);
+    if state.org.view == View::Projects {
+        projects::render(frame, state, theme, rows[2]);
+    } else if state.org.view == View::Usage {
+        usage::render(frame, state, theme, rows[2]);
+    } else if state.org.view == View::Security {
+        render_security(frame, state, theme, rows[2]);
     } else if state.org.view == View::Credentials {
-        // Small-terminal adaptation: below 140 columns the tree sidebar would
-        // squeeze the details table below its usable width, so the tree is
-        // hidden and folder operations remain reachable through the palette.
-        if rows[1].width >= 140 {
+        // Minimum-terminal adaptation (80x24): below 100 columns a
+        // side-by-side detail pane leaves neither surface usable, so the
+        // list and the details table share the region by mode instead of
+        // being squeezed together. No key hint is ever truncated to fit.
+        if rows[2].width < 100 {
+            if state.mode == Mode::Details && state.details.is_some() {
+                render_details(frame, state, theme, rows[2]);
+            } else {
+                render_list(frame, state, theme, rows[2]);
+            }
+        } else if rows[2].width >= 140 {
             let panes = Layout::horizontal([
                 Constraint::Percentage(22),
                 Constraint::Percentage(30),
                 Constraint::Percentage(48),
             ])
-            .split(rows[1]);
+            .split(rows[2]);
             render_tree(frame, state, theme, panes[0]);
             render_list(frame, state, theme, panes[1]);
             render_details(frame, state, theme, panes[2]);
         } else {
             let panes =
                 Layout::horizontal([Constraint::Percentage(38), Constraint::Percentage(62)])
-                    .split(rows[1]);
+                    .split(rows[2]);
             render_list(frame, state, theme, panes[0]);
             render_details(frame, state, theme, panes[1]);
         }
     } else {
+        // The remaining view is the secure-notes workspace.
         let panes = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
-            .split(rows[1]);
+            .split(rows[2]);
         render_note_list(frame, state, theme, panes[0]);
         render_note_details(frame, state, theme, panes[1]);
     }
 
-    render_keymap(frame, theme, rows[2], keymap_hint(state));
+    // Status above the hint line: errors are read before the key map.
     render_status(frame, state, theme, rows[3]);
+    render_keymap(
+        frame,
+        theme,
+        rows[4],
+        fit_keymap_hint(state, usize::from(rows[4].width)),
+    );
 
     render_overlays(frame, state, theme);
+
+    // Single rendering-level ASCII guard: every surface above (including
+    // overlays and future strings) is already composed into the buffer, so
+    // `--ascii` cannot regress by adding a new widget or literal.
+    if theme.ascii {
+        ascii_fallback(frame.buffer_mut());
+    }
+}
+
+/// Prominent top-level mode switcher. The usage view is shared by both modes,
+/// so it is marked as an overlay rather than a third mode. Switching is
+/// presentation-only: the profile, vault, authentication, and cryptographic
+/// context never change here. Secure notes belong to the credentials
+/// workspace, so they keep the Credentials segment active.
+fn render_mode_bar(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let base = if state.org.view == View::Usage {
+        state.usage.return_view
+    } else {
+        state.org.view
+    };
+    let projects_active = base == View::Projects;
+    let credentials_active = matches!(base, View::Credentials | View::Notes);
+    let usage_active = state.org.view == View::Usage;
+    let glyphs = theme.glyphs();
+    let marker = |active: bool| if active { "> " } else { "  " };
+    let line = Line::from(vec![
+        Span::styled(
+            marker(credentials_active),
+            theme.indicator(credentials_active),
+        ),
+        Span::styled("[ Credentials ]", theme.indicator(credentials_active)),
+        Span::raw(" "),
+        Span::styled(marker(projects_active), theme.indicator(projects_active)),
+        Span::styled("[ Projects ]", theme.indicator(projects_active)),
+        Span::raw("   "),
+        Span::styled(
+            if usage_active {
+                glyphs.usage_active
+            } else {
+                glyphs.usage_idle
+            },
+            theme.indicator(usage_active),
+        ),
+        Span::styled(" Usage", theme.indicator(usage_active)),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
 }
 
 fn render_toolbar(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
-    let vault = state.vault_id.as_deref().unwrap_or("default");
-    let lock = if state.locked { "locked" } else { "unlocked" };
-    let listing = if state.total == 0 {
-        "0 credentials".to_owned()
-    } else if state.credentials.is_empty() {
-        format!("0 of {} credentials", state.total)
-    } else {
-        let start = state.offset + 1;
-        let end = state.offset + state.credentials.len();
-        let page = state.offset / PAGE_SIZE + 1;
-        let pages = state.total.div_ceil(PAGE_SIZE);
-        format!(
-            "{start}-{end} of {} credentials · page {page}/{pages}",
-            state.total
-        )
+    let title = match state.org.view {
+        View::Credentials => {
+            let vault = state.vault_id.as_deref().unwrap_or("default");
+            let lock = if state.locked { "locked" } else { "unlocked" };
+            let listing = if state.total == 0 {
+                "0 credentials".to_owned()
+            } else if state.credentials.is_empty() {
+                format!("0 of {} credentials", state.total)
+            } else {
+                let start = state.offset + 1;
+                let end = state.offset + state.credentials.len();
+                let page = state.offset / PAGE_SIZE + 1;
+                let pages = state.total.div_ceil(PAGE_SIZE);
+                format!(
+                    "{start}-{end} of {} credentials · page {page}/{pages}",
+                    state.total
+                )
+            };
+            format!(" Kavrix · vault {vault} · {lock} · {listing} ")
+        }
+        View::Notes => format!(" Kavrix · secure notes · {} ", state.org.notes.len()),
+        View::Projects => format!(
+            " Kavrix · projects · {} · environments {} ",
+            state.projects.projects.len(),
+            state.projects.environments.len()
+        ),
+        View::Usage => " Kavrix · usage and execution history ".to_owned(),
+        View::Security => " Kavrix · security and key management ".to_owned(),
     };
-    let title = format!(" Kavrix · vault {vault} · {lock} · {listing} ");
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            cell(&title),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
+            cell(&truncate(&title, usize::from(area.width))),
+            theme.title(),
         ))),
         area,
     );
@@ -120,12 +199,15 @@ fn render_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
     } else {
         format!(" Credentials · filter: {} ", state.query)
     };
-    let focused = state.mode == Mode::Normal;
+    let focused = state.mode == Mode::Normal && state.org.pane == Pane::List;
     let block = Block::default()
-        .title(cell(&title))
+        .title(cell(&truncate(
+            &title,
+            usize::from(area.width.saturating_sub(2)),
+        )))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(if focused { theme.accent } else { theme.dim }));
+        .border_style(theme.border(focused));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -135,33 +217,36 @@ fn render_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
         } else {
             "No credentials match the search."
         };
-        frame.render_widget(
-            Paragraph::new(Span::styled(message, Style::default().fg(theme.dim))),
-            inner,
-        );
+        frame.render_widget(Paragraph::new(Span::styled(message, theme.hint())), inner);
         return;
     }
 
-    let rows = state.credentials.iter().enumerate().map(|(index, item)| {
-        let marker = if item.deleted_at.is_some() {
-            " (removed)"
-        } else {
-            ""
-        };
-        let text = format!("{}{}", item.name, marker);
-        let style = if index == state.selected {
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.text)
-        };
-        Row::new(vec![
-            Cell::from(cell(&text)),
-            Cell::from(cell(state.template_display(item.template_id.as_str()))),
-        ])
-        .style(style)
-    });
+    let visible = usize::from(inner.height).max(1);
+    let start = window_start(state.credentials.len(), state.selected, visible);
+    let rows = state
+        .credentials
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+        .map(|(index, item)| {
+            let marker = if item.deleted_at.is_some() {
+                " (removed)"
+            } else {
+                ""
+            };
+            let text = format!("{}{}", item.name, marker);
+            let style = if index == state.selected {
+                theme.selection()
+            } else {
+                theme.body()
+            };
+            Row::new(vec![
+                Cell::from(cell(&text)),
+                Cell::from(cell(state.template_display(item.template_id.as_str()))),
+            ])
+            .style(style)
+        });
     frame.render_widget(
         Table::new(rows, [Constraint::Min(10), Constraint::Length(18)]),
         inner,
@@ -174,7 +259,7 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
         .title(" Details ")
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(if focused { theme.accent } else { theme.dim }));
+        .border_style(theme.border(focused));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -182,7 +267,7 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
         frame.render_widget(
             Paragraph::new(Span::styled(
                 "Select a credential and press Enter.",
-                Style::default().fg(theme.dim),
+                theme.hint(),
             )),
             inner,
         );
@@ -190,52 +275,71 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
     };
 
     let header = Layout::vertical([Constraint::Length(5), Constraint::Min(3)]).split(inner);
+    let width = usize::from(inner.width);
     let description = details.description.as_deref().unwrap_or("-");
     let meta = vec![
-        Line::from(format!(
-            "Name: {}   Template: {} v{}",
-            cell(&details.name),
-            cell(details.template_id.as_str()),
-            details.template_version
+        Line::from(truncate(
+            &format!(
+                "Name: {}   Template: {} v{}",
+                cell(&details.name),
+                cell(details.template_id.as_str()),
+                details.template_version
+            ),
+            width,
         )),
-        Line::from(format!("Description: {}", cell(description))),
-        Line::from(format!(
-            "Created: {}   Updated: {}   Revision: {}",
-            cell(&details.created_at),
-            cell(&details.updated_at),
-            details.revision
+        Line::from(truncate(
+            &format!("Description: {}", cell(description)),
+            width,
         )),
-        Line::from(format!(
-            "Tags: {}",
-            if details.tags.is_empty() {
-                "-".to_owned()
-            } else {
-                cell(&details.tags.join(", "))
-            }
+        Line::from(truncate(
+            &format!(
+                "Created: {}   Updated: {}   Revision: {}",
+                cell(&details.created_at),
+                cell(&details.updated_at),
+                details.revision
+            ),
+            width,
+        )),
+        Line::from(truncate(
+            &format!(
+                "Tags: {}",
+                if details.tags.is_empty() {
+                    "-".to_owned()
+                } else {
+                    cell(&details.tags.join(", "))
+                }
+            ),
+            width,
         )),
         Line::from(""),
     ];
     frame.render_widget(Paragraph::new(meta), header[0]);
 
-    let rows = details.fields.iter().enumerate().map(|(index, field)| {
-        let sensitive = if field.sensitive { "yes" } else { "no" };
-        let required = if field.required { "*" } else { "" };
-        let style = if focused && index == state.field_index {
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme.text)
-        };
-        Row::new(vec![
-            Cell::from(cell(field.key.as_str())),
-            Cell::from(cell(&format!("{}{required}", field.label))),
-            Cell::from(field.field_type.legacy_wire_name().to_owned()),
-            Cell::from(sensitive.to_owned()),
-            Cell::from(value_state_text(&field.value_state)),
-        ])
-        .style(style)
-    });
+    let visible = usize::from(header[1].height.saturating_sub(1)).max(1);
+    let start = window_start(details.fields.len(), state.field_index, visible);
+    let rows = details
+        .fields
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+        .map(|(index, field)| {
+            let sensitive = if field.sensitive { "yes" } else { "no" };
+            let required = if field.required { "*" } else { "" };
+            let style = if focused && index == state.field_index {
+                theme.selection()
+            } else {
+                theme.body()
+            };
+            Row::new(vec![
+                Cell::from(cell(field.key.as_str())),
+                Cell::from(cell(&format!("{}{required}", field.label))),
+                Cell::from(field.field_type.legacy_wire_name().to_owned()),
+                Cell::from(sensitive.to_owned()),
+                Cell::from(value_state_text(&field.value_state)),
+            ])
+            .style(style)
+        });
     frame.render_widget(
         Table::new(
             rows,
@@ -247,18 +351,13 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
                 Constraint::Length(20),
             ],
         )
-        .header(
-            Row::new(vec!["key", "label", "type", "sens", "value"])
-                .style(Style::default().fg(theme.dim)),
-        ),
+        .header(Row::new(vec!["key", "label", "type", "sens", "value"]).style(theme.hint())),
         header[1],
     );
 }
 
 fn security_heading(theme: Theme) -> Style {
-    Style::default()
-        .fg(theme.accent)
-        .add_modifier(Modifier::BOLD)
+    theme.title()
 }
 
 fn security_flag(value: bool) -> &'static str {
@@ -283,7 +382,7 @@ fn render_security(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect
         .title(" Security and key management ")
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.accent));
+        .border_style(theme.border(true));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -291,8 +390,8 @@ fn render_security(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect
     }
 
     let heading = security_heading(theme);
-    let dim = Style::default().fg(theme.dim);
-    let danger = Style::default().fg(theme.danger);
+    let dim = theme.hint();
+    let danger = theme.danger_style();
     let mut lines: Vec<Line> = Vec::new();
 
     if let Some(error) = &state.security.error {
@@ -495,20 +594,33 @@ fn render_security(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect
 }
 
 fn render_status(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
-    let style = if state.status_is_error {
-        Style::default().fg(theme.danger)
+    if state.status.is_empty() {
+        return;
+    }
+    let (text, style) = if state.status_is_error {
+        (format!("! {}", state.status), theme.danger_style())
     } else {
-        Style::default().fg(theme.dim)
+        (state.status.clone(), theme.success_style())
     };
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(&state.status, style))),
+        Paragraph::new(Line::from(Span::styled(
+            cell(&truncate(&text, usize::from(area.width))),
+            style,
+        ))),
         area,
     );
 }
 
 fn render_overlays(frame: &mut Frame, state: &AppState, theme: Theme) {
+    // The run builder is a workspace overlay rather than a `Mode`: it stays
+    // visible behind its own text/confirm dialogs so the command under
+    // construction never disappears while an input dialog is open.
+    if let Some(run) = &state.projects.run {
+        projects::render_run(frame, state, theme, run);
+    }
     match state.mode {
         Mode::ConfirmDialog => match &state.dialog {
+            Some(Dialog::Multiline(dialog)) => render_multiline_dialog(frame, theme, dialog),
             Some(Dialog::Text(dialog)) => render_text_dialog(frame, theme, dialog),
             Some(Dialog::Confirm(dialog)) => {
                 render_confirm_dialog(frame, theme, &dialog.title, &dialog.lines);
@@ -564,6 +676,61 @@ fn render_overlays(frame: &mut Frame, state: &AppState, theme: Theme) {
     }
 }
 
+/// Renders the generic multiline dialog. Masked documents render one mask
+/// glyph per character so content never reaches the terminal buffer.
+fn render_multiline_dialog(frame: &mut Frame, theme: Theme, dialog: &MultilineDialog) {
+    let area = centered(
+        frame.area(),
+        frame.area().width.saturating_sub(8).min(80),
+        frame.area().height.saturating_sub(4).min(24),
+    );
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .title(cell(&dialog.title))
+        .border_set(border_set(theme))
+        .borders(Borders::ALL)
+        .border_style(theme.border(true));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let rows = Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).split(inner);
+    // Same viewport model as the note editor: soft-wrap, keep the cursor
+    // visible, and render only the visible window so a long pasted `.env`
+    // never edits blind below the fold.
+    let content_area = rows[0];
+    dialog.editor.note_wrap_width(content_area.width);
+    let visual_rows =
+        super::note_editor::compute_visual_rows(dialog.editor.content(), content_area.width);
+    dialog
+        .editor
+        .ensure_cursor_visible(&visual_rows, content_area.height);
+    let scroll = dialog.editor.scroll_row();
+    let height = usize::from(content_area.height);
+    let mut lines: Vec<Line> = visual_rows
+        .iter()
+        .skip(scroll)
+        .take(height)
+        .map(|row| {
+            let text = dialog.editor.row_text(row);
+            if dialog.masked {
+                Line::from("*".repeat(text.chars().count()))
+            } else {
+                Line::from(cell(text))
+            }
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push(Line::from(""));
+    }
+    frame.render_widget(Paragraph::new(lines), content_area);
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "Ctrl+S / Ctrl+Enter apply · Enter newline · Esc cancel",
+            theme.hint(),
+        ))),
+        rows[1],
+    );
+}
+
 fn render_create_form(frame: &mut Frame, theme: Theme, form: &super::state::CreateForm) {
     let height = u16::try_from(form.entries.len().saturating_add(7)).unwrap_or(u16::MAX);
     let area = centered(
@@ -573,20 +740,21 @@ fn render_create_form(frame: &mut Frame, theme: Theme, form: &super::state::Crea
     );
     frame.render_widget(Clear, area);
     let block = Block::default()
-        .title(format!(" New {} ", cell(&form.template.display_name)))
+        .title(truncate(
+            &format!(" New {} ", cell(&form.template.display_name)),
+            usize::from(area.width.saturating_sub(2)),
+        ))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.accent));
+        .border_style(theme.border(true));
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let mut lines = Vec::with_capacity(form.entries.len() + 5);
     let name_style = if form.focus == super::state::CreateForm::NAME_ROW {
-        Style::default()
-            .fg(theme.accent)
-            .add_modifier(Modifier::BOLD)
+        theme.selection()
     } else {
-        Style::default().fg(theme.text)
+        theme.body()
     };
     lines.push(Line::from(Span::styled(
         format!("Name*      : {}", cell(&form.name)),
@@ -596,75 +764,90 @@ fn render_create_form(frame: &mut Frame, theme: Theme, form: &super::state::Crea
         let required = if entry.required { "*" } else { " " };
         let shown = super::state::display_buffer(&entry.buffer, entry.sensitive);
         let style = if form.focus == index {
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD)
+            theme.selection()
         } else {
-            Style::default().fg(theme.text)
+            theme.body()
         };
         lines.push(Line::from(Span::styled(
-            format!("{:<10}{}: {}", cell(&entry.label), required, cell(&shown)),
+            format!(
+                "{}{}: {}",
+                pad(&cell(&entry.label), 10),
+                required,
+                cell(&shown)
+            ),
             style,
         )));
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "Tab/↓ next · Shift-Tab/↑ prev · Enter submit (on last row) · Esc cancel",
-        Style::default().fg(theme.dim),
+        theme.hint(),
     )));
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn render_reveal(frame: &mut Frame, theme: Theme, reveal: &super::state::RevealState) {
     let body = reveal.body.expose_secret();
-    let line_count = body.lines().count().saturating_add(5);
-    let height = u16::try_from(line_count.min(30)).unwrap_or(u16::MAX);
+    let body_lines: Vec<&str> = body.lines().collect();
+    let wanted = u16::try_from(body_lines.len().saturating_add(5)).unwrap_or(u16::MAX);
     let area = centered(
         frame.area(),
         70,
-        height.min(frame.area().height.saturating_sub(2)),
+        wanted.min(frame.area().height.saturating_sub(2)),
     );
     frame.render_widget(Clear, area);
     let block = Block::default()
-        .title(format!(" Revealed: {} ", cell(&reveal.title)))
+        .title(truncate(
+            &format!(" Revealed: {} ", cell(&reveal.title)),
+            usize::from(area.width.saturating_sub(2)),
+        ))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(theme.danger));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let mut lines: Vec<Line> = body.lines().map(|line| Line::from(cell(line))).collect();
+    let visible = usize::from(inner.height.saturating_sub(2)).max(1);
+    reveal
+        .visible
+        .set(u16::try_from(visible).unwrap_or(u16::MAX));
+    let start = usize::from(reveal.scroll).min(body_lines.len().saturating_sub(visible));
+    let end = (start + visible).min(body_lines.len());
+    let mut lines: Vec<Line> = body_lines[start..end]
+        .iter()
+        .map(|line| Line::from(cell(line)))
+        .collect();
     lines.push(Line::from(""));
+    let range = if body_lines.len() > visible {
+        format!("Lines {}-{} of {} · ", start + 1, end, body_lines.len())
+    } else {
+        String::new()
+    };
     lines.push(Line::from(Span::styled(
-        "This value is visible on screen. Esc clears it · c copy to clipboard.",
-        Style::default().fg(theme.danger),
+        format!("{range}Visible on screen. Esc clears · c copy · j/k scroll."),
+        theme.danger_style(),
     )));
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn render_help(frame: &mut Frame, theme: Theme) {
+    // Grouped so the full key map fits the 80x24 minimum without clipping.
     const KEYS: &[&str] = &[
-        "j / ↓        next credential or field",
-        "k / ↑        previous credential or field",
-        "Enter        open details / focus fields",
-        "Esc          back to list / close overlay",
-        "/            search credentials",
-        ":            command palette (filtered actions)",
-        "[ / ]        previous / next page (PgUp/PgDn)",
-        "n            new credential (template picker + form)",
-        "m            rename credential",
-        "i            edit credential description",
-        "e            edit selected field value (masked)",
-        "x            clear selected field value",
-        "a            add custom field",
-        "l            relabel custom field (template labels immutable)",
-        "r            reveal selected field (explicit confirm)",
-        "c            copy selected field to clipboard",
-        "d            duplicate credential (explicit authorization)",
-        "D / Delete   remove credential (type-the-name confirm)",
-        "R            refresh list",
-        "L            lock and exit",
-        "q            quit",
-        "?            this help",
+        "j/k or arrows   move selection or fields",
+        "g / G           first / last",
+        "Tab / Shift-Tab cycle focus",
+        "Enter           open details / activate",
+        "Esc             back / close one layer",
+        "/               search credentials",
+        ":               command palette",
+        "[ / ]           previous / next page",
+        "n / m / i       new / rename / edit description",
+        "e / x / a / l   edit / clear / add / relabel field",
+        "r / c           reveal / copy field",
+        "d / D           duplicate / remove credential",
+        "N / S           notes / security overview",
+        "1-4             workspace switch",
+        "R / L           refresh / lock and exit",
+        "? / q           this help / quit",
     ];
     let height = u16::try_from(KEYS.len() + 4).unwrap_or(u16::MAX);
     let area = centered(
@@ -677,37 +860,126 @@ fn render_help(frame: &mut Frame, theme: Theme) {
         .title(" Help ")
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.accent));
+        .border_style(theme.border(true));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let mut lines: Vec<Line> = KEYS
         .iter()
         .map(|line| Line::from((*line).to_owned()))
         .collect();
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        "Esc close",
-        Style::default().fg(theme.dim),
-    )));
+    lines.push(Line::from(Span::styled("Esc close", theme.hint())));
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+/// Picks the richest hint that fits `width`, falling back to the compact
+/// variant so a key token is never cut in half by the terminal edge.
+fn fit_keymap_hint(state: &AppState, width: usize) -> &'static str {
+    let full = keymap_hint(state);
+    if display_width(full) <= width {
+        return full;
+    }
+    let compact = compact_keymap_hint(state);
+    if display_width(compact) <= width {
+        return compact;
+    }
+    minimal_keymap_hint(state)
+}
+
+/// Last-resort hint for terminals narrower than the compact key map.
+fn minimal_keymap_hint(state: &AppState) -> &'static str {
+    match state.mode {
+        Mode::Palette => "Up/Down · Enter · Esc",
+        Mode::Search => "Enter apply · Esc clear",
+        Mode::RevealView => "Esc clear · c copy",
+        Mode::Help => "Esc close",
+        Mode::ConfirmDialog => "y confirm · Esc cancel",
+        _ => "? help · Esc back · q quit",
+    }
+}
+
 fn keymap_hint(state: &AppState) -> &'static str {
+    if state.projects.run.is_some() {
+        return "j/k row · Enter edit · a arg · v envs · t timeout · o capture · r run · x pop arg · Esc close";
+    }
+    if state.org.view == View::Projects && state.mode == Mode::Normal {
+        return "Tab pane · j/k move · n new · e edit · m rename · d dup · D del · i import · c compare · v validate · h history · s default · x run · / filter · 4 usage · P back";
+    }
+    if state.org.view == View::Usage && state.mode == Mode::Normal {
+        return "Tab list · j/k move · Enter detail · p/e/s filters · c clear · R refresh · 4 back · Esc back";
+    }
     if state.org.view == View::Security && state.mode == Mode::Normal {
         return "j/k scroll · R refresh · v verify integrity · V verify key · c passphrase · p copy key · s share key · : palette · Esc back · q quit · ? help";
     }
+    if state.org.view == View::Credentials
+        && state.org.pane == Pane::Tree
+        && state.mode == Mode::Normal
+    {
+        return "j/k move · l/h expand · Enter filter · F folder · E descr · B move · X del · n new · : palette · ? help";
+    }
+    if state.org.view == View::Notes && state.mode == Mode::Normal {
+        return "Tab pane · j/k move · n new · e edit · r reveal · c copy · p pin · D del · N back · ? help";
+    }
     match state.mode {
         Mode::Normal => {
-            "j/k move · Enter details · / search · : palette · n new · m rename · d dup · D del · [/] pages · R refresh · L lock · q quit · ? help"
+            "j/k move · g/G first/last · Enter details · Tab focus · / search · : palette · n new · m rename · d dup · D del · [/] pages · R refresh · L lock · q quit · ? help"
         }
         Mode::Details => {
-            "j/k fields · e edit · x clear · a add · l relabel · r reveal · c copy · m rename · i descr · : palette · [/] pages · Esc back"
+            "j/k fields · g/G first/last · e edit · x clear · a add · l relabel · r reveal · c copy · m rename · i descr · : palette · [/] pages · Esc back"
         }
         Mode::Search => "type to filter · Enter apply · Esc clear",
         Mode::Create => "Enter select/submit · Tab next · Esc cancel",
-        Mode::ConfirmDialog => "Enter confirm · Esc cancel",
+        Mode::ConfirmDialog => match state.dialog {
+            Some(Dialog::Confirm(_)) => "y confirm · Esc cancel",
+            Some(Dialog::Text(_)) => "type value · Enter submit · Esc cancel",
+            Some(Dialog::Multiline(_)) => "Ctrl+S apply · Enter newline · Esc cancel",
+            Some(Dialog::NoteEditor(_)) => "Ctrl+S save · Ctrl+P preview · Esc cancel",
+            Some(Dialog::ListPicker(_) | Dialog::TypePicker(_)) => {
+                "j/k move · Enter select · Esc cancel"
+            }
+            None => "Esc cancel",
+        },
         Mode::RevealView => "Esc clear · c copy",
-        Mode::Palette => "type to filter · ↑/↓ move · Enter run · Esc close",
+        Mode::Palette => "type to filter · Up/Down move · Enter run · Esc close",
+        Mode::Help => "Esc close",
+    }
+}
+
+fn compact_keymap_hint(state: &AppState) -> &'static str {
+    if state.projects.run.is_some() {
+        return "j/k row · Enter edit · a arg · r run · Esc close";
+    }
+    if state.org.view == View::Projects && state.mode == Mode::Normal {
+        return "Tab pane · j/k move · n new · e edit · x run · / filter · P back";
+    }
+    if state.org.view == View::Usage && state.mode == Mode::Normal {
+        return "j/k move · Enter detail · p/e/s filter · R refresh · Esc back";
+    }
+    if state.org.view == View::Security && state.mode == Mode::Normal {
+        return "j/k scroll · R refresh · v/V verify · c/p/s key ops · : palette · Esc back";
+    }
+    if state.org.view == View::Credentials
+        && state.org.pane == Pane::Tree
+        && state.mode == Mode::Normal
+    {
+        return "j/k move · l/h expand · Enter filter · F/E/B/X folder · : palette";
+    }
+    if state.org.view == View::Notes && state.mode == Mode::Normal {
+        return "Tab pane · j/k move · n new · e edit · r reveal · D del · N back";
+    }
+    match state.mode {
+        Mode::Normal => {
+            "j/k move · g/G ends · Enter · / search · : palette · D del · q quit · ? help"
+        }
+        Mode::Details => "j/k fields · e edit · x clear · r reveal · c copy · : palette · Esc back",
+        Mode::Search => "type to filter · Enter apply · Esc clear",
+        Mode::Create => "Enter select/submit · Esc cancel",
+        Mode::ConfirmDialog => match state.dialog {
+            Some(Dialog::Confirm(_)) => "y confirm · Esc cancel",
+            Some(Dialog::Text(_)) => "Enter submit · Esc cancel",
+            _ => "Enter select · Esc cancel",
+        },
+        Mode::RevealView => "Esc clear · c copy",
+        Mode::Palette => "type to filter · Up/Down move · Enter run · Esc close",
         Mode::Help => "Esc close",
     }
 }
@@ -723,45 +995,56 @@ fn render_tree(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
         String::new()
     };
     let block = Block::default()
-        .title(cell(&format!(" Folders{filter} ")))
+        .title(cell(&truncate(
+            &format!(" Folders{filter} "),
+            usize::from(area.width.saturating_sub(2)),
+        )))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(if focused { theme.accent } else { theme.dim }));
+        .border_style(theme.border(focused));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if state.org.tree_rows.is_empty() {
         frame.render_widget(
             Paragraph::new(Span::styled(
                 "No folders yet. Use the palette (:) to create one.",
-                Style::default().fg(theme.dim),
+                theme.hint(),
             )),
             inner,
         );
         return;
     }
+    let glyphs = theme.glyphs();
+    let width = usize::from(inner.width);
+    let height = usize::from(inner.height);
+    let start = window_start(state.org.tree_rows.len(), state.org.tree_selected, height);
     let lines: Vec<Line> = state
         .org
         .tree_rows
         .iter()
         .enumerate()
+        .skip(start)
+        .take(height)
         .map(|(index, row)| {
             let marker = if row.has_children {
-                if row.expanded { "▾ " } else { "▸ " }
+                if row.expanded {
+                    glyphs.expanded
+                } else {
+                    glyphs.collapsed
+                }
             } else {
-                "  "
+                glyphs.idle
             };
             let indent = "  ".repeat(row.depth.min(8));
             let text = format!("{indent}{marker}{} ({})", row.name, row.credential_count);
             let style = if index == state.org.tree_selected && focused {
-                Style::default()
-                    .fg(theme.accent)
-                    .add_modifier(Modifier::BOLD)
+                theme.selection()
             } else if index == state.org.tree_selected {
-                Style::default().add_modifier(Modifier::BOLD)
+                theme.heading()
             } else {
                 Style::default()
             };
-            Line::from(Span::styled(cell(&text), style))
+            Line::from(Span::styled(cell(&truncate(&text, width)), style))
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -769,55 +1052,62 @@ fn render_tree(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
 
 /// Renders the secure-note list pane.
 fn render_note_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
-    let focused = state.mode == Mode::Normal;
+    let focused = state.mode == Mode::Normal && state.org.pane != Pane::Details;
     let filter = state
         .org
         .note_credential_filter
         .as_ref()
         .map_or(String::new(), |(_, name)| format!(" · credential: {name}"));
     let block = Block::default()
-        .title(cell(&format!(" Secure notes{filter} ")))
+        .title(cell(&truncate(
+            &format!(" Secure notes{filter} "),
+            usize::from(area.width.saturating_sub(2)),
+        )))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(if focused { theme.accent } else { theme.dim }));
+        .border_style(theme.border(focused));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if state.org.notes.is_empty() {
         frame.render_widget(
             Paragraph::new(Span::styled(
                 "No secure notes. Use the palette (:) to create one.",
-                Style::default().fg(theme.dim),
+                theme.hint(),
             )),
             inner,
         );
         return;
     }
+    let glyphs = theme.glyphs();
+    let width = usize::from(inner.width);
+    let height = usize::from(inner.height);
+    let start = window_start(state.org.notes.len(), state.org.note_selected, height);
     let lines: Vec<Line> = state
         .org
         .notes
         .iter()
         .enumerate()
+        .skip(start)
+        .take(height)
         .map(|(index, note)| {
-            let pin = if note.pinned { "📌 " } else { "" };
+            let pin = if note.pinned { glyphs.pin } else { "" };
             let sensitive = if note.sensitivity == "sensitive" {
-                "🔒 "
+                glyphs.sensitive
             } else {
                 ""
             };
             let attached = if note.credential_id.is_some() {
-                "🔗 "
+                glyphs.linked
             } else {
                 ""
             };
             let text = format!("{pin}{sensitive}{attached}{}", note.title);
             let style = if index == state.org.note_selected {
-                Style::default()
-                    .fg(theme.accent)
-                    .add_modifier(Modifier::BOLD)
+                theme.selection()
             } else {
-                Style::default()
+                theme.body()
             };
-            Line::from(Span::styled(cell(&text), style))
+            Line::from(Span::styled(cell(&truncate(&text, width)), style))
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -826,51 +1116,59 @@ fn render_note_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rec
 /// Renders note metadata in the details pane; content is never rendered
 /// here — only the reveal overlay may show plaintext.
 fn render_note_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let focused = state.org.view == View::Notes && state.org.pane == Pane::Details;
     let block = Block::default()
         .title(cell(" Note details "))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.dim));
+        .border_style(theme.border(focused));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(note) = state.org.selected_note() else {
         frame.render_widget(
-            Paragraph::new(Span::styled(
-                "No note selected.",
-                Style::default().fg(theme.dim),
-            )),
+            Paragraph::new(Span::styled("No note selected.", theme.hint())),
             inner,
         );
         return;
     };
+    let width = usize::from(inner.width);
     let mut lines = vec![
         Line::from(Span::styled(
-            cell(&format!("Title: {}", note.title)),
-            Style::default().add_modifier(Modifier::BOLD),
+            cell(&truncate(&format!("Title: {}", note.title), width)),
+            theme.heading(),
         )),
-        Line::from(cell(&format!("Format: {}", note.format))),
-        Line::from(cell(&format!("Sensitivity: {}", note.sensitivity))),
+        Line::from(cell(&truncate(&format!("Format: {}", note.format), width))),
+        Line::from(cell(&truncate(
+            &format!("Sensitivity: {}", note.sensitivity),
+            width,
+        ))),
         Line::from(cell(&format!(
             "Pinned: {}",
             if note.pinned { "yes" } else { "no" }
         ))),
         Line::from(cell(&format!("Revision: {}", note.revision))),
-        Line::from(cell(&format!(
-            "Credential: {}",
-            note.credential_id.as_deref().unwrap_or("standalone")
+        Line::from(cell(&truncate(
+            &format!(
+                "Credential: {}",
+                note.credential_id.as_deref().unwrap_or("standalone")
+            ),
+            width,
         ))),
-        Line::from(cell(&format!(
-            "Tags: {}",
-            if note.tags.is_empty() {
-                "none".to_owned()
-            } else {
-                note.tags.join(", ")
-            }
+        Line::from(cell(&truncate(
+            &format!(
+                "Tags: {}",
+                if note.tags.is_empty() {
+                    "none".to_owned()
+                } else {
+                    note.tags.join(", ")
+                }
+            ),
+            width,
         ))),
         Line::from(""),
         Line::from(Span::styled(
             "Content is masked. Press 'r' for authorized reveal, 'e' to edit, 'c' to copy.",
-            Style::default().fg(theme.dim),
+            theme.hint(),
         )),
     ];
     lines.truncate(inner.height as usize);
@@ -892,9 +1190,9 @@ fn render_note_editor(frame: &mut Frame, theme: Theme, editor: &super::state::No
     );
     frame.render_widget(Clear, area);
     let dirty = if editor.has_unsaved_changes() {
-        " ●"
+        format!(" {}", theme.glyphs().dirty)
     } else {
-        ""
+        String::new()
     };
     let mode = if editor.is_preview() {
         "preview"
@@ -909,10 +1207,13 @@ fn render_note_editor(frame: &mut Frame, theme: Theme, editor: &super::state::No
         mode
     );
     let block = Block::default()
-        .title(cell(&title))
+        .title(cell(&truncate(
+            &title,
+            usize::from(area.width.saturating_sub(2)),
+        )))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.accent));
+        .border_style(theme.border(true));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height < 2 {
@@ -931,25 +1232,23 @@ fn render_note_editor(frame: &mut Frame, theme: Theme, editor: &super::state::No
     let hint = if editor.discard_armed() {
         Line::from(Span::styled(
             "Unsaved changes — press Esc again to discard; any other key keeps editing.",
-            Style::default()
-                .fg(theme.danger)
-                .add_modifier(Modifier::BOLD),
+            theme.danger_style(),
         ))
     } else if editor.is_preview() {
         Line::from(Span::styled(
-            "Ctrl+P back to edit · ↑/↓/PgUp/PgDn scroll · Ctrl+S save · Esc cancel",
-            Style::default().fg(theme.dim),
+            "Ctrl+P back to edit · j/k/PgUp/PgDn scroll · Ctrl+S save · Esc cancel",
+            theme.hint(),
         ))
     } else {
         let (line, column) = editor.editor.logical_cursor_position();
         Line::from(vec![
             Span::styled(
                 "Ctrl+S save · Esc cancel · Ctrl+Z/Y undo/redo · Ctrl+T format · Ctrl+P preview",
-                Style::default().fg(theme.dim),
+                theme.hint(),
             ),
             Span::styled(
                 format!("  Ln {}, Col {}", line + 1, column + 1),
-                Style::default().fg(theme.accent),
+                theme.title(),
             ),
         ])
     };
@@ -975,7 +1274,7 @@ fn render_editor_surface(
     let height = usize::from(area.height);
     let selection = editor.editor.selection_range();
     let selection_style = Style::default().add_modifier(Modifier::REVERSED);
-    let base_style = Style::default().fg(theme.text);
+    let base_style = theme.body();
 
     let mut lines: Vec<Line> = Vec::with_capacity(height);
     for row in rows.iter().skip(scroll).take(height) {
@@ -1098,17 +1397,15 @@ fn render_markdown_preview(
 
 /// Builds styled logical lines for the Markdown preview.
 fn markdown_lines(source: &str, theme: Theme) -> Vec<Line<'_>> {
-    let base = Style::default().fg(theme.text);
-    let code_style = Style::default().fg(theme.accent);
+    let base = theme.body();
+    let code_style = theme.title();
+    let glyphs = theme.glyphs();
     let mut lines = Vec::new();
     let mut in_fence = false;
     for raw in source.lines() {
         if raw.trim_start().starts_with("```") || raw.trim_start().starts_with("~~~") {
             in_fence = !in_fence;
-            lines.push(Line::from(Span::styled(
-                raw,
-                Style::default().fg(theme.dim),
-            )));
+            lines.push(Line::from(Span::styled(raw, theme.hint())));
             continue;
         }
         if in_fence {
@@ -1120,18 +1417,14 @@ fn markdown_lines(source: &str, theme: Theme) -> Vec<Line<'_>> {
         if let Some(level) = heading_level(trimmed) {
             let content = trimmed[level..].trim_start();
             let mut spans = vec![Span::styled(indent, base)];
-            spans.extend(parse_inline(
-                content,
-                base.fg(theme.accent).add_modifier(Modifier::BOLD),
-                theme,
-            ));
+            spans.extend(parse_inline(content, theme.title(), theme));
             lines.push(Line::from(spans));
             continue;
         }
         if let Some((marker, content)) = list_marker(trimmed) {
             let mut spans = vec![
                 Span::styled(indent, base),
-                Span::styled(marker, Style::default().fg(theme.accent)),
+                Span::styled(marker, theme.title()),
                 Span::styled(" ", base),
             ];
             spans.extend(parse_inline(content, base, theme));
@@ -1141,11 +1434,11 @@ fn markdown_lines(source: &str, theme: Theme) -> Vec<Line<'_>> {
         if let Some(content) = trimmed.strip_prefix("> ") {
             let mut spans = vec![
                 Span::styled(indent, base),
-                Span::styled("▌ ", Style::default().fg(theme.dim)),
+                Span::styled(glyphs.quote, theme.hint()),
             ];
             spans.extend(parse_inline(
                 content,
-                base.fg(theme.dim).add_modifier(Modifier::ITALIC),
+                theme.hint().add_modifier(Modifier::ITALIC),
                 theme,
             ));
             lines.push(Line::from(spans));
@@ -1183,7 +1476,7 @@ fn list_marker(trimmed: &str) -> Option<(&str, &str)> {
 /// Inline emphasis/code parsing. Non-nesting, conservative: unmatched
 /// markers render literally. Code spans win over emphasis inside them.
 fn parse_inline(text: &str, base: Style, theme: Theme) -> Vec<Span<'_>> {
-    let code_style = Style::default().fg(theme.accent);
+    let code_style = theme.title();
     let mut spans = Vec::new();
     let mut rest = text;
     while !rest.is_empty() {
@@ -1272,4 +1565,25 @@ fn parse_italic(text: &str, base: Style) -> Vec<Span<'_>> {
         }
     }
     spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compact_keymap_hint, fit_keymap_hint, keymap_hint};
+    use crate::presentation::tui::components::display_width;
+    use crate::presentation::tui::state::AppState;
+
+    #[test]
+    fn hints_degrade_to_compact_without_cutting_keys() {
+        let state = AppState::new(None);
+        let full = keymap_hint(&state);
+        let compact = compact_keymap_hint(&state);
+        assert_eq!(fit_keymap_hint(&state, 200), full);
+        assert_eq!(fit_keymap_hint(&state, 80), compact);
+        assert!(
+            display_width(compact) <= 80,
+            "compact hint must fit the 80x24 minimum, got {} cells",
+            display_width(compact)
+        );
+    }
 }

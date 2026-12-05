@@ -276,7 +276,7 @@ describe("tag context menu", () => {
     fireEvent.pointerMove(trigger)
     fireEvent.mouseMove(trigger)
     fireEvent.mouseOver(trigger)
-    // The active color carries a ✓ marker, so match the prefix.
+    // The active color carries a Check icon, so match the prefix.
     const clearItem = await screen.findByRole("menuitem", { name: /No color/ }, { timeout: 3000 })
     fireEvent.click(clearItem)
     await waitFor(() =>

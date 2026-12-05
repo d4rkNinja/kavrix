@@ -125,6 +125,7 @@ cargo test --locked
 cargo build --locked --release
 python3 -B scripts/check-module-boundaries.py
 python3 -B scripts/check-docs.py
+python3 -B scripts/check-ui-anti-slop.py
 npm --prefix desktop/frontend ci
 npm --prefix desktop/frontend run typecheck
 npm --prefix desktop/frontend run lint
@@ -192,6 +193,18 @@ For lightweight bounded tasks, use project role profiles pinned to `swe-2-flash-
 ### Interface expansion decision boundary
 
 The product direction includes a future Ratatui TUI and a Tauri/React desktop interface over the same Rust engine. ADR 0007 approves Node/npm and TypeScript only inside `desktop/frontend/` as presentation assets. React remains frontend interface assets only and never a second business engine. ADR 0006 accepts the single-package Tauri desktop onboarding shell; desktop runtime, packaging, production embedded-frontend behavior, and platform support remain evidence-bound and must not be claimed beyond recorded verification.
+
+### Interface design rules
+
+Desktop and TUI presentation changes must follow `docs/design/` (design
+system, desktop/TUI guidelines, typography, spacing, component usage,
+interaction patterns) and `docs/engineering/ui-anti-slop-rules.md`
+(AS-001..AS-020). Use shadcn/ui + Lucide on desktop and the centralized
+Ratatui theme vocabulary in the TUI; never add a second UI library, decorative
+emoji, fabricated counts or security status, placeholder interactions, or
+color-only state. Review every touched screen against
+`docs/engineering/ui-review-checklist.md` and keep the audit inventory in
+`docs/engineering/ui-component-consolidation.md` current.
 
 ### Completion criteria additions
 

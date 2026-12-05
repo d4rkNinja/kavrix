@@ -5,7 +5,6 @@
 //! `kavrix list`, and `kavrix credential list`). They only collect interface
 //! input, invoke the service, map typed errors, and format output.
 
-use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::IsTerminal;
 
@@ -16,8 +15,8 @@ use super::credential::{
     self, confirm_interactive, credential_error, details_for, details_json, details_text, explicit,
     field_updates_from_json, field_value_from_frame, field_value_from_json, flag, has_arg,
     json_outcome, json_requested, name_reference, parse_field_type, primary_secret_key, reveal,
-    status_json, summary_json, summary_text, template_values_from_json, text_outcome, unlock,
-    unlocked_service,
+    status_json, structured_reference, summary_json, summary_text, template_values_from_json,
+    text_outcome, unlock, unlocked_service,
 };
 use crate::core::context::AppContext;
 use crate::core::contracts::{CommandInvocation, CommandOutcome};
@@ -25,15 +24,15 @@ use crate::core::errors::AppError;
 use crate::modules::credential::domain::{
     CredentialSort, MaskedUpdate, SortDirection, TagMatch, ValidationConstraints,
 };
+use crate::modules::credential::history::{
+    HistoryListRequest, HistoryRestoreRequest, HistoryVersionMetadata, HistoryVersionRequest,
+};
 use crate::modules::credential::service::{
     AddFieldRequest, CopyFieldRequest, CreateCredentialRequest, CredentialReference,
-    CredentialService, CredentialTemplateDetail, CustomFieldInput, DuplicateCredentialRequest,
-    ListCredentialsRequest, RemoveCredentialRequest, RemoveFieldRequest, RenameCredentialRequest,
-    TemplateDraftRequest, TemplateValueInput, UpdateCredentialRequest,
-    UpdateCustomFieldLabelRequest, UpdateFieldRequest,
+    CredentialTemplateDetail, CustomFieldInput, DuplicateCredentialRequest, ListCredentialsRequest,
+    RemoveCredentialRequest, RemoveFieldRequest, RenameCredentialRequest, TemplateDraftRequest,
+    TemplateValueInput, UpdateCredentialRequest, UpdateCustomFieldLabelRequest, UpdateFieldRequest,
 };
-use crate::security::secrets::SecretString;
-
 const KNOWN_DEFINITION_KEYS: &[&str] = &[
     "templateId",
     "template",
@@ -80,6 +79,7 @@ pub(crate) fn run_list(
     let page = service
         .list_credentials(&ListCredentialsRequest {
             vault_id: vault_opt(matches),
+            case_sensitive: flag(matches, "case-sensitive"),
             query,
             template_id,
             tags: if has_arg(matches, "tag") {
@@ -116,8 +116,8 @@ pub(crate) fn run_list(
             limit,
         })
         .map_err(credential_error)?;
-    let _ = flag(matches, "ignore-case");
-    let _ = flag(matches, "case-sensitive");
+    // Case-insensitive matching is the default, so --ignore-case needs no
+    // extra handling; --case-sensitive is carried into the list request.
     if json_requested(matches, invocation.json_requested()) {
         json_outcome(&json!({
             "items": page.items.iter().map(summary_json).collect::<Vec<_>>(),
@@ -269,6 +269,7 @@ pub(crate) fn run_view(
     let page = service
         .list_credentials(&ListCredentialsRequest {
             vault_id: vault_opt(matches),
+            case_sensitive: false,
             query: None,
             template_id: None,
             tags: if has_arg(matches, "tag") {
@@ -1357,6 +1358,160 @@ pub(crate) fn run_template_unsupported(
     Ok(CommandOutcome::silent())
 }
 
-// Keep imports honest: helpers referenced only by leaf folders stay visible.
-#[allow(dead_code)]
-fn _unused(_: VecDeque<SecretString>, _: &CredentialService) {}
+/// `kavrix item history list`.
+pub(crate) fn run_history_list(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let reference = structured_reference(matches)?;
+    let limit = match explicit(matches, "limit") {
+        Some(raw) => raw
+            .parse::<usize>()
+            .map_err(|_| usage("--limit must be a positive number"))?,
+        None => 50,
+    };
+    let service = unlocked_service(matches, context)?;
+    let (entries, total) = service
+        .history_list(&HistoryListRequest {
+            vault_id: vault_opt(matches),
+            reference,
+            offset: 0,
+            limit,
+        })
+        .map_err(credential_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&json!({
+            "items": entries.iter().map(history_json).collect::<Vec<_>>(),
+            "total": total,
+        }))
+    } else {
+        Ok(text_outcome(history_list_text(&entries, total)))
+    }
+}
+
+/// `kavrix item history show`.
+pub(crate) fn run_history_show(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let reference = structured_reference(matches)?;
+    let version_id = positional(matches, &["version"])
+        .ok_or_else(|| usage("a history version id is required"))?
+        .to_owned();
+    let service = unlocked_service(matches, context)?;
+    let entry = service
+        .history_get_metadata(&HistoryVersionRequest {
+            vault_id: vault_opt(matches),
+            reference,
+            version_id,
+        })
+        .map_err(credential_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&history_json(&entry))
+    } else {
+        Ok(text_outcome(history_entry_text(&entry)))
+    }
+}
+
+/// `kavrix item history restore`.
+pub(crate) fn run_history_restore(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let reference = structured_reference(matches)?;
+    let version_id = positional(matches, &["version"])
+        .ok_or_else(|| usage("a history version id is required"))?
+        .to_owned();
+    let mut confirmed = flag(matches, "yes");
+    if !confirmed {
+        confirmed = confirm_interactive("Restore this history version as a new revision?")?;
+    }
+    if !confirmed {
+        return Err(AppError::new(
+            crate::core::errors::ErrorCode::ConfirmationRequired,
+            "restore was declined",
+        ));
+    }
+    let service = unlocked_service(matches, context)?;
+    // Restoration is an optimistic-concurrency mutation: the adapter reads
+    // the current revision as its precondition, exactly like rename/remove.
+    let details = details_for(&service, matches, &reference)?;
+    let receipt = service
+        .history_restore(&HistoryRestoreRequest {
+            vault_id: vault_opt(matches),
+            reference,
+            version_id: version_id.clone(),
+            expected_revision: details.revision,
+            confirmed: true,
+        })
+        .map_err(credential_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&json!({
+            "id": receipt.credential_id,
+            "revision": receipt.credential_revision,
+            "vaultRevision": receipt.vault_revision,
+        }))
+    } else {
+        Ok(text_outcome(format!(
+            "Restored {} as revision {}.\n",
+            crate::presentation::terminal::sanitize_control_text(&version_id),
+            receipt.credential_revision
+        )))
+    }
+}
+
+fn history_json(entry: &HistoryVersionMetadata) -> serde_json::Value {
+    json!({
+        "versionId": entry.version_id,
+        "credentialId": entry.credential_id,
+        "vaultId": entry.vault_id,
+        "sourceRevision": entry.source_revision,
+        "createdAt": entry.created_at,
+        "changeCategory": entry.change_category,
+        "changeSummary": entry.change_summary,
+        "changedFields": entry.changed_fields,
+        "restoredFromVersion": entry.restored_from_version,
+        "historicalSchemaVersion": entry.historical_schema_version,
+        "restorable": entry.restorable,
+        "metadataOnly": entry.metadata_only,
+    })
+}
+
+fn history_list_text(entries: &[HistoryVersionMetadata], total: usize) -> String {
+    if entries.is_empty() {
+        return "No history versions.\n".to_owned();
+    }
+    let mut output = format!("History versions ({total} total):\n");
+    for entry in entries {
+        let _ = writeln!(output, "{}", history_entry_text(entry).trim_end());
+    }
+    output
+}
+
+fn history_entry_text(entry: &HistoryVersionMetadata) -> String {
+    let mut output = format!(
+        "{}  revision {}  {}  {}{}\n",
+        crate::presentation::terminal::sanitize_control_text(&entry.version_id),
+        entry.source_revision,
+        crate::presentation::terminal::sanitize_control_text(&entry.created_at),
+        crate::presentation::terminal::sanitize_control_text(&entry.change_summary),
+        if entry.restorable {
+            ""
+        } else if entry.metadata_only {
+            " [metadata only]"
+        } else {
+            " [not restorable]"
+        }
+    );
+    if !entry.changed_fields.is_empty() {
+        let _ = writeln!(
+            output,
+            "  changed fields: {}",
+            crate::presentation::terminal::sanitize_control_text(&entry.changed_fields.join(", "))
+        );
+    }
+    output
+}

@@ -2,19 +2,12 @@
 //! structured item payload. Types in this module never carry plaintext secret
 //! values in redacted detail projections.
 
-#![allow(dead_code)] // Shared crate-visible service/API surface is consumed by interface adapters in later composition tasks.
 use crate::security::secrets::SecretString;
 
-/// Maximum credentials in one vault payload projection.
-pub(crate) const MAX_CREDENTIALS: usize = 10_000;
 /// Maximum fields on one credential.
 pub(crate) const MAX_CREDENTIAL_FIELDS: usize = 100;
 /// Maximum tags on one credential.
 pub(crate) const MAX_CREDENTIAL_TAGS: usize = 100;
-/// Maximum bytes for one text-like field value.
-pub(crate) const MAX_FIELD_TEXT_BYTES: usize = 1_048_576;
-/// Maximum elements in a multi-value field.
-pub(crate) const MAX_FIELD_ELEMENTS: usize = 1_000;
 /// Maximum credentials returned by one list page.
 pub(crate) const MAX_LIST_LIMIT: usize = 100;
 

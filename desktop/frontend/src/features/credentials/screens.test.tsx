@@ -18,6 +18,7 @@ import { SensitiveValue } from "./components/SensitiveValue"
 import { CredentialFieldRenderer } from "./components/CredentialFieldRenderer"
 import { CredentialEditor } from "./components/CredentialEditor"
 import { CredentialDetailsPane } from "./components/CredentialDetailsPane"
+import { CredentialList } from "./components/CredentialList"
 import { CustomFieldBuilder, createCustomFieldDraft, type CustomFieldDraft } from "./components/CustomFieldBuilder"
 
 beforeAll(() => {
@@ -129,6 +130,22 @@ describe("credentials screens", () => {
     expect(screen.getByText("web")).toBeInTheDocument()
   })
 
+  it("offers the create action from the empty credential list", async () => {
+    const user = userEvent.setup()
+    const onCreate = vi.fn()
+    render(
+      <CredentialList
+        items={[]}
+        loading={false}
+        onSelect={() => {}}
+        onCreate={onCreate}
+      />,
+    )
+    expect(screen.getByText("No credentials")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "New credential" }))
+    expect(onCreate).toHaveBeenCalledTimes(1)
+  })
+
   it("SensitiveValue renders masked value with reveal and copy actions", () => {
     render(
       <SensitiveValue
@@ -155,7 +172,7 @@ describe("credentials screens", () => {
       />,
     )
     await user.click(screen.getByTitle("Reveal value"))
-    await user.click(screen.getByRole("button", { name: "Confirm" }))
+    await user.click(screen.getByRole("button", { name: "Reveal value" }))
     await waitFor(() => expect(screen.getByText("(empty)")).toBeInTheDocument())
     expect(screen.queryByText("undefined")).not.toBeInTheDocument()
     expect(revealField).toHaveBeenCalledWith({
@@ -186,7 +203,7 @@ describe("credentials screens", () => {
       />,
     )
     await user.click(screen.getByTitle(/Copy to clipboard/))
-    await user.click(screen.getByRole("button", { name: "Confirm" }))
+    await user.click(screen.getByRole("button", { name: "Copy value" }))
     await waitFor(() =>
       expect(screen.getByText("Empty fields cannot be copied.")).toBeInTheDocument(),
     )
@@ -316,21 +333,14 @@ describe("credentials screens", () => {
     expect(screen.getByText(/not syntactically valid/)).toBeInTheDocument()
   })
 
-  it("CredentialTemplatesScreen surfaces typed unsupported lifecycle outcomes", async () => {
-    const user = userEvent.setup()
-    const templateCreate = vi.fn(async () => {
-      throw new CredentialServiceError({
-        category: "unsupported",
-        code: "UNSUPPORTED_TEMPLATE_PERSISTENCE",
-        message: "unsupported",
-      })
-    })
+  it("CredentialTemplatesScreen presents built-in templates as read-only instead of dead actions", async () => {
+    const templateCreate = vi.fn()
     render(<CredentialTemplatesScreen service={makeService({ templateCreate })} />)
-    await user.click(screen.getByRole("button", { name: "New template" }))
-    await waitFor(() =>
-      expect(screen.getByText(/not supported by this engine yet/)).toBeInTheDocument(),
-    )
-    expect(templateCreate).toHaveBeenCalledTimes(1)
+    expect(
+      await screen.findByText(/Built-in templates are read-only in this engine/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "New template" })).not.toBeInTheDocument()
+    expect(templateCreate).not.toHaveBeenCalled()
   })
   it("CredentialEditor edits sensitive values by explicit replacement without preloading plaintext", async () => {
     const user = userEvent.setup()

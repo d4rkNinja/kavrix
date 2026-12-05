@@ -708,7 +708,7 @@ pub(crate) fn verify_and_open_vault(
     let payload_value: Value = serde_json::from_slice(payload_plaintext.expose_secret())
         .map_err(|_| DatabaseCryptoError::Malformed)?;
     let payload_version = payload_value.get("version").and_then(Value::as_u64);
-    if !matches!(payload_version, Some(1..=3))
+    if !matches!(payload_version, Some(1..=4))
         || payload_value.get("vaultId").and_then(Value::as_str) != Some(vault.id.as_str())
     {
         return Err(DatabaseCryptoError::Authentication);

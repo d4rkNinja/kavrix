@@ -1766,3 +1766,1237 @@ fn credential_field_edit_label_relabels_custom_fields_and_fails_closed() {
         assert_output_has_no_canaries(output, &canaries);
     }
 }
+
+fn run_protected(config_dir: &Path, master: &str, extra_frames: &[&str], args: &[&str]) -> Output {
+    run_protected_with_env(config_dir, master, extra_frames, args, &[])
+}
+
+fn run_protected_with_env(
+    config_dir: &Path,
+    master: &str,
+    extra_frames: &[&str],
+    args: &[&str],
+    environment: &[(&str, &str)],
+) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_kavrix"));
+    let separator = args
+        .iter()
+        .position(|argument| *argument == "--")
+        .unwrap_or(args.len());
+    command
+        .args(&args[..separator])
+        .arg("--passphrase-stdin")
+        .arg("--config-dir")
+        .arg(config_dir)
+        .arg("--json")
+        .args(&args[separator..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, value) in environment {
+        command.env(key, value);
+    }
+    let mut child = command.spawn().expect("spawn protected kavrix command");
+    let mut input = format!("{master}\n");
+    for frame in extra_frames {
+        input.push_str(frame);
+        input.push('\n');
+    }
+    child
+        .stdin
+        .as_mut()
+        .expect("protected command stdin")
+        .write_all(input.as_bytes())
+        .expect("write protected frames");
+    drop(child.stdin.take());
+    child
+        .wait_with_output()
+        .expect("wait for protected command")
+}
+
+fn json_value(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+        panic!(
+            "expected JSON on stdout, got:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+fn json_success(output: &Output) -> serde_json::Value {
+    assert!(
+        output.status.success(),
+        "command failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    json_value(output)
+}
+
+fn json_error(output: &Output) -> serde_json::Value {
+    assert!(
+        !output.status.success(),
+        "command unexpectedly succeeded: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value = json_value(output);
+    assert!(
+        value.get("error").is_some(),
+        "expected a stable error envelope, got {value}"
+    );
+    value
+}
+
+fn init_blackbox_vault(dir: &TestDir, master: &str, recovery: &str) -> PathBuf {
+    let artifact_dir = dir.path().join("artifacts");
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&artifact_dir).expect("create artifact directory");
+    let output = InitChild::spawn(
+        &artifact_dir,
+        &config_dir,
+        "default",
+        framed_input(master, recovery).as_bytes(),
+    )
+    .wait_with_output();
+    assert!(
+        output.status.success(),
+        "vault initialization failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    config_dir
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // One end-to-end scenario; splitting would duplicate vault setup.
+fn project_environment_execution_and_usage_round_trip_redacts_and_persists() {
+    let _serial = blackbox_serial();
+    let dir = TestDir::new();
+    let artifact_dir = dir.path().join("artifacts");
+    let config_dir = dir.path().join("config");
+    std::fs::create_dir_all(&artifact_dir).expect("create artifact directory");
+    let master = "blackbox-project-master-passphrase";
+    let recovery = "blackbox-project-recovery-passphrase";
+    let init = InitChild::spawn(
+        &artifact_dir,
+        &config_dir,
+        "default",
+        framed_input(master, recovery).as_bytes(),
+    );
+    let init_output = init.wait_with_output();
+    assert!(init_output.status.success());
+
+    let secret = "project-reference-secret-canary";
+    let credential = run_protected(
+        &config_dir,
+        master,
+        &[secret],
+        &["add", "Reference API", "--value-stdin"],
+    );
+    assert!(
+        credential.status.success(),
+        "credential stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&credential.stdout),
+        String::from_utf8_lossy(&credential.stderr)
+    );
+    let credential_json: serde_json::Value =
+        serde_json::from_slice(&credential.stdout).expect("credential receipt JSON");
+    let credential_id = credential_json["id"]
+        .as_str()
+        .expect("credential id")
+        .to_owned();
+
+    let project = run_protected(&config_dir, master, &[], &["project", "create", "Demo"]);
+    assert!(
+        project.status.success(),
+        "project create: {}",
+        String::from_utf8_lossy(&project.stdout)
+    );
+    let project_json: serde_json::Value =
+        serde_json::from_slice(&project.stdout).expect("project receipt JSON");
+    let project_id = project_json["projectId"]
+        .as_str()
+        .expect("project id")
+        .to_owned();
+
+    let environment = run_protected(&config_dir, master, &[], &["env", "create", "Demo", "dev"]);
+    assert!(
+        environment.status.success(),
+        "env create: {}",
+        String::from_utf8_lossy(&environment.stdout)
+    );
+    let variable = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "dev",
+            "API_TOKEN",
+            "--credential-id",
+            &credential_id,
+            "--field-key",
+            "value",
+            "--required",
+        ],
+    );
+    assert!(
+        variable.status.success(),
+        "variable add: {}",
+        String::from_utf8_lossy(&variable.stdout)
+    );
+
+    let denied = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "--project",
+            "Demo",
+            "--environment",
+            "dev",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf \"$API_TOKEN\"",
+        ],
+    );
+    assert!(
+        !denied.status.success(),
+        "confirm-policy reference must fail closed without --confirm"
+    );
+    assert!(String::from_utf8_lossy(&denied.stdout).contains("Explicit confirmation"));
+
+    let run = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "--project",
+            "Demo",
+            "--environment",
+            "dev",
+            "--confirm",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf \"$API_TOKEN\"",
+        ],
+    );
+    assert!(
+        run.status.success(),
+        "run stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let run_json: serde_json::Value = serde_json::from_slice(&run.stdout).expect("run JSON");
+    assert_eq!(run_json["status"].as_str(), Some("completed"));
+    assert_eq!(run_json["exitCode"].as_i64(), Some(0));
+    assert_eq!(run_json["stdout"].as_str(), Some("[REDACTED]"));
+    let execution_id = run_json["executionId"]
+        .as_str()
+        .expect("execution id")
+        .to_owned();
+
+    let usage = run_protected(&config_dir, master, &[], &["usage", "list", "--executions"]);
+    assert!(usage.status.success());
+    let usage_json: serde_json::Value = serde_json::from_slice(&usage.stdout).expect("usage JSON");
+    let execution = usage_json["items"]
+        .as_array()
+        .expect("execution rows")
+        .iter()
+        .find(|row| row["id"].as_str() == Some(execution_id.as_str()))
+        .expect("new execution row");
+    assert_eq!(execution["status"].as_str(), Some("completed"));
+    assert_eq!(execution["exitCode"].as_i64(), Some(0));
+
+    let show = run_protected(&config_dir, master, &[], &["usage", "show", &execution_id]);
+    assert!(show.status.success());
+    let show_json: serde_json::Value =
+        serde_json::from_slice(&show.stdout).expect("usage detail JSON");
+    assert!(show_json["timeline"].as_array().expect("timeline").len() >= 3);
+    assert_eq!(
+        show_json["execution"]["deliveredVariableCount"].as_u64(),
+        Some(1)
+    );
+
+    let remove_project = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "remove", "Demo", "--confirm-name", "Demo"],
+    );
+    assert!(
+        !remove_project.status.success(),
+        "used project history must not be silently destroyed"
+    );
+    let list = run_protected(&config_dir, master, &[], &["project", "list"]);
+    assert!(list.status.success());
+    assert!(String::from_utf8_lossy(&list.stdout).contains(&project_id));
+
+    let stdout_text = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        !stdout_text.contains(secret),
+        "run output leaked the referenced secret"
+    );
+    let mut leaks = Vec::new();
+    scan_files(dir.path(), &[secret], &mut leaks);
+    assert!(
+        leaks.is_empty(),
+        "plaintext referenced secret leaked to storage: {leaks:?}"
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn project_environment_lifecycle_dotenv_history_and_canaries() {
+    let _serial = blackbox_serial();
+    let dir = TestDir::new();
+    let master = "blackbox-env-master-passphrase";
+    let recovery = "blackbox-env-recovery-passphrase";
+    let config_dir = init_blackbox_vault(&dir, master, recovery);
+
+    let alpha = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "project",
+            "create",
+            "Alpha",
+            "--description",
+            "first project",
+        ],
+    ));
+    let alpha_id = alpha["projectId"].as_str().expect("alpha id").to_owned();
+    let beta = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "create", "Beta"],
+    ));
+    let beta_id = beta["projectId"].as_str().expect("beta id").to_owned();
+
+    let list = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "list"],
+    ));
+    assert_eq!(list["total"].as_u64(), Some(2));
+    let show = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "show", "Alpha"],
+    ));
+    assert_eq!(show["project"]["id"].as_str(), Some(alpha_id.as_str()));
+
+    let renamed = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "rename", "Alpha", "Gamma"],
+    ));
+    assert_eq!(renamed["projectId"].as_str(), Some(alpha_id.as_str()));
+    let removed = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "remove", "Beta", "--confirm-name", "Beta"],
+    ));
+    assert_eq!(removed["projectId"].as_str(), Some(beta_id.as_str()));
+
+    let duplicate_project = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "create", "Gamma"],
+    ));
+    assert_eq!(
+        duplicate_project["error"]["code"].as_str(),
+        Some("USAGE_ERROR")
+    );
+
+    // Dynamic environment names are arbitrary user text, not a fixed list.
+    let created = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "create", "Gamma", "customer-demo"],
+    ));
+    let environment_id = created["environmentId"]
+        .as_str()
+        .expect("environment id")
+        .to_owned();
+    let duplicate_environment = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "create", "Gamma", "Customer-Demo"],
+    ));
+    assert_eq!(
+        duplicate_environment["error"]["code"].as_str(),
+        Some("USAGE_ERROR")
+    );
+
+    // Direct, multiline, and explicitly empty values are stored but never echoed.
+    let multiline = "line-one\nline-two";
+    let direct_canary = "environment-direct-value-canary";
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Gamma",
+            "customer-demo",
+            "MULTILINE",
+            "--value",
+            multiline,
+            "--non-sensitive",
+        ],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Gamma",
+            "customer-demo",
+            "EMPTY",
+            "--value",
+            "",
+        ],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Gamma",
+            "customer-demo",
+            "PLAIN",
+            "--value",
+            direct_canary,
+        ],
+    ));
+
+    let shown_output = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "show", "Gamma", "customer-demo"],
+    );
+    let shown = json_success(&shown_output);
+    let variables = shown["variables"].as_array().expect("variables");
+    assert_eq!(variables.len(), 3);
+    assert_eq!(
+        variables
+            .iter()
+            .find(|variable| variable["name"] == "MULTILINE")
+            .expect("multiline row")["sourceKind"]
+            .as_str(),
+        Some("direct")
+    );
+    assert!(
+        variables
+            .iter()
+            .find(|variable| variable["name"] == "EMPTY")
+            .expect("empty row")["empty"]
+            .as_bool()
+            .expect("empty flag")
+    );
+    assert_output_has_no_canaries(&shown_output, &[direct_canary, multiline]);
+
+    let variable_list = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "show", "Gamma", "customer-demo", "--variables"],
+    ));
+    assert_eq!(variable_list["total"].as_u64(), Some(3));
+    let history = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "show", "Gamma", "customer-demo", "--history"],
+    ));
+    let history_entries = history["revisionHistory"]
+        .as_array()
+        .expect("revision history");
+    assert!(history_entries.len() >= 4);
+    assert!(
+        history_entries
+            .iter()
+            .any(|entry| entry.as_str().is_some_and(|text| text.contains("created")))
+    );
+
+    // Credential references resolve stable identities and reject broken ones.
+    let credential_canary = "environment-credential-canary";
+    let credential = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[credential_canary],
+        &["add", "Reference API", "--value-stdin"],
+    ));
+    let credential_id = credential["id"].as_str().expect("credential id").to_owned();
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Gamma",
+            "customer-demo",
+            "API_TOKEN",
+            "--credential-id",
+            &credential_id,
+            "--field-key",
+            "value",
+            "--required",
+        ],
+    ));
+    let broken_reference = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Gamma",
+            "customer-demo",
+            "BROKEN",
+            "--credential-id",
+            &credential_id,
+            "--field-key",
+            "missing-field",
+        ],
+    ));
+    assert_eq!(
+        broken_reference["error"]["code"].as_str(),
+        Some("CREDENTIAL_MISSING")
+    );
+
+    let validation = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "validate", "Gamma", "customer-demo", "--strict"],
+    ));
+    assert_eq!(validation["valid"].as_bool(), Some(true));
+
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "clone", "Gamma", "customer-demo", "staging"],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Gamma",
+            "staging",
+            "STAGING_ONLY",
+            "--value",
+            "staging-direct-value",
+        ],
+    ));
+    let comparison = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "compare", "Gamma", "customer-demo", "staging"],
+    ));
+    assert!(comparison["differences"].as_u64().unwrap_or(0) >= 1);
+    assert!(
+        comparison["entries"]
+            .as_array()
+            .expect("comparison entries")
+            .iter()
+            .any(|entry| entry["variableName"] == "STAGING_ONLY")
+    );
+
+    // Strict dotenv import with preview, conflict strategies, and interpolation rejection.
+    let dotenv_path = dir.path().join("reviewed.env");
+    std::fs::write(
+        &dotenv_path,
+        b"# reviewed non-secret fixture\nFROM_FILE=file-value\nMULTILINE_FILE=\"first\\nsecond\"\nEMPTY_FILE=\n",
+    )
+    .expect("write dotenv fixture");
+    let dotenv_text = dotenv_path.to_str().expect("utf8 dotenv path").to_owned();
+    let preview = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "import",
+            "Gamma",
+            "customer-demo",
+            &dotenv_text,
+            "--dry-run",
+        ],
+    ));
+    assert_eq!(preview["valid"].as_bool(), Some(true));
+    assert!(
+        preview["variables"]
+            .as_array()
+            .expect("preview variables")
+            .iter()
+            .any(|variable| variable["name"] == "FROM_FILE" && variable["action"] == "add")
+    );
+
+    let imported = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "import", "Gamma", "customer-demo", &dotenv_text],
+    ));
+    assert_eq!(imported["added"].as_u64(), Some(3));
+    let rejected = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "import", "Gamma", "customer-demo", &dotenv_text],
+    ));
+    assert_eq!(
+        rejected["error"]["code"].as_str(),
+        Some("REVISION_CONFLICT")
+    );
+    let skipped = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "import",
+            "Gamma",
+            "customer-demo",
+            &dotenv_text,
+            "--on-conflict",
+            "skip",
+        ],
+    ));
+    assert_eq!(skipped["skipped"].as_u64(), Some(3));
+    let replaced = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "import",
+            "Gamma",
+            "customer-demo",
+            &dotenv_text,
+            "--on-conflict",
+            "replace",
+        ],
+    ));
+    assert_eq!(replaced["updated"].as_u64(), Some(3));
+
+    let interpolation_path = dir.path().join("interpolation.env");
+    std::fs::write(&interpolation_path, b"EXPANDED=${FROM_FILE}\n")
+        .expect("write interpolation fixture");
+    let interpolation_text = interpolation_path
+        .to_str()
+        .expect("utf8 interpolation path")
+        .to_owned();
+    let rejected_preview = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "import",
+            "Gamma",
+            "customer-demo",
+            &interpolation_text,
+            "--dry-run",
+        ],
+    ));
+    assert_eq!(rejected_preview["valid"].as_bool(), Some(false));
+    let rejected_apply = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "import",
+            "Gamma",
+            "customer-demo",
+            &interpolation_text,
+        ],
+    ));
+    assert_eq!(
+        rejected_apply["error"]["code"].as_str(),
+        Some("USAGE_ERROR")
+    );
+
+    // Existing rename/remove routes keep working.
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "rename", "Gamma", "staging", "--name", "archive"],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "remove",
+            "Gamma",
+            "archive",
+            "--confirm-name",
+            "archive",
+        ],
+    ));
+    let environments = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "list", "Gamma"],
+    ));
+    assert_eq!(environments["total"].as_u64(), Some(1));
+    assert_eq!(
+        environments["items"][0]["id"].as_str(),
+        Some(environment_id.as_str())
+    );
+
+    let canaries = [
+        master,
+        recovery,
+        direct_canary,
+        credential_canary,
+        multiline,
+    ];
+    let mut leaks = Vec::new();
+    scan_files(dir.path(), &canaries, &mut leaks);
+    assert!(leaks.is_empty(), "plaintext canary leaks: {leaks:?}");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn managed_execution_injects_environments_and_propagates_outcomes() {
+    let _serial = blackbox_serial();
+    let dir = TestDir::new();
+    let master = "blackbox-run-master-passphrase";
+    let recovery = "blackbox-run-recovery-passphrase";
+    let config_dir = init_blackbox_vault(&dir, master, recovery);
+
+    let direct_canary = "execution-direct-value-canary";
+    let reference_canary = "execution-reference-value-canary";
+
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "create", "Demo"],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "create", "Demo", "dev"],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "create", "Demo", "staging"],
+    ));
+    let credential = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[reference_canary],
+        &["add", "Execution Reference", "--value-stdin"],
+    ));
+    let credential_id = credential["id"].as_str().expect("credential id").to_owned();
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "dev",
+            "DIRECT_VALUE",
+            "--value",
+            direct_canary,
+        ],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "dev",
+            "REFERENCE",
+            "--credential-id",
+            &credential_id,
+            "--field-key",
+            "value",
+        ],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "dev",
+            "DUPLICATE",
+            "--value",
+            "one",
+        ],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "staging",
+            "DUPLICATE",
+            "--value",
+            "two",
+        ],
+    ));
+
+    // Dry run shares the resolver: it enforces confirmation policy and prints
+    // counts and source kinds only.
+    let denied_preview = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--dry-run",
+            "--",
+            "/bin/sh",
+            "-c",
+            "true",
+        ],
+    ));
+    assert_eq!(
+        denied_preview["error"]["code"].as_str(),
+        Some("CONFIRMATION_REQUIRED")
+    );
+
+    let dry_output = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--dry-run",
+            "--confirm",
+            "--",
+            "/bin/sh",
+            "-c",
+            "true",
+        ],
+    );
+    let dry = json_success(&dry_output);
+    assert_eq!(dry["dryRun"].as_bool(), Some(true));
+    assert_eq!(dry["authorizedVariableCount"].as_u64(), Some(3));
+    assert_eq!(dry["deliveredVariableCount"].as_u64(), Some(0));
+    assert_eq!(dry["sourceKinds"]["direct"].as_u64(), Some(2));
+    assert_eq!(dry["sourceKinds"]["credentialReference"].as_u64(), Some(1));
+    assert_eq!(dry["credentialReferenceCount"].as_u64(), Some(1));
+    assert_eq!(dry["resolvedExecutable"].as_str(), Some("/bin/sh"));
+    assert_output_has_no_canaries(&dry_output, &[direct_canary, reference_canary]);
+
+    // The human dry-run projection covers the `-v`, `--env` alias, and text path.
+    let config_text = config_dir.to_str().expect("utf8 config path").to_owned();
+    let vault_id = dry["vaultId"].as_str().expect("vault id").to_owned();
+    let dry_text = run_with_frames(
+        &[
+            "run",
+            "--passphrase-stdin",
+            "--config-dir",
+            &config_text,
+            "-v",
+            &vault_id,
+            "-p",
+            "Demo",
+            "--env",
+            "dev",
+            "--dry-run",
+            "--confirm",
+            "--",
+            "/bin/sh",
+            "-c",
+            "true",
+        ],
+        format!("{master}\n").as_bytes(),
+    );
+    assert!(
+        dry_text.status.success(),
+        "text dry run failed: {}",
+        String::from_utf8_lossy(&dry_text.stderr)
+    );
+    let dry_text_stdout = String::from_utf8_lossy(&dry_text.stdout);
+    assert!(dry_text_stdout.contains("Dry run"));
+    assert!(dry_text_stdout.contains("source kinds: credentialReference=1, direct=2"));
+    assert!(!dry_text_stdout.contains(direct_canary));
+
+    // A dry run never writes usage records.
+    let usage_before = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions"],
+    ));
+    assert_eq!(usage_before["total"].as_u64(), Some(0));
+
+    // Duplicate effective names across layered environments fail closed.
+    let duplicate_layers = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "-e",
+            "staging",
+            "--confirm",
+            "--",
+            "/bin/sh",
+            "-c",
+            "true",
+        ],
+    ));
+    assert_eq!(
+        duplicate_layers["error"]["code"].as_str(),
+        Some("REVISION_CONFLICT")
+    );
+
+    // Agent authorization is not implemented and must not be faked.
+    let agent = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--agent",
+            "agent-demo",
+            "--",
+            "/bin/sh",
+            "-c",
+            "true",
+        ],
+    ));
+    assert_eq!(agent["error"]["code"].as_str(), Some("USAGE_ERROR"));
+    assert!(
+        agent["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("agent"))
+    );
+
+    // A confirmation-policy reference is denied without explicit confirmation
+    // and no execution record is created for the denied attempt.
+    let denied = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf %s \"$REFERENCE\"",
+        ],
+    ));
+    assert_eq!(
+        denied["error"]["code"].as_str(),
+        Some("CONFIRMATION_REQUIRED")
+    );
+    let usage_after_denial = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions"],
+    ));
+    assert_eq!(usage_after_denial["total"].as_u64(), Some(0));
+
+    // The child receives the resolved variables, a minimal base environment,
+    // and nothing from the invoking process environment.
+    let injected = run_protected_with_env(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf '%s|%s|%s' \"$DIRECT_VALUE\" \"$REFERENCE\" \"${KAVRIX_PARENT_MARKER-unset}\"",
+        ],
+        &[("KAVRIX_PARENT_MARKER", "parent-only")],
+    );
+    let injected_json = json_success(&injected);
+    assert_eq!(injected_json["status"].as_str(), Some("completed"));
+    assert_eq!(injected_json["exitCode"].as_i64(), Some(0));
+    assert_eq!(
+        injected_json["stdout"].as_str(),
+        Some("[REDACTED]|[REDACTED]|unset")
+    );
+    let execution_id = injected_json["executionId"]
+        .as_str()
+        .expect("execution id")
+        .to_owned();
+    assert_output_has_no_canaries(&injected, &[direct_canary, reference_canary]);
+
+    // Child exit codes propagate to the kavrix process and the JSON result.
+    let failed = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--",
+            "/bin/sh",
+            "-c",
+            "exit 7",
+        ],
+    );
+    assert_eq!(failed.status.code(), Some(7));
+    let failed_json = json_value(&failed);
+    assert_eq!(failed_json["exitCode"].as_i64(), Some(7));
+
+    // Timeout termination is classified and uses the documented 124 exit.
+    let timed = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--timeout-ms",
+            "100",
+            "--",
+            "/bin/sh",
+            "-c",
+            "sleep 5",
+        ],
+    );
+    assert_eq!(timed.status.code(), Some(124));
+    let timed_json = json_value(&timed);
+    assert_eq!(timed_json["timedOut"].as_bool(), Some(true));
+    assert_eq!(timed_json["status"].as_str(), Some("timed-out"));
+
+    // Signal termination is recorded truthfully and mirrored as 128+signal.
+    let killed = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--",
+            "/bin/sh",
+            "-c",
+            "kill -TERM $$",
+        ],
+    );
+    assert_eq!(killed.status.code(), Some(143));
+    let killed_json = json_value(&killed);
+    assert!(
+        killed_json["signal"].as_i64() == Some(15) || killed_json["exitCode"].as_i64() == Some(143),
+        "signal termination must be reported truthfully: {killed_json}"
+    );
+
+    // Usage persistence, filters, detail timeline, and sanitized export.
+    let executions_output =
+        run_protected(&config_dir, master, &[], &["usage", "list", "--executions"]);
+    let executions = json_success(&executions_output);
+    assert_eq!(executions["total"].as_u64(), Some(4));
+    let active = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--active"],
+    ));
+    assert_eq!(active["total"].as_u64(), Some(0));
+    let completed = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions", "--status", "completed"],
+    ));
+    assert_eq!(completed["total"].as_u64(), Some(2));
+    let invalid_status = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions", "--status", "not-a-status"],
+    ));
+    assert_eq!(
+        invalid_status["error"]["code"].as_str(),
+        Some("USAGE_ERROR")
+    );
+    let detail_output = run_protected(&config_dir, master, &[], &["usage", "show", &execution_id]);
+    let detail = json_success(&detail_output);
+    assert!(detail["timeline"].as_array().expect("timeline").len() >= 3);
+    assert_eq!(
+        detail["execution"]["deliveredVariableCount"].as_u64(),
+        Some(3)
+    );
+    let stats = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "stats"],
+    ));
+    assert_eq!(stats["totalExecutions"].as_u64(), Some(4));
+
+    let export_path = dir.path().join("usage-export.json");
+    let export_text = export_path.to_str().expect("utf8 export path").to_owned();
+    let export = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions", "--export", &export_text],
+    ));
+    assert_eq!(export["exported"].as_bool(), Some(true));
+    assert!(export_path.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&export_path)
+            .expect("export metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "export must be owner-only");
+    }
+    let exported: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&export_path).expect("read export"))
+            .expect("export JSON");
+    assert_eq!(exported["mode"].as_str(), Some("executions"));
+    assert_eq!(exported["schemaVersion"].as_u64(), Some(1));
+    // Exports never overwrite an existing path.
+    let existing_export = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions", "--export", &export_text],
+    ));
+    assert_eq!(
+        existing_export["error"]["code"].as_str(),
+        Some("USAGE_ERROR")
+    );
+    let stdout_export = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--export", "-"],
+    );
+    assert!(stdout_export.status.success());
+    serde_json::from_slice::<serde_json::Value>(&stdout_export.stdout)
+        .expect("stdout export is JSON");
+
+    for output in [
+        &executions_output,
+        &detail_output,
+        &stdout_export,
+        &injected,
+    ] {
+        assert_output_has_no_canaries(output, &[direct_canary, reference_canary]);
+    }
+    let export_bytes = std::fs::read(&export_path).expect("read export for canaries");
+    for canary in [direct_canary, reference_canary] {
+        assert!(
+            !export_bytes
+                .windows(canary.len())
+                .any(|window| window == canary.as_bytes()),
+            "usage export leaked a secret canary"
+        );
+    }
+    let mut leaks = Vec::new();
+    scan_files(dir.path(), &[direct_canary, reference_canary], &mut leaks);
+    assert!(leaks.is_empty(), "plaintext canary leaks: {leaks:?}");
+
+    // The runner injects variables directly and never materializes a plaintext
+    // dotenv file for the child.
+    assert!(
+        !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(".env")
+            .exists(),
+        "managed execution must not write a plaintext .env file"
+    );
+    assert!(!dir.path().join(".env").exists());
+}

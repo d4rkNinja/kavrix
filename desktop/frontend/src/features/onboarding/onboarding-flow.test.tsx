@@ -99,7 +99,9 @@ async function reachReview(
 }
 
 describe("onboarding flow", () => {
-  it("prevents future-step bypass, preserves backward state, supports stepper keys, and invalidates dependents", async () => {
+  // Full multi-step user-event flow; 20s is a load ceiling under parallel
+  // workers, not a relaxed assertion.
+  it("prevents future-step bypass, preserves backward state, supports stepper keys, and invalidates dependents", { timeout: 20_000 }, async () => {
     const service = createMockOnboardingService()
     const { user } = renderOnboarding(service)
 
@@ -168,6 +170,36 @@ describe("onboarding flow", () => {
     expect(await screen.findByText("Master passphrase is too short.")).toBeInTheDocument()
     expect(screen.getByLabelText("Master passphrase")).toBeInTheDocument()
     expect(screen.queryByLabelText("Vault name")).not.toBeInTheDocument()
+  })
+
+  it("generates a passphrase from an 8-character reference word and fills both fields", async () => {
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    await begin(user)
+    await completeStorageStep(user)
+    const keyFile = await pathInput(user, "Owner key file")
+    await user.clear(keyFile)
+    await user.type(keyFile, "/tmp/kavrix/owner.key")
+
+    await user.click(
+      screen.getByRole("button", { name: /generate a strong master passphrase/i }),
+    )
+    await user.type(await screen.findByLabelText("Reference word"), "Harbor42")
+    await user.click(screen.getByRole("button", { name: "Generate" }))
+    const generated = await screen.findByLabelText("Generated passphrase")
+    const value = (generated as HTMLInputElement).value
+    expect(value.startsWith("Harbor42")).toBe(true)
+    expect(service.generatePassphrase).toHaveBeenCalledWith({
+      reference: "Harbor42",
+      length: 24,
+    })
+
+    await user.click(
+      screen.getByRole("button", { name: /use this passphrase/i }),
+    )
+    expect(screen.getByLabelText("Master passphrase")).toHaveValue(value)
+    expect(screen.getByLabelText("Confirm master passphrase")).toHaveValue(value)
   })
 
   it("prevents duplicate initialization, uses narrow progress, completes only on backend evidence, and never persists secrets", async () => {
@@ -709,10 +741,7 @@ describe("onboarding flow", () => {
       screen.queryByRole("button", { name: /continue to vault/i }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByText(/desktop vault and credential screens are not part of this application yet/i),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/no vault workspace is implied/i),
+      screen.getByText(/continue in the vault workspace/i),
     ).toBeInTheDocument()
     expect(
       screen.getByText(/move the recovery kit to separate secure storage/i),

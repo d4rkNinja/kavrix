@@ -138,12 +138,38 @@ pub(crate) fn execute(
             || matches.get_flag("color"),
     };
 
+    // Organization services come from the composition root so the TUI shares
+    // the same instances (and vault state) as every other interface.
     let org = crate::presentation::tui::app::OrgServices {
-        folders: crate::modules::credential::folders::FolderService::new(service.clone()),
-        tags: crate::modules::credential::tags::TagService::new(service.clone()),
-        notes: crate::modules::note::NoteService::new(service.clone()),
+        folders: context
+            .services()
+            .folder_service::<crate::modules::credential::folders::FolderService>()?
+            .as_ref()
+            .clone(),
+        tags: context
+            .services()
+            .tag_service::<crate::modules::credential::tags::TagService>()?
+            .as_ref()
+            .clone(),
+        notes: context
+            .services()
+            .note_service::<crate::modules::note::NoteService>()?
+            .as_ref()
+            .clone(),
         keys,
         security,
+        projects: context
+            .services()
+            .project_service::<crate::modules::project::ProjectService>()?,
+        environments: context
+            .services()
+            .environment_service::<crate::modules::environment::EnvironmentService>()?,
+        usage: context
+            .services()
+            .usage_service::<crate::modules::activity::UsageService>()?,
+        execution: context
+            .services()
+            .execution_service::<crate::modules::execution::ExecutionService>()?,
         key_context: crate::presentation::tui::app::KeyContext {
             profile_id: None,
             config_dir,

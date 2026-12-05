@@ -31,13 +31,7 @@ export function WelcomeStep({
 }) {
   return (
     <div className="flex flex-col gap-6">
-      <div className="max-w-2xl space-y-3">
-        <p className="text-sm font-medium text-muted-foreground">
-          Guided setup
-        </p>
-        <h2 className="text-2xl font-semibold tracking-tight text-balance">
-          Create a verified encrypted foundation, not just a password file.
-        </h2>
+      <div className="max-w-2xl">
         <p className="text-sm leading-6 text-muted-foreground">
           Kavrix will guide you through storage, the owner key, a default
           Personal vault, and an independently protected recovery kit. You can
@@ -59,10 +53,10 @@ export function WelcomeStep({
         </Alert>
       ) : null}
 
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-3">
         {commitments.map((item) => (
-          <section key={item.title} className="rounded-xl border bg-card p-4">
-            <div className="mb-3 flex size-9 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
+          <section key={item.title} className="min-w-0">
+            <div className="mb-2 flex size-9 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
               <item.icon className="size-4" aria-hidden="true" />
             </div>
             <h3 className="text-sm font-medium">{item.title}</h3>
@@ -73,7 +67,7 @@ export function WelcomeStep({
         ))}
       </div>
 
-      <div className="rounded-xl border border-dashed p-4 text-sm leading-6 text-muted-foreground">
+      <div className="rounded-lg border border-dashed p-4 text-sm leading-6 text-muted-foreground">
         <strong className="font-medium text-foreground">Honest memory boundary:</strong>{" "}
         passphrases exist in this window&rsquo;s memory while you type them. The
         form clears them as soon as initialization finishes or fails, but no

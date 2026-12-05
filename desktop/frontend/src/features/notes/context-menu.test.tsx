@@ -114,7 +114,7 @@ describe("secure notes screen context menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Reveal content…" }))
     expect(await screen.findByText("Reveal secure note?")).toBeInTheDocument()
     expect(service.reveal).not.toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await user.click(screen.getByRole("button", { name: "Reveal note" }))
     await waitFor(() =>
       expect(service.reveal).toHaveBeenCalledWith({ reference: "note_1", confirmed: true }),
     )
@@ -128,7 +128,7 @@ describe("secure notes screen context menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Copy content…" }))
     expect(await screen.findByText("Copy secure note?")).toBeInTheDocument()
     expect(service.copy).not.toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await user.click(screen.getByRole("button", { name: "Copy note" }))
     await waitFor(() =>
       expect(service.copy).toHaveBeenCalledWith({ reference: "note_1", confirmed: true, autoClearSeconds: 45 }),
     )
@@ -142,7 +142,7 @@ describe("secure notes screen context menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Remove…" }))
     expect(await screen.findByText("Remove secure note?")).toBeInTheDocument()
     expect(service.remove).not.toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await user.click(screen.getByRole("button", { name: "Remove note" }))
     await waitFor(() =>
       expect(service.remove).toHaveBeenCalledWith({ reference: "note_1", expectedRevision: 2, confirmed: true }),
     )
@@ -271,7 +271,7 @@ describe("attached notes context menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Reveal content…" }))
     expect(await screen.findByText("Reveal secure note?")).toBeInTheDocument()
     expect(service.reveal).not.toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await user.click(screen.getByRole("button", { name: "Reveal note" }))
     await waitFor(() =>
       expect(service.reveal).toHaveBeenCalledWith({
         reference: "note_2",
@@ -289,7 +289,7 @@ describe("attached notes context menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Remove…" }))
     expect(await screen.findByText("Remove secure note?")).toBeInTheDocument()
     expect(service.remove).not.toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await user.click(screen.getByRole("button", { name: "Remove note" }))
     await waitFor(() =>
       expect(service.remove).toHaveBeenCalledWith({
         reference: "note_2",

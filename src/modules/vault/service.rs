@@ -19,7 +19,7 @@ use crate::core::contracts::{
 use crate::core::errors::AppError;
 use crate::modules::credential::domain::CredentialError;
 use crate::modules::credential::legacy::parse_structured_payload;
-use crate::modules::credential::service::{CredentialService, StorageRouting, UnlockRequest};
+use crate::modules::credential::service::{CredentialService, StorageRouting};
 use crate::modules::database::crypto::{
     CATALOG_DIGEST_DOMAIN, DatabaseAad, VAULT_PAYLOAD_DIGEST_DOMAIN, metadata_digest,
     open_envelope, seal_envelope,
@@ -473,37 +473,6 @@ impl VaultService {
             credentials,
             deferred: DeferredFeatureService::new(FeatureArea::Vault),
         }
-    }
-
-    /// Passphrase unlock is exactly the shared owner unlock operation. CLI
-    /// processes are invocation-scoped; no persistent session is implied.
-    #[allow(dead_code)]
-    pub(crate) fn unlock(
-        &self,
-        request: &UnlockRequest,
-    ) -> Result<crate::modules::credential::service::AccessStatus, CredentialError> {
-        self.credentials.unlock(request)
-    }
-
-    /// Locks this application context by dropping/zeroizing runtime keys.
-    #[allow(dead_code)]
-    pub(crate) fn lock(&self) -> Result<(), CredentialError> {
-        self.credentials.lock()
-    }
-
-    /// There is one active unlock context per composed service instance, so
-    /// lock-all currently has the same precise scope as `lock`.
-    #[allow(dead_code)]
-    pub(crate) fn lock_all(&self) -> Result<(), CredentialError> {
-        self.credentials.lock()
-    }
-
-    /// Secret-free access status.
-    #[allow(dead_code)]
-    pub(crate) fn status(
-        &self,
-    ) -> Result<crate::modules::credential::service::AccessStatus, CredentialError> {
-        self.credentials.status()
     }
 
     fn default_vault_id(&self, config_dir: Option<&str>, profile_id: &str) -> Option<String> {
