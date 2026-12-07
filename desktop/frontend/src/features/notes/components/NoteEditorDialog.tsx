@@ -23,7 +23,13 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { createTauriOrganizationService } from "@/features/organization"
 import { FolderPicker } from "@/features/organization/components/FolderPicker"
@@ -208,10 +214,15 @@ export function NoteEditorDialog({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="grid gap-1.5">
               <Label htmlFor="note-format">Format</Label>
-              <NativeSelect id="note-format" value={format} onChange={(event) => setFormat(event.target.value as "plain" | "markdown")}>
-                <NativeSelectOption value="plain">Plain text</NativeSelectOption>
-                <NativeSelectOption value="markdown">Markdown</NativeSelectOption>
-              </NativeSelect>
+              <Select value={format} onValueChange={(next) => { if (next === "plain" || next === "markdown") setFormat(next) }}>
+                <SelectTrigger id="note-format">
+                  <SelectValue>{format === "markdown" ? "Markdown" : "Plain text"}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="plain">Plain text</SelectItem>
+                  <SelectItem value="markdown">Markdown</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="note-folder">Folder</Label>
@@ -246,7 +257,11 @@ export function NoteEditorDialog({
               </div>
             </Alert>
           ) : null}
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={requestClose}>Cancel</Button>

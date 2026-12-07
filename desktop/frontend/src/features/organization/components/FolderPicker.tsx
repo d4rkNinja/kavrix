@@ -1,7 +1,23 @@
 import { useEffect, useMemo, useState } from "react"
 
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import type { FolderTreeNode, OrganizationService } from "../contracts"
+
+/**
+ * Internal item value representing the vault root. The shared engine's folder
+ * vocabulary uses the empty string (absent parent) for the root, but the Base
+ * UI select treats values serializing to "" as "no selection", so the root
+ * needs a stable non-empty sentinel. It can never collide with a real folder
+ * id because the engine generates ids as `folder_`-prefixed UUIDs. The sentinel
+ * never leaves presentation code: `onChange` always receives the engine value.
+ */
+export const FOLDER_ROOT_VALUE = "root"
 
 function flatten(nodes: FolderTreeNode[], depth: number, out: { id: string; path: string; depth: number }[]) {
   for (const node of nodes) {
@@ -10,9 +26,14 @@ function flatten(nodes: FolderTreeNode[], depth: number, out: { id: string; path
   }
 }
 
+function indentedLabel(folder: { path: string; depth: number }): string {
+  // Non-breaking spaces: leading regular whitespace would collapse in HTML.
+  return `${"\u00a0".repeat(folder.depth * 2)}${folder.path}`
+}
+
 /**
- * Accessible folder selection using a native select with indentation. The
- * Rust engine remains authoritative for hierarchy validation; this control
+ * Accessible folder selection using the shared styled select with indentation.
+ * The Rust engine remains authoritative for hierarchy validation; this control
  * only chooses a folder reference (or vault root).
  */
 export function FolderPicker({
@@ -61,22 +82,32 @@ export function FolderPicker({
     return flat.filter((folder) => folder.id !== excludeFolderId)
   }, [tree, excludeFolderId])
 
+  const selected = value === "" ? null : (options.find((folder) => folder.id === value) ?? null)
+
   return (
-    <NativeSelect
-      id={id}
-      aria-label={id ? undefined : "Folder"}
-      className="w-full"
+    <Select
+      value={value === "" ? FOLDER_ROOT_VALUE : value}
+      onValueChange={(next) => onChange(!next || next === FOLDER_ROOT_VALUE ? "" : next)}
       disabled={disabled}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
     >
-      <NativeSelectOption value="">Vault root</NativeSelectOption>
-      {options.map((folder) => (
-        <NativeSelectOption key={folder.id} value={folder.id}>
-          {"\u00a0".repeat(folder.depth * 2)}
-          {folder.path}
-        </NativeSelectOption>
-      ))}
-    </NativeSelect>
+      <SelectTrigger id={id} aria-label={id ? undefined : "Folder"} className="w-full">
+        {/*
+         * The label is rendered explicitly because Base UI prints the raw
+         * value otherwise; an unmatched id (tree still loading) renders blank,
+         * mirroring the previous native select exactly.
+         */}
+        <SelectValue>
+          {value === "" ? "Vault root" : selected ? indentedLabel(selected) : ""}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={FOLDER_ROOT_VALUE}>Vault root</SelectItem>
+        {options.map((folder) => (
+          <SelectItem key={folder.id} value={folder.id} label={folder.path}>
+            {indentedLabel(folder)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }

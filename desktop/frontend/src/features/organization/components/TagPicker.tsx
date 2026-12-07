@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/combobox"
 import { cn } from "@/lib/utils"
 import type { OrganizationService, TagDetails } from "../contracts"
+import { tagBadgeForeground } from "../tag-color"
 
 /**
  * Reusable managed-tag picker. Displays selected tags as removable chips and
@@ -99,23 +100,38 @@ export function TagPicker({
       onOpenChange={(next) => setOpen(next)}
     >
       <ComboboxChips ref={anchor} className={cn(disabled && "opacity-50")}>
-        {selected.map((tag) => (
-          <ComboboxChip key={tag} showRemove={false}>
-            {tag}
-            {!disabled ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Remove tag ${tag}`}
-                className="-ml-1 rounded-full opacity-50 hover:opacity-100"
-                onClick={() => remove(tag)}
+        {selected.map((tag) => {
+          const details = available.find((item) => item.normalizedName === tag.trim().toLowerCase())
+          return (
+            <ComboboxChip
+                key={tag}
+                showRemove={false}
+                className={details?.color ? "border-(--tag-badge-bg) bg-(--tag-badge-bg) text-(--tag-badge-fg)" : undefined}
+                style={
+                  details?.color
+                    ? ({
+                        "--tag-badge-bg": details.color,
+                        "--tag-badge-fg": tagBadgeForeground(details.color),
+                      } as CSSProperties)
+                    : undefined
+                }
               >
-                <X className="size-3" />
-              </Button>
-            ) : null}
-          </ComboboxChip>
-        ))}
+              {tag}
+              {!disabled ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Remove tag ${tag}`}
+                  className="-ml-1 rounded-full opacity-70 hover:bg-transparent hover:opacity-100"
+                  onClick={() => remove(tag)}
+                >
+                  <X className="size-3" />
+                </Button>
+              ) : null}
+            </ComboboxChip>
+          )
+        })}
         <ComboboxChipsInput
           id={id}
           disabled={disabled}

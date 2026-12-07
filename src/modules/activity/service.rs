@@ -145,6 +145,31 @@ impl UsageService {
         Self { credential }
     }
 
+    /// Builds the Credentials dashboard from the authorized vault payload.
+    /// Read-only: no event or execution is appended by analytics.
+    pub(crate) fn credentials_dashboard(
+        &self,
+        vault_id: Option<&str>,
+        request: &super::analytics::AnalyticsRequest,
+    ) -> Result<super::analytics::CredentialsDashboard, CredentialError> {
+        let now_ms = super::analytics::now_millis();
+        self.credential.read_payload(vault_id, |payload| {
+            super::analytics::credentials_dashboard(payload, request, now_ms)
+        })
+    }
+
+    /// Builds the Projects dashboard from the authorized vault payload.
+    pub(crate) fn projects_dashboard(
+        &self,
+        vault_id: Option<&str>,
+        request: &super::analytics::AnalyticsRequest,
+    ) -> Result<super::analytics::ProjectsDashboard, CredentialError> {
+        let now_ms = super::analytics::now_millis();
+        self.credential.read_payload(vault_id, |payload| {
+            super::analytics::projects_dashboard(payload, request, now_ms)
+        })
+    }
+
     pub(crate) fn list_events(
         &self,
         request: &UsageListRequest,

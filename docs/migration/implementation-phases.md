@@ -4,7 +4,7 @@ Use `docs/product/roadmap.md` for product-level narrative. This file defines mig
 
 | Phase | Gate |
 | --- | --- |
-| 0 Foundation | docs/rules/.devin skills/agent pipelines/matrices complete; no implementation claims |
+| 0 Foundation | docs/rules/.factory skills/droid pipelines/matrices complete; no implementation claims |
 | 1 Rust foundation | architecture gates pass; Tauri spike/ADR; CLI harness |
 | 2 Security infrastructure | crypto vectors/fixtures/tamper/canaries pass |
 | 3 Storage | local integration and real MongoDB transaction evidence where claimed |

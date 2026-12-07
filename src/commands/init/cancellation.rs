@@ -80,6 +80,8 @@ pub(crate) fn installation_cancellation() -> Result<SignalCancellation, BackendE
 /// because owner-only filesystem/lock semantics are not implemented there. No
 /// truthful native cancellation evidence exists on those platforms, so the
 /// shared service receives a never-cancelled token rather than a fake one.
+// Platform-uniform fallible signature keeps callers on one code path.
+#[allow(clippy::unnecessary_wraps)]
 #[cfg(not(unix))]
 pub(crate) fn installation_cancellation()
 -> Result<crate::modules::onboarding::service::NeverCancelled, BackendError> {

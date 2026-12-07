@@ -39,6 +39,7 @@ mod tests {
             .join("kavrix-test-tmp")
             .join(unique);
         std::fs::create_dir_all(&dir).expect("create test dir");
+        crate::infrastructure::windows_acl::harden_test_dir_for_windows(&dir);
         dir
     }
 

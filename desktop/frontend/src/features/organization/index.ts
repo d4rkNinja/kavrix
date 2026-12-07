@@ -1,3 +1,3 @@
 export * from "./contracts"
 export * from "./service"
-export { OrganizationSidebar, type OrganizationSelection } from "./components/OrganizationSidebar"
+export { OrganizationSidebar, type CredentialSection, type OrganizationSelection } from "./components/OrganizationSidebar"

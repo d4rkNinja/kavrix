@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 import {
+  Activity,
   ArrowLeftRight,
   ChevronDown,
   Copy,
@@ -9,14 +10,14 @@ import {
   Import,
   MoreHorizontal,
   Pencil,
+  Play,
   Plus,
-  RefreshCw,
-  Search,
   ShieldCheck,
   Star,
   Trash2,
 } from "lucide-react"
 
+import { DetailItem, DetailList } from "@/components/layout/section"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -28,22 +29,31 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import type { CredentialService } from "@/features/credentials/service"
-import { cn } from "@/lib/utils"
+import { formatTimestamp } from "@/lib/format"
 import type {
   EnvironmentDetails,
   EnvironmentSummary,
@@ -56,8 +66,8 @@ import type {
 import { CompareEnvironmentSheet } from "../components/CompareEnvironmentSheet"
 import { EnvironmentDialog, type EnvironmentDialogRequest } from "../components/EnvironmentDialog"
 import { EnvironmentTabs } from "../components/EnvironmentTabs"
-import { ExecutionBuilder } from "../components/ExecutionBuilder"
 import { ImportEnvironmentDialog } from "../components/ImportEnvironmentDialog"
+import { RunEnvironmentSheet } from "../components/RunEnvironmentSheet"
 import { ProjectDialog, type ProjectDialogRequest } from "../components/ProjectDialog"
 import { RevisionHistoryDialog, ValidationReportDialog } from "../components/EnvironmentInsightDialogs"
 import { VariableEditorDialog } from "../components/VariableEditorDialog"
@@ -104,21 +114,35 @@ function ProjectIdentity({ project }: { project: ProjectSummary }) {
 export function ProjectsScreen({
   service,
   credentialService,
+  projects,
+  projectsLoading = false,
+  onProjectsChanged,
+  selectedProject,
+  onSelectProject,
+  createProjectSignal = 0,
   onDirtyChange,
+  onOpenUsage,
 }: {
   service: ProjectsService
   credentialService: CredentialService
+  projects: ProjectSummary[]
+  projectsLoading?: boolean
+  onProjectsChanged: () => void
+  selectedProject: string
+  onSelectProject: (name: string) => void
+  createProjectSignal?: number
   onDirtyChange?: (dirty: boolean) => void
+  /** Opens the global usage investigation pre-filtered to this project. */
+  onOpenUsage?: (projectId: string) => void
 }) {
-  const [projects, setProjects] = useState<ProjectSummary[]>([])
-  const [projectQuery, setProjectQuery] = useState("")
-  const [selectedProject, setSelectedProject] = useState("")
   const [projectDetails, setProjectDetails] = useState<{ project: ProjectSummary; environments: EnvironmentSummary[] } | null>(null)
   const [selectedEnvironment, setSelectedEnvironment] = useState("")
   const [environmentDetails, setEnvironmentDetails] = useState<EnvironmentDetails | null>(null)
   const [validation, setValidation] = useState<ValidationReport | null>(null)
   const [selectedVariableIds, setSelectedVariableIds] = useState<ReadonlySet<string>>(new Set())
-  const [loadingProjects, setLoadingProjects] = useState(true)
+  const [runOpen, setRunOpen] = useState(false)
+  const [projectDetailsOpen, setProjectDetailsOpen] = useState(false)
+  const [technicalDetailsOpen, setTechnicalDetailsOpen] = useState(false)
   const [loadingEnvironment, setLoadingEnvironment] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -141,14 +165,9 @@ export function ProjectsScreen({
   const environments = projectDetails?.environments ?? []
   const activeEnvironment = environments.find((item) => item.name === selectedEnvironment) ?? null
   const activeProject = projectDetails?.project ?? projects.find((item) => item.name === selectedProject) ?? null
-
-  const visibleProjects = useMemo(() => {
-    const needle = projectQuery.trim().toLowerCase()
-    if (!needle) return projects
-    return projects.filter((item) =>
-      [item.name, item.description].some((value) => value?.toLowerCase().includes(needle)),
-    )
-  }, [projects, projectQuery])
+  const defaultEnvironmentName = environments.find(
+    (item) => item.id === activeProject?.defaultEnvironmentId,
+  )?.name
 
   const issuesByVariable = useMemo(() => {
     const map = new Map<string, ValidationIssue[]>()
@@ -171,40 +190,27 @@ export function ProjectsScreen({
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
 
+  const loadedProject = useRef("")
   useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      setLoadingProjects(true)
-      try {
-        const rows = await service.listProjects()
-        if (cancelled) return
-        setProjects(rows)
-        if (rows[0]) await openProject(rows[0].name)
-      } catch (cause) {
-        if (!cancelled) setError(message(cause, "Projects could not be loaded."))
-      } finally {
-        if (!cancelled) setLoadingProjects(false)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-    // The service instance is stable for the lifetime of the app; selecting the
-    // first project on mount is intentional and must not re-run per selection.
+    if (!selectedProject || loadedProject.current === selectedProject) return
+    loadedProject.current = selectedProject
+    void openProject(selectedProject)
+    // openProject is intentionally invoked once per externally selected name.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [service])
+  }, [selectedProject])
 
-  async function reloadProjects() {
-    try {
-      setProjects(await service.listProjects())
-    } catch (cause) {
-      setError(message(cause, "Projects could not be reloaded."))
-    }
-  }
+  // Starts at zero so a create request raised before this screen mounted
+  // (for example from the projects inventory) still opens exactly once.
+  const createSignalRef = useRef(0)
+  useEffect(() => {
+    if (createSignalRef.current === createProjectSignal) return
+    createSignalRef.current = createProjectSignal
+    setProjectDialog({ kind: "create" })
+  }, [createProjectSignal])
 
   async function openProject(name: string, preferredEnvironment?: string) {
     const token = ++loadToken.current
-    setSelectedProject(name)
+    onSelectProject(name)
     setProjectDetails(null)
     setEnvironmentDetails(null)
     setSelectedEnvironment("")
@@ -256,7 +262,7 @@ export function ProjectsScreen({
     if (!selectedProject) return
     const details = await service.getProject(selectedProject).catch(() => null)
     if (details) setProjectDetails(details)
-    await reloadProjects()
+    onProjectsChanged()
     const target = selectEnvironment ?? selectedEnvironment
     if (target && details?.environments.some((item) => item.name === target)) {
       await openEnvironment(selectedProject, target)
@@ -339,96 +345,8 @@ export function ProjectsScreen({
 
   return (
     <TooltipProvider>
-      <h1 className="sr-only">Projects workspace</h1>
-      <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
-        <aside aria-label="Project sidebar" className="flex max-h-72 w-full shrink-0 flex-col border-b xl:max-h-none xl:w-72 xl:border-r xl:border-b-0">
-          <div className="flex items-center gap-2 px-3 py-2">
-            <FolderGit2 className="size-4 text-muted-foreground" aria-hidden="true" />
-            <h2 className="text-sm font-medium">Projects</h2>
-            <div className="flex-1" />
-            <Button type="button" variant="ghost" size="icon-xs" aria-label="Reload projects" onClick={() => void reloadProjects()}>
-              <RefreshCw />
-            </Button>
-            <Button type="button" size="xs" onClick={() => setProjectDialog({ kind: "create" })}>
-              <Plus /> New
-            </Button>
-          </div>
-          <div className="relative px-3 pb-2">
-            <Search className="pointer-events-none absolute top-1/2 left-5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              aria-label="Search projects"
-              placeholder="Search projects…"
-              className="h-8 pl-7 text-xs"
-              value={projectQuery}
-              onChange={(event) => setProjectQuery(event.target.value)}
-            />
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-            {loadingProjects ? (
-              <div className="grid gap-1.5 p-1" aria-busy="true">
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-              </div>
-            ) : visibleProjects.length === 0 ? (
-              <p className="px-2 py-4 text-xs text-muted-foreground">
-                {projects.length === 0 ? "No projects yet. Create one to group environments." : "No project matches the search."}
-              </p>
-            ) : (
-              <ul className="grid gap-0.5">
-                {visibleProjects.map((item) => (
-                  <li key={item.id} className="flex items-center gap-0.5">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      aria-current={item.name === selectedProject ? "true" : undefined}
-                      onClick={() => void openProject(item.name)}
-                      className={cn(
-                        "h-auto min-w-0 flex-1 justify-start rounded-lg px-2.5 py-2 text-left font-normal",
-                        item.name === selectedProject ? "bg-secondary" : "hover:bg-muted",
-                      )}
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <ProjectIdentity project={item} />
-                        <span title={item.name} className="truncate text-sm font-medium">{item.name}</span>
-                        {item.defaultEnvironmentId ? (
-                          <Star className="size-3 shrink-0 fill-current text-muted-foreground" aria-label="Has default environment" />
-                        ) : null}
-                      </span>
-                      <span className="mt-0.5 flex gap-1 text-xs text-muted-foreground">
-                        <span>{item.environmentCount} env</span>
-                        <span>·</span>
-                        <span>{item.variableCount} vars</span>
-                      </span>
-                    </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${item.name}`} />}
-                      >
-                        <MoreHorizontal />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-52">
-                        <DropdownMenuLabel className="truncate">{item.name}</DropdownMenuLabel>
-                        <DropdownMenuItem onClick={() => setProjectDialog({ kind: "edit", project: item })}>
-                          <Pencil /> Edit project
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setProjectDialog({ kind: "duplicate", project: item })}>
-                          <Copy /> Duplicate
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setProjectDialog({ kind: "default-environment", project: item })}>
-                          <Star /> Default environment
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" onClick={() => setProjectDialog({ kind: "remove", project: item })}>
-                          <Trash2 /> Remove project
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </aside>
+      <div className="flex min-h-0 flex-1 flex-col">
+
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {error ? (
@@ -448,53 +366,66 @@ export function ProjectsScreen({
             </Alert>
           ) : null}
           {!activeProject ? (
-            <Empty className="m-4 flex-1">
-              <EmptyHeader>
-                <EmptyMedia variant="icon"><FolderGit2 /></EmptyMedia>
-                <EmptyTitle>No project selected</EmptyTitle>
-                <EmptyDescription>Select a project on the left or create a new one to manage environments.</EmptyDescription>
-              </EmptyHeader>
-              <Button type="button" size="sm" onClick={() => setProjectDialog({ kind: "create" })}>
-                <Plus /> Create project
-              </Button>
-            </Empty>
+            projectsLoading ? (
+              <div className="grid gap-2 p-4" aria-busy="true">
+                <Skeleton className="h-8 w-1/3" />
+                <Skeleton className="h-40 w-full" />
+              </div>
+            ) : (
+              <Empty className="m-4 flex-1">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon"><FolderGit2 /></EmptyMedia>
+                  <EmptyTitle>No project selected</EmptyTitle>
+                  <EmptyDescription>Select a project in the sidebar or create a new one to manage environments.</EmptyDescription>
+                </EmptyHeader>
+                <Button type="button" size="sm" onClick={() => setProjectDialog({ kind: "create" })}>
+                  <Plus /> Create project
+                </Button>
+              </Empty>
+            )
           ) : (
             <>
-              <header className="flex flex-wrap items-start gap-2 px-3 py-2">
+              <header className="flex flex-wrap items-start gap-3 border-b px-5 py-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <ProjectIdentity project={activeProject} />
-                    <h2 title={activeProject.name} className="truncate text-base font-semibold">{activeProject.name}</h2>
-                    <Badge variant="outline">rev {activeProject.revision}</Badge>
+                    <h1 title={activeProject.name} className="truncate text-2xl font-semibold tracking-tight">{activeProject.name}</h1>
                   </div>
-                  {activeProject.description ? (
-                    <p className="truncate text-xs text-muted-foreground">{activeProject.description}</p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      {activeProject.environmentCount} environments · {activeProject.variableCount} variables
-                    </p>
-                  )}
+                  <p className="mt-1 truncate text-sm text-muted-foreground">
+                    {activeProject.description ?? `${activeProject.environmentCount} environments · ${activeProject.variableCount} variables`}
+                  </p>
                 </div>
-                <Button type="button" variant="outline" size="sm" onClick={() => setProjectDialog({ kind: "edit", project: activeProject })}>
-                  <Pencil /> Edit
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" />}>
-                    More <ChevronDown />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
-                    <DropdownMenuItem onClick={() => setProjectDialog({ kind: "duplicate", project: activeProject })}>
-                      <Copy /> Duplicate project
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => setProjectDialog({ kind: "default-environment", project: activeProject })}>
-                      <Star /> Default environment
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onClick={() => setProjectDialog({ kind: "remove", project: activeProject })}>
-                      <Trash2 /> Remove project
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <div className="flex items-center gap-2">
+                  <Button type="button" size="sm" onClick={() => setRunOpen(true)}>
+                    <Play /> Run
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setProjectDialog({ kind: "edit", project: activeProject })}>
+                    <Pencil /> Edit
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button type="button" variant="outline" size="icon-sm" aria-label="More project actions" />}>
+                      <MoreHorizontal />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-56">
+                      <DropdownMenuItem onClick={() => setProjectDetailsOpen(true)}>
+                        <FolderGit2 /> Project details
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => onOpenUsage?.(activeProject.id)}>
+                        <Activity /> Project usage
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setProjectDialog({ kind: "duplicate", project: activeProject })}>
+                        <Copy /> Duplicate project
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setProjectDialog({ kind: "default-environment", project: activeProject })}>
+                        <Star /> Default environment
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onClick={() => setProjectDialog({ kind: "remove", project: activeProject })}>
+                        <Trash2 /> Remove project
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </header>
 
               <EnvironmentTabs
@@ -522,48 +453,54 @@ export function ProjectsScreen({
                   </Button>
                 </Empty>
               ) : (
-                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto xl:grid xl:grid-cols-[minmax(0,1fr)_340px] xl:overflow-hidden">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <section
                     id="environment-panel"
                     role="tabpanel"
                     aria-labelledby={`environment-tab-${activeEnvironment.id}`}
-                    className="flex min-h-0 min-w-0 flex-col max-xl:shrink-0"
+                    className="flex min-h-0 min-w-0 flex-1 flex-col max-xl:shrink-0"
                   >
-                    <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-2 px-5 py-2">
                       <div className="min-w-0 w-full sm:w-auto sm:flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="truncate text-sm font-semibold">{activeEnvironment.name}</h3>
-                          {activeEnvironment.isDefault ? <Badge variant="secondary">default</Badge> : null}
-                          <Badge variant="outline">{activeEnvironment.sensitiveCount} sensitive</Badge>
-                          <Badge variant="outline">rev {activeEnvironment.revision}</Badge>
+                        <div className="flex items-center gap-1.5">
+                          <h2 className="truncate text-sm font-semibold">{activeEnvironment.name}</h2>
+                          {activeEnvironment.isDefault ? (
+                            <Tooltip>
+                              <TooltipTrigger render={<Star className="size-3.5 shrink-0 fill-current text-muted-foreground" aria-label="Default environment" />} />
+                              <TooltipContent>Default environment for new executions</TooltipContent>
+                            </Tooltip>
+                          ) : null}
                         </div>
-                        {activeEnvironment.description ? (
-                          <p className="truncate text-xs text-muted-foreground">{activeEnvironment.description}</p>
-                        ) : null}
+                        <p className="truncate text-xs text-muted-foreground">
+                          {activeEnvironment.variableCount} environment variable{activeEnvironment.variableCount === 1 ? "" : "s"}
+                          {activeEnvironment.description ? ` · ${activeEnvironment.description}` : ""}
+                        </p>
                       </div>
                       <Button type="button" variant="outline" size="sm" onClick={() => setImportOpen(true)}>
                         <Import /> Import .env
                       </Button>
-                      {environments.length < 2 ? (
-                        <Tooltip>
-                          <TooltipTrigger render={<span className="inline-flex" />}>
-                            <Button type="button" variant="outline" size="sm" disabled>
-                              <ArrowLeftRight /> Compare
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>Create a second environment to compare.</TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        <Button type="button" variant="outline" size="sm" onClick={() => setCompareOpen(true)}>
-                          <ArrowLeftRight /> Compare
-                        </Button>
-                      )}
-                      <Button type="button" variant="outline" size="sm" onClick={() => setHistoryOpen(true)}>
-                        <History /> History
-                      </Button>
-                      <Button type="button" variant="outline" size="sm" disabled={validating} onClick={() => void runValidation()}>
-                        <ShieldCheck /> {validating ? "Validating…" : "Validate"}
-                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" aria-label="More environment actions" />}>
+                          <MoreHorizontal />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-56">
+                          <DropdownMenuItem onClick={() => setHistoryOpen(true)}>
+                            <History /> Revision history
+                          </DropdownMenuItem>
+                          {environments.length < 2 ? (
+                            <DropdownMenuItem disabled>
+                              <ArrowLeftRight /> Compare (needs 2 environments)
+                            </DropdownMenuItem>
+                          ) : (
+                            <DropdownMenuItem onClick={() => setCompareOpen(true)}>
+                              <ArrowLeftRight /> Compare environments
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem disabled={validating} onClick={() => void runValidation()}>
+                            <ShieldCheck /> {validating ? "Validating…" : "Validate environment"}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                     {loadingEnvironment ? (
                       <div className="grid gap-2 p-3" aria-busy="true">
@@ -581,17 +518,9 @@ export function ProjectsScreen({
                         onEdit={(variable) => setVariableEditor({ open: true, variable })}
                         onRemove={setVariableToRemove}
                         onBulkRemove={setBulkRemove}
-                        validated={validation !== null}
                       />
                     )}
                   </section>
-                  <ExecutionBuilder
-                    service={service}
-                    project={activeProject.name}
-                    environments={environments}
-                    activeEnvironment={activeEnvironment}
-                    onExecuted={() => void refreshCurrent()}
-                  />
                 </div>
               )}
             </>
@@ -606,21 +535,18 @@ export function ProjectsScreen({
         onClose={() => setProjectDialog(null)}
         onChanged={(selectProject) => {
           setNotice("Project updated.")
-          void (async () => {
-            const rows = await service.listProjects().catch(() => null)
-            if (rows) setProjects(rows)
-            const target =
-              selectProject ??
-              (rows?.some((item) => item.name === selectedProject) ? selectedProject : rows?.[0]?.name)
-            if (target) {
-              await openProject(target)
-            } else {
-              setSelectedProject("")
-              setSelectedEnvironment("")
-              setProjectDetails(null)
-              setEnvironmentDetails(null)
-            }
-          })()
+          onProjectsChanged()
+          if (selectProject) {
+            loadedProject.current = selectProject
+            onSelectProject(selectProject)
+            void openProject(selectProject)
+          } else {
+            loadedProject.current = ""
+            onSelectProject("")
+            setSelectedEnvironment("")
+            setProjectDetails(null)
+            setEnvironmentDetails(null)
+          }
         }}
       />
       <EnvironmentDialog
@@ -679,6 +605,57 @@ export function ProjectsScreen({
           />
         </>
       ) : null}
+      {activeProject && activeEnvironment ? (
+        <RunEnvironmentSheet
+          open={runOpen}
+          onOpenChange={setRunOpen}
+          service={service}
+          project={activeProject.name}
+          environments={environments}
+          activeEnvironment={activeEnvironment}
+          onExecuted={() => void refreshCurrent()}
+        />
+      ) : null}
+      <Dialog open={projectDetailsOpen} onOpenChange={setProjectDetailsOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Project details</DialogTitle>
+            <DialogDescription>
+              What {activeProject?.name ?? "this project"} contains. Nothing here changes the project.
+            </DialogDescription>
+          </DialogHeader>
+          {activeProject ? (
+            <div className="grid gap-3">
+              <DetailList columns={2} className="text-xs">
+                <DetailItem mono label="Environments" value={activeProject.environmentCount} />
+                <DetailItem mono label="Variables" value={activeProject.variableCount} />
+                <DetailItem label="Default environment" value={defaultEnvironmentName ?? "none"} />
+                <DetailItem mono label="Revision" value={activeProject.revision} />
+                <DetailItem mono label="Created" value={formatTimestamp(activeProject.createdAt)} />
+                <DetailItem mono label="Updated" value={formatTimestamp(activeProject.updatedAt)} />
+              </DetailList>
+              <Collapsible open={technicalDetailsOpen} onOpenChange={setTechnicalDetailsOpen}>
+                <CollapsibleTrigger
+                  render={<Button type="button" variant="ghost" size="sm" />}
+                >
+                  <ChevronDown
+                    className={technicalDetailsOpen ? "rotate-180" : undefined}
+                    aria-hidden="true"
+                  />
+                  Technical details
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <DetailList columns={2} className="mt-2 border-t pt-2 text-xs">
+                    <DetailItem mono label="Project id" value={activeProject.id} />
+                    <DetailItem mono label="Vault id" value={activeProject.vaultId} />
+                    <DetailItem mono label="Default environment id" value={activeProject.defaultEnvironmentId ?? "none"} />
+                  </DetailList>
+                </CollapsibleContent>
+              </Collapsible>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
       <AlertDialog open={variableToRemove !== null} onOpenChange={(open) => { if (!open && !removing) { setVariableToRemove(null); setRemoveError(null) } }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -689,9 +666,9 @@ export function ProjectsScreen({
             </AlertDialogDescription>
           </AlertDialogHeader>
           {removeError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {removeError}
-            </p>
+            <Alert variant="destructive">
+              <AlertDescription>{removeError}</AlertDescription>
+            </Alert>
           ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>

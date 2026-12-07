@@ -25,7 +25,7 @@ export function OnboardingTooltip({
           type="button"
           aria-label={label}
           className={cn(
-            "inline-flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none",
+            "inline-flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none",
             className,
           )}
         >

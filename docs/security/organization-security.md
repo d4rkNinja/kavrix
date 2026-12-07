@@ -49,7 +49,7 @@ Documented residual copies for note content and organization metadata: the decry
 - Recursive folder removal tombstones credentials rather than deleting them, exactly matching credential-removal semantics — organization cleanup cannot destroy secret material or its recoverability properties.
 - Migration application is atomic in one compare-and-write mutation with post-mutation verification; the backup artifact is create-only owner-only and verified by readback before mutation begins.
 
-## Independent security review outcome (`.devin/agents/handoffs/security-review-04-05.md`)
+## Independent security review outcome (`.factory/handoffs/security-review-04-05.md`)
 
 The review found no critical findings. Remediated before close-out:
 

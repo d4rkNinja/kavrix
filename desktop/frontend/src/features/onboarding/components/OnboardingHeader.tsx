@@ -1,6 +1,5 @@
-import { Info, Moon, ShieldCheck, Sun } from "lucide-react"
+import { Info } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Popover,
@@ -10,99 +9,85 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import { cn } from "@/lib/utils"
 import type { OnboardingBackendProbeState } from "../contracts"
-import type { ColorTheme } from "../hooks/use-color-theme"
 
-function backendBadge(phase: OnboardingBackendProbeState["phase"]): {
- label: string
- variant: "outline" | "secondary" | "destructive"
-} {
-  switch (phase) {
-    case "checking":
-      return { label: "Connecting", variant: "secondary" }
-    case "available":
-      return { label: "Backend connected", variant: "outline" }
-    case "degraded":
-      return { label: "Limited backend", variant: "secondary" }
-    case "unavailable":
-      return { label: "Backend unavailable", variant: "destructive" }
-  }
-}
-
+/**
+ * Compact onboarding toolbar.
+ *
+ * Branding, theme, and window controls belong to the app title bar above, so
+ * this row only carries setup-specific connection state and contextual help.
+ * It has no border or nested header container of its own.
+ */
 export function OnboardingHeader({
   backendPhase,
-  theme,
-  onToggleTheme,
 }: {
   backendPhase: OnboardingBackendProbeState["phase"]
-  theme: ColorTheme
-  onToggleTheme: () => void
 }) {
-  const badge = backendBadge(backendPhase)
-  const nextTheme = theme === "dark" ? "light" : "dark"
+  const connection =
+    backendPhase === "available"
+      ? null
+      : backendPhase === "checking"
+        ? { label: "Connecting to the Kavrix engine", tone: "muted" as const }
+        : backendPhase === "degraded"
+          ? { label: "Limited engine availability", tone: "muted" as const }
+          : { label: "Kavrix engine unavailable", tone: "destructive" as const }
 
   return (
-    <header className="border-b bg-background px-4 py-4 sm:px-6">
-      <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-card shadow-xs">
-            <ShieldCheck className="size-5" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-sm font-semibold tracking-tight">Kavrix setup</h1>
-            <p className="truncate text-xs text-muted-foreground">
-              Local-first secrets firewall onboarding
-            </p>
-          </div>
-        </div>
-
-        <div className="ml-auto flex items-center gap-2">
-          <Badge variant={badge.variant}>{badge.label}</Badge>
-          <Popover>
-            <PopoverTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="How this setup works"
-                />
-              }
-            >
-              <Info className="size-4" aria-hidden="true" />
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80">
-              <PopoverHeader>
-                <PopoverTitle>How this setup works</PopoverTitle>
-                <PopoverDescription>
-                  This window guides you through the steps, but the Kavrix
-                  backend performs all validation, encryption, storage, and
-                  verification. Nothing is created or approved by this window
-                  alone.
-                </PopoverDescription>
-              </PopoverHeader>
-              <p className="text-xs leading-5 text-muted-foreground">
-                A connected badge means only that the window can reach the
-                backend; it does not mean every setup operation is available in
-                this build.
-              </p>
-            </PopoverContent>
-          </Popover>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label={`Switch to ${nextTheme} theme`}
-            onClick={onToggleTheme}
-          >
-            {theme === "dark" ? (
-              <Sun className="size-4" aria-hidden="true" />
-            ) : (
-              <Moon className="size-4" aria-hidden="true" />
+    <div className="flex h-11 items-center justify-end gap-1">
+      {connection ? (
+        <span
+          className={cn(
+            "mr-auto flex items-center gap-2 text-xs",
+            connection.tone === "destructive"
+              ? "text-destructive"
+              : "text-muted-foreground",
+          )}
+          role="status"
+        >
+          <span
+            className={cn(
+              "size-1.5 rounded-full",
+              connection.tone === "destructive"
+                ? "bg-destructive"
+                : "bg-muted-foreground",
             )}
-          </Button>
-        </div>
-      </div>
-    </header>
+            aria-hidden="true"
+          />
+          {connection.label}
+        </span>
+      ) : null}
+
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="How this setup works"
+            />
+          }
+        >
+          <Info aria-hidden="true" />
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-80">
+          <PopoverHeader>
+            <PopoverTitle>How this setup works</PopoverTitle>
+            <PopoverDescription>
+              This window guides you through the steps, but the Kavrix engine
+              performs all validation, encryption, storage, and verification.
+              Nothing is created or approved by this window alone.
+            </PopoverDescription>
+          </PopoverHeader>
+          <p className="text-xs leading-5 text-muted-foreground">
+            A connected indicator means only that the window can reach the
+            engine; it does not mean every setup operation is available in this
+            build.
+          </p>
+        </PopoverContent>
+      </Popover>
+
+    </div>
   )
 }

@@ -10,6 +10,11 @@
  * are static fixtures and mutations only echo receipts.
  */
 
+import {
+  credentialsDashboard,
+  projectsDashboard,
+} from "../features/dashboard/__fixtures__/dashboard"
+
 type Args = Record<string, unknown> | undefined
 type Request = Record<string, unknown>
 type Handler = (args: Args) => unknown
@@ -29,6 +34,111 @@ function text(value: unknown, fallback = ""): string {
 function receipt(extra: Request = {}): Request {
   return { vaultRevision: 42, ...extra }
 }
+
+function analyticsFixture(args: Args, fallback: typeof credentialsDashboard.range, counts: number[]) {
+  const req = request(args)
+  const since = text(req.since, fallback.since)
+  const until = text(req.until, fallback.until)
+  const startMs = Date.parse(since)
+  const endMs = Date.parse(until)
+  const cells: { date: string; count: number }[] = []
+  if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+    const dayMs = 24 * 60 * 60 * 1000
+    const start = startMs - (startMs % dayMs)
+    const end = endMs - (endMs % dayMs)
+    for (let day = start, index = 0; day <= end && index < 400; day += dayMs, index += 1) {
+      cells.push({
+        date: new Date(day).toISOString().slice(0, 10),
+        count: counts[index] ?? 0,
+      })
+    }
+  }
+  return {
+    range: { since, until, bucket: text(req.bucket, fallback.bucket) },
+    heatmap: { cells, max: Math.max(0, ...cells.map((cell) => cell.count)) },
+  }
+}
+
+
+function credentialSeries(cells: { date: string; count: number }[]) {
+  const buckets = cells.map((cell, index) => {
+    const references = Math.floor(cell.count * 0.4)
+    const events = cell.count - references
+    const reveals = Math.floor(events / 2)
+    const copies = Math.floor((events - reveals) / 2)
+    const denied = index === 3 && cell.count > 2 ? 1 : 0
+    return {
+      start: `${cell.date}T00:00:00.000Z`,
+      label: cell.date.slice(5),
+      events,
+      executions: Math.max(denied, Math.ceil(references / 2)),
+      deliveries: references,
+      denied,
+      durationMs: references * 1500,
+      references,
+      reveals,
+      copies,
+    }
+  })
+  const total = (key: "events" | "executions" | "deliveries" | "denied" | "durationMs" | "references") =>
+    buckets.reduce((sum, bucket) => sum + bucket[key], 0)
+  const peakBucket = buckets.reduce<(typeof buckets)[number] | null>(
+    (peak, bucket) => (bucket.references > (peak?.references ?? 0) ? bucket : peak),
+    null,
+  )
+  return {
+    buckets,
+    totals: {
+      events: total("events"),
+      executions: total("executions"),
+      deliveries: total("deliveries"),
+      denied: total("denied"),
+      durationMs: total("durationMs"),
+      references: total("references"),
+    },
+    previous: null,
+    average: buckets.length === 0 ? 0 : total("references") / buckets.length,
+    peak: peakBucket?.references ?? 0,
+    peakStart: peakBucket?.start ?? null,
+  }
+}
+
+function projectSeries(cells: { date: string; count: number }[]) {
+  const buckets = cells.map((cell, index) => ({
+    start: `${cell.date}T00:00:00.000Z`,
+    label: cell.date.slice(5),
+    events: 0,
+    executions: cell.count,
+    deliveries: Math.max(0, cell.count - (index % 3 === 0 && cell.count > 0 ? 1 : 0)),
+    denied: index === 3 && cell.count > 0 ? 1 : 0,
+    durationMs: cell.count * 1500,
+    references: cell.count,
+    reveals: 0,
+    copies: 0,
+  }))
+  const total = (key: "events" | "executions" | "deliveries" | "denied" | "durationMs" | "references") =>
+    buckets.reduce((sum, bucket) => sum + bucket[key], 0)
+  const peakBucket = buckets.reduce<(typeof buckets)[number] | null>(
+    (peak, bucket) => (bucket.executions > (peak?.executions ?? 0) ? bucket : peak),
+    null,
+  )
+  return {
+    buckets,
+    totals: {
+      events: 0,
+      executions: total("executions"),
+      deliveries: total("deliveries"),
+      denied: total("denied"),
+      durationMs: total("durationMs"),
+      references: total("references"),
+    },
+    previous: null,
+    average: buckets.length === 0 ? 0 : total("executions") / buckets.length,
+    peak: peakBucket?.executions ?? 0,
+    peakStart: peakBucket?.start ?? null,
+  }
+}
+
 
 /* ------------------------------------------------------------------ */
 /* Templates                                                          */
@@ -255,7 +365,7 @@ const FOLDERS = [folder("folder_home", "Home", null, 0), folder("folder_work", "
 
 const TAGS = [
   { id: "tag_home", name: "home", normalizedName: "home", usageCount: 1, noteUsageCount: 0 },
-  { id: "tag_network", name: "network", normalizedName: "network", usageCount: 1, noteUsageCount: 0 },
+  { id: "tag_network", name: "network", normalizedName: "network", usageCount: 1, noteUsageCount: 0, color: "#22c55e" },
   { id: "tag_prod", name: "production", normalizedName: "production", usageCount: 1, noteUsageCount: 0 },
   { id: "tag_cloud", name: "cloud", normalizedName: "cloud", usageCount: 1, noteUsageCount: 0 },
 ].map((tag) => ({ ...tag, revision: 1, createdAt: NOW, updatedAt: NOW }))
@@ -591,7 +701,20 @@ const handlers: Record<string, Handler> = {
   tag_list: () => ({ items: TAGS }),
   tag_get: () => TAGS[0],
   tag_create: () => ({ tagId: "tag_new", tagRevision: 1, vaultRevision: 43, affectedCredentials: 0, affectedNotes: 0 }),
-  tag_update: () => ({ tagId: "tag_home", tagRevision: 2, vaultRevision: 43, affectedCredentials: 1, affectedNotes: 0 }),
+  tag_update: (args) => {
+    const req = request(args)
+    const reference = typeof req.reference === "string" ? req.reference : text((req.reference ?? {}) as Request, "tag_home")
+    const tag = TAGS.find((item) => item.id === reference || item.name === reference) ?? TAGS[0]
+    if (typeof req.color === "string") Object.assign(tag, { color: req.color })
+    if (req.clearColor === true) delete (tag as Request).color
+    if (typeof req.name === "string" && req.name.trim()) {
+      tag.name = req.name.trim()
+      tag.normalizedName = req.name.trim().toLowerCase()
+    }
+    tag.revision += 1
+    tag.updatedAt = NOW
+    return { tagId: tag.id, tagRevision: tag.revision, vaultRevision: 43, affectedCredentials: tag.usageCount, affectedNotes: tag.noteUsageCount }
+  },
   tag_assign: () => ({ tagId: "tag_home", tagRevision: 2, vaultRevision: 43, affectedCredentials: 1, affectedNotes: 0 }),
   tag_unassign: () => ({ tagId: "tag_home", tagRevision: 2, vaultRevision: 43, affectedCredentials: 1, affectedNotes: 0 }),
   tag_merge: () => ({ tagId: "tag_home", tagRevision: 2, vaultRevision: 43, affectedCredentials: 2, affectedNotes: 1 }),
@@ -661,6 +784,110 @@ const handlers: Record<string, Handler> = {
   environment_variable_add: () => receipt(),
   environment_variable_update: () => receipt(),
   environment_variable_remove: () => receipt(),
+  analytics_credentials_dashboard: (args) => {
+    const fixture = analyticsFixture(args, credentialsDashboard.range, [1, 4, 2, 7, 3, 5])
+    const series = credentialSeries(fixture.heatmap.cells)
+    return {
+    ...credentialsDashboard,
+    ...fixture,
+    overview: {
+      ...credentialsDashboard.overview,
+      totalCredentials: 8,
+      recordedReferences: series.totals.references,
+      credentialsReferenced: series.totals.references > 0 ? 3 : 0,
+      deniedExecutions: series.totals.denied,
+      projectReferenced: series.totals.references > 0 ? 3 : 0,
+    },
+    distribution: [
+      { id: "injection", label: "Injection", count: series.totals.references },
+      { id: "reveal", label: "Reveal", count: series.buckets.reduce((sum, bucket) => sum + bucket.reveals, 0) },
+      { id: "copy", label: "Copy", count: series.buckets.reduce((sum, bucket) => sum + bucket.copies, 0) },
+      {
+        id: "reference-resolution",
+        label: "Reference resolution",
+        count: Math.max(
+          0,
+          series.totals.events -
+            series.buckets.reduce((sum, bucket) => sum + bucket.reveals + bucket.copies, 0),
+        ),
+      },
+      { id: "denied", label: "Denied", count: series.totals.denied },
+    ].filter((row) => row.count > 0),
+    series,
+    ranking: (() => {
+      const activeDays = fixture.heatmap.cells.filter((cell) => cell.count > 0)
+      const lastAt = `${activeDays.at(-1)?.date ?? fixture.range.since.slice(0, 10)}T12:00:00.000Z`
+      const total = series.totals.references
+      const rows = [
+        ["cred_router_admin", "Router admin", Math.ceil(total / 2), 2],
+        ["cred_prod_db", "Production database", Math.floor(total / 3), 1],
+        ["cred_cloud_key", "Cloud deploy key", Math.max(0, total - Math.ceil(total / 2) - Math.floor(total / 3)), 1],
+      ] as const
+      return rows
+        .filter((row) => row[2] > 0)
+        .map(([credentialId, name, references, projects]) => ({
+          credentialId,
+          name,
+          templateId: credentialId === "cred_prod_db" ? "database" : "api-key",
+          references,
+          projects,
+          lastRecordedAt: lastAt,
+        }))
+    })(),
+    recent: (() => {
+      const activeDays = fixture.heatmap.cells.filter((cell) => cell.count > 0)
+      const day = activeDays.at(-1)?.date ?? fixture.range.since.slice(0, 10)
+      return [
+        {
+          timestamp: `${day}T12:04:00.000Z`,
+          credentialId: "cred_router_admin",
+          credentialName: "Router admin",
+          operation: "copy",
+          source: "dashboard",
+          result: "recorded",
+        },
+        {
+          timestamp: `${day}T12:02:00.000Z`,
+          credentialId: "cred_prod_db",
+          credentialName: "Production database",
+          operation: "injection",
+          source: "API service / production",
+          result: "delivered",
+        },
+        {
+          timestamp: `${day}T11:58:00.000Z`,
+          credentialId: "cred_cloud_key",
+          credentialName: "Cloud deploy key",
+          operation: "reference-resolution",
+          source: "API service / production",
+          result: "resolved",
+        },
+      ]
+    })(),
+    health: [
+      { credentialId: "cred_router_admin", name: "Router admin", kind: "expired", detail: "Expired 2026-12-01." },
+      { credentialId: "cred_prod_db", name: "Production database", kind: "rotation-due", detail: "Rotation due." },
+      { credentialId: "cred_cloud_key", name: "Cloud deploy key", kind: "never-referenced", detail: "Never referenced." },
+    ],
+    }
+  },
+  analytics_projects_dashboard: (args) => {
+    const fixture = analyticsFixture(args, projectsDashboard.range, [1, 0, 1, 1, 0, 1])
+    const series = projectSeries(fixture.heatmap.cells)
+    return {
+      ...projectsDashboard,
+      ...fixture,
+      series,
+      overview: {
+        ...projectsDashboard.overview,
+        executions: series.totals.executions,
+        deliveries: series.totals.deliveries,
+        denied: series.totals.denied,
+        references: series.totals.references,
+      },
+    }
+  },
+
   usage_list: (args) => {
     const req = request(args)
     if (req.executions === true) return { items: EXECUTIONS }
@@ -805,9 +1032,9 @@ function executionDetails(executionId: string): Request {
       deliveredVariableCount: 3,
       cleanupOutcome: "clean",
       processId: 4242,
-      timeline: [{ at: summary.requestedAt, event: "requested" }],
+      runnerProcessId: 4241,
     },
-    timeline: [{ at: summary.requestedAt, event: "requested" }],
+    timeline: USAGE_EVENTS.filter((event) => event.executionId === summary.id),
     output: { stdout: "Preview output\n", stderr: "", truncated: false },
   }
 }

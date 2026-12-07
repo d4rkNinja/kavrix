@@ -55,6 +55,9 @@ describe("credential usage section", () => {
 
   it("states availability honestly when no reader is wired", () => {
     render(<CredentialUsageSection credentialId="item_1" />)
-    expect(screen.getByText(/Usage metadata is available in the desktop app/)).toBeInTheDocument()
+    // Without a reader there is no usage source in this window; the section
+    // must say so rather than implying data exists elsewhere.
+    expect(screen.getByText(/Usage metadata is unavailable in this window/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Refresh usage" })).not.toBeInTheDocument()
   })
 })

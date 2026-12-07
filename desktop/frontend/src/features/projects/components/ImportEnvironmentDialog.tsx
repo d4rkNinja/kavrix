@@ -1,6 +1,7 @@
 import { useRef, useState } from "react"
 import { Check, FileText, TriangleAlert, Upload } from "lucide-react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -182,7 +183,7 @@ export function ImportEnvironmentDialog({
               <Label htmlFor="import-strategy">Conflict strategy</Label>
               <Select value={strategy} onValueChange={(value) => setStrategy(value as ConflictStrategy)}>
                 <SelectTrigger id="import-strategy" className="w-full">
-                  <SelectValue />
+                  <SelectValue>{strategy === "reject" ? "Reject conflicting names" : strategy === "skip" ? "Skip existing names" : "Replace existing values"}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="reject">Reject conflicting names</SelectItem>
@@ -191,7 +192,11 @@ export function ImportEnvironmentDialog({
                 </SelectContent>
               </Select>
             </div>
-            {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
           </div>
         ) : null}
 
@@ -242,7 +247,11 @@ export function ImportEnvironmentDialog({
                 </TableBody>
               </Table>
             </div>
-            {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
           </div>
         ) : null}
 
@@ -256,7 +265,11 @@ export function ImportEnvironmentDialog({
               Environment revision {receipt.environmentRevision ?? "updated"}
               {receipt.vaultRevision !== undefined ? ` · vault revision ${receipt.vaultRevision}` : ""}
             </p>
-            {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
           </div>
         ) : null}
 

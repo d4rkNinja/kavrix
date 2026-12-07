@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { ArrowLeftRight } from "lucide-react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -81,7 +82,13 @@ export function CompareEnvironmentSheet({
         <div className="grid gap-3 px-4">
           <div className="grid gap-1.5">
             <Label htmlFor="compare-other">Compare with</Label>
-            <Select value={other} onValueChange={(value) => setOther(value ?? "")}>
+            <Select
+              value={other}
+              onValueChange={(value) => {
+                setOther(value ?? "")
+                setReport(null)
+              }}
+            >
               <SelectTrigger id="compare-other" className="w-full">
                 <SelectValue placeholder="Choose an environment" />
               </SelectTrigger>
@@ -94,7 +101,11 @@ export function CompareEnvironmentSheet({
               </SelectContent>
             </Select>
           </div>
-          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
           {report ? (
             <div className="grid gap-2">
               <div className="flex flex-wrap gap-2 text-xs">

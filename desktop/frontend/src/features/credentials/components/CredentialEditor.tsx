@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -505,7 +506,11 @@ export function CredentialEditor({
                   }}
                 />
               ) : null}
-              {error ? <p className="text-sm text-destructive">{error}</p> : null}
+              {error ? (
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : null}
             </div>
           )}
           </div>

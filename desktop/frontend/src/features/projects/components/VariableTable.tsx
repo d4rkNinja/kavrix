@@ -1,10 +1,28 @@
 import { useMemo, useState } from "react"
-import { KeyRound, LockKeyhole, Pencil, Plus, Search, Trash2, TriangleAlert } from "lucide-react"
+import {
+  Check,
+  Copy,
+  KeyRound,
+  ListChecks,
+  LockKeyhole,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import {
   Table,
@@ -17,6 +35,13 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { EnvironmentVariable, ValidationIssue } from "../service"
 
+/**
+ * Environment variables table.
+ *
+ * Values are always masked: the workspace never requests plaintext to fill a
+ * cell. Sensitivity is the only additional value metadata shown, and a row
+ * only carries a warning marker when validation actually reported a problem.
+ */
 export function VariableTable({
   variables,
   issues,
@@ -26,7 +51,6 @@ export function VariableTable({
   onEdit,
   onRemove,
   onBulkRemove,
-  validated,
   disabled,
 }: {
   variables: EnvironmentVariable[]
@@ -37,11 +61,13 @@ export function VariableTable({
   onEdit: (variable: EnvironmentVariable) => void
   onRemove: (variable: EnvironmentVariable) => void
   onBulkRemove: (variables: EnvironmentVariable[]) => void
-  /** Whether a validation report exists for this environment. */
-  validated?: boolean
   disabled?: boolean
 }) {
   const [query, setQuery] = useState("")
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const clipboardAvailable = typeof navigator !== "undefined" && Boolean(navigator.clipboard)
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle) return variables
@@ -51,6 +77,7 @@ export function VariableTable({
         .some((value) => value.toLowerCase().includes(needle)),
     )
   }, [variables, query])
+
   const allSelected = filtered.length > 0 && filtered.every((variable) => selected.has(variable.id))
   const selectedVariables = variables.filter((variable) => selected.has(variable.id))
 
@@ -70,40 +97,72 @@ export function VariableTable({
     onSelectedChange(next)
   }
 
+  async function copyName(variable: EnvironmentVariable) {
+    if (!clipboardAvailable) return
+    try {
+      await navigator.clipboard.writeText(variable.name)
+      setCopiedId(variable.id)
+      window.setTimeout(() => setCopiedId((current) => (current === variable.id ? null : current)), 1200)
+    } catch {
+      setCopiedId(null)
+    }
+  }
+
+  function exitSelection() {
+    onSelectedChange(new Set())
+    setSelectionMode(false)
+  }
+
   return (
-    <div className="flex min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center gap-2 px-5 py-2">
         <div className="relative min-w-48 flex-1 sm:max-w-72">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Search
+            className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
           <Input
             aria-label="Search variables"
             placeholder="Search variables…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="h-7 pl-7 text-xs"
+            className="h-8 pl-7 text-xs"
           />
         </div>
         <span className="text-xs text-muted-foreground">
           {filtered.length === variables.length
-            ? `${variables.length} variables`
+            ? `${variables.length} variable${variables.length === 1 ? "" : "s"}`
             : `${filtered.length} of ${variables.length}`}
         </span>
         <div className="flex-1" />
-        {selectedVariables.length > 0 ? (
+        {selectionMode ? (
           <>
-            <Button type="button" variant="destructive" size="sm" disabled={disabled} onClick={() => onBulkRemove(selectedVariables)}>
-              <Trash2 /> Remove {selectedVariables.length} selected
+            <span className="text-xs text-muted-foreground">{selected.size} selected</span>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={disabled || selectedVariables.length === 0}
+              onClick={() => onBulkRemove(selectedVariables)}
+            >
+              <Trash2 /> Remove
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => onSelectedChange(new Set())}>
-              Clear
+            <Button type="button" variant="ghost" size="sm" onClick={exitSelection}>
+              Done
             </Button>
           </>
-        ) : null}
-        <Button type="button" size="sm" disabled={disabled} onClick={onAdd}>
-          <Plus /> Variable
-        </Button>
+        ) : (
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={() => setSelectionMode(true)}>
+              <ListChecks /> Select
+            </Button>
+            <Button type="button" size="sm" disabled={disabled} onClick={onAdd}>
+              <Plus /> Variable
+            </Button>
+          </>
+        )}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto max-xl:overflow-visible">
+      <div className="min-h-0 flex-1 overflow-auto">
         {variables.length === 0 ? (
           <Empty className="m-3">
             <EmptyHeader>
@@ -130,109 +189,158 @@ export function VariableTable({
           <Table>
             <TableHeader className="sticky top-0 z-1 bg-background">
               <TableRow>
-                <TableHead className="w-8">
-                  <Checkbox
-                    aria-label="Select all visible variables"
-                    checked={allSelected}
-                    onCheckedChange={(checked) => toggleAll(checked === true)}
-                  />
+                {selectionMode ? (
+                  <TableHead className="w-8">
+                    <Checkbox
+                      aria-label="Select all visible variables"
+                      checked={allSelected}
+                      onCheckedChange={(checked) => toggleAll(checked === true)}
+                    />
+                  </TableHead>
+                ) : null}
+                <TableHead>Variable</TableHead>
+                <TableHead className="w-28">Value</TableHead>
+                <TableHead>Source</TableHead>
+                <TableHead className="w-12 text-right">
+                  <span className="sr-only">Actions</span>
                 </TableHead>
-                <TableHead>Name</TableHead>
-                <TableHead className="hidden 2xl:table-cell">Source</TableHead>
-                <TableHead className="hidden md:table-cell">Flags</TableHead>
-                {validated ? <TableHead className="hidden md:table-cell">Status</TableHead> : null}
-                <TableHead className="w-20 text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.map((variable) => {
                 const variableIssues = issues.get(variable.name) ?? []
-                const worst = variableIssues.find((issue) => issue.severity === "error") ?? variableIssues[0]
+                const worst =
+                  variableIssues.find((issue) => issue.severity === "error") ?? variableIssues[0]
+                const issueLabel = worst
+                  ? worst.code === "missing-credential"
+                    ? "broken reference"
+                    : worst.severity === "error"
+                      ? "invalid"
+                      : "warning"
+                  : null
                 return (
-                  <TableRow key={variable.id} data-state={selected.has(variable.id) ? "selected" : undefined}>
-                    <TableCell>
-                      <Checkbox
-                        aria-label={`Select ${variable.name}`}
-                        checked={selected.has(variable.id)}
-                        onCheckedChange={(checked) => toggleOne(variable.id, checked === true)}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <div className="font-mono text-xs font-medium">{variable.name}</div>
-                      {variable.description ? (
-                        <div className="max-w-64 truncate text-xs text-muted-foreground">{variable.description}</div>
-                      ) : null}
-                      <div className="mt-0.5 flex items-center gap-1.5 md:hidden">
-                        {variable.sensitive ? (
-                          <span className="flex items-center gap-0.5 text-xs text-muted-foreground" title="Sensitive value">
-                            <LockKeyhole className="size-3" aria-hidden="true" />
-                            <span className="sr-only">Sensitive</span>
-                          </span>
-                        ) : null}
-                        {variable.required ? (
-                          <span className="text-xs text-muted-foreground" title="Required">required</span>
-                        ) : null}
-                        {worst ? (
-                          <TriangleAlert
-                            className={worst.severity === "error" ? "size-3 text-destructive" : "size-3 text-muted-foreground"}
-                            aria-label={worst.message}
-                          />
-                        ) : null}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden max-w-44 2xl:table-cell">
-                      {variable.sourceKind === "credentialReference" ? (
-                        <span className="flex min-w-0 items-center gap-1 text-xs">
-                          <KeyRound className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                          <span className="truncate font-mono">{variable.fieldKey ?? "field"}</span>
-                          <span className="max-w-28 truncate text-muted-foreground">
-                            {variable.credentialId}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                          <LockKeyhole className="size-3.5 shrink-0" aria-hidden="true" />
-                          <span className="truncate">
-                            {variable.empty ? "Direct value (empty)" : "Direct encrypted value"}
-                          </span>
-                          {variable.empty ? null : <span aria-hidden="true" className="font-mono tracking-widest">••••••</span>}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <div className="flex flex-wrap gap-1">
-                        {variable.sensitive ? (
-                          <Badge variant="secondary">{variable.sourceKind === "credentialReference" ? "inherited policy" : "sensitive"}</Badge>
-                        ) : null}
-                        {variable.required ? <Badge variant="outline">required</Badge> : null}
-                      </div>
-                    </TableCell>
-                    {validated ? (
-                      <TableCell className="hidden md:table-cell">
+                  <TableRow
+                    key={variable.id}
+                    data-state={selected.has(variable.id) ? "selected" : undefined}
+                  >
+                    {selectionMode ? (
+                      <TableCell>
+                        <Checkbox
+                          aria-label={`Select ${variable.name}`}
+                          checked={selected.has(variable.id)}
+                          onCheckedChange={(checked) => toggleOne(variable.id, checked === true)}
+                        />
+                      </TableCell>
+                    ) : null}
+                    <TableCell className="max-w-72">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate font-mono text-xs font-medium">{variable.name}</span>
                         {worst ? (
                           <Tooltip>
                             <TooltipTrigger
                               render={
-                                <Badge variant={worst.severity === "error" ? "destructive" : "outline"} className="gap-1" />
+                                <TriangleAlert
+                                  className={
+                                    worst.severity === "error"
+                                      ? "size-3.5 shrink-0 text-destructive"
+                                      : "size-3.5 shrink-0 text-muted-foreground"
+                                  }
+                                  aria-label={worst.message}
+                                />
                               }
-                            >
-                              <TriangleAlert className="size-3" />
-                              {worst.severity === "error" ? "broken reference" : "warning"}
-                            </TooltipTrigger>
-                            <TooltipContent>{worst.message}</TooltipContent>
+                            />
+                            <TooltipContent className="max-w-xs">{worst.message}</TooltipContent>
                           </Tooltip>
+                        ) : null}
+                        {issueLabel ? (
+                          <span
+                            className={
+                              worst.severity === "error"
+                                ? "shrink-0 text-xs font-medium text-destructive"
+                                : "shrink-0 text-xs text-muted-foreground"
+                            }
+                          >
+                            {issueLabel}
+                          </span>
+                        ) : null}
+                      </div>
+                      {variable.description ? (
+                        <div className="max-w-64 truncate text-xs text-muted-foreground">
+                          {variable.description}
+                        </div>
+                      ) : null}
+                    </TableCell>
+                    <TableCell>
+                      <span className="flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                        {variable.sensitive ? (
+                          <LockKeyhole className="size-3 shrink-0" aria-hidden="true" />
+                        ) : null}
+                        {variable.empty ? (
+                          <span className="font-sans">Empty</span>
                         ) : (
-                          <span className="text-xs text-muted-foreground">ok</span>
+                          <>
+                            <span aria-hidden="true" className="tracking-widest">
+                              ••••••
+                            </span>
+                            <span className="sr-only">
+                              {variable.sensitive ? "Sensitive value, masked" : "Value, masked"}
+                            </span>
+                          </>
                         )}
-                      </TableCell>
-                    ) : null}
+                      </span>
+                    </TableCell>
+                    <TableCell className="max-w-56">
+                      {variable.sourceKind === "credentialReference" ? (
+                        <>
+                          <span className="flex items-center gap-1 text-xs">
+                            <KeyRound className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            Reference
+                          </span>
+                          <span
+                            className="block truncate font-mono text-xs text-muted-foreground"
+                            title={`${variable.fieldKey ?? "field"} · ${variable.credentialId ?? "credential"}`}
+                          >
+                            <span>{variable.fieldKey ?? "field"}</span>
+                            <span aria-hidden="true"> · </span>
+                            <span>{variable.credentialId ?? "credential"}</span>
+                          </span>
+                        </>
+                      ) : (
+                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                          Direct
+                        </span>
+                      )}
+                    </TableCell>
                     <TableCell className="text-right">
-                      <Button type="button" variant="ghost" size="icon-xs" aria-label={`Edit ${variable.name}`} disabled={disabled} onClick={() => onEdit(variable)}>
-                        <Pencil />
-                      </Button>
-                      <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${variable.name}`} disabled={disabled} onClick={() => onRemove(variable)}>
-                        <Trash2 />
-                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={`Actions for ${variable.name}`}
+                              disabled={disabled}
+                            />
+                          }
+                        >
+                          <MoreHorizontal />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuItem onClick={() => onEdit(variable)}>
+                            <Pencil /> Edit
+                          </DropdownMenuItem>
+                          {clipboardAvailable ? (
+                            <DropdownMenuItem onClick={() => void copyName(variable)}>
+                              {copiedId === variable.id ? <Check /> : <Copy />} Copy name
+                            </DropdownMenuItem>
+                          ) : null}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" onClick={() => onRemove(variable)}>
+                            <Trash2 /> Remove
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </TableCell>
                   </TableRow>
                 )

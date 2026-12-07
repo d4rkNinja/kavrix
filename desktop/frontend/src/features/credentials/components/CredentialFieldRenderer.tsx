@@ -3,7 +3,13 @@ import { useId, useState } from "react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import type { CredentialFieldType, FieldValueInput } from "../contracts"
 
@@ -197,13 +203,18 @@ export function CredentialFieldRenderer({
 
   if (fieldType === "boolean") {
     if (mode === "edit") {
+      const replacementLabel =
+        booleanReplacement === "true"
+          ? "Replace with true"
+          : booleanReplacement === "false"
+            ? "Replace with false"
+            : "Keep current value"
       return (
         <div className="grid gap-1.5">
-          <NativeSelect
-            id={inputId}
+          <Select
             value={booleanReplacement}
-            onChange={(event) => {
-              const next = event.target.value
+            onValueChange={(next) => {
+              if (!next) return
               setBooleanReplacement(next)
               if (next === "true" || next === "false") {
                 emit({ kind: "boolean", flag: next === "true" })
@@ -211,12 +222,16 @@ export function CredentialFieldRenderer({
                 emit(undefined)
               }
             }}
-            aria-label={label}
           >
-            <NativeSelectOption value="keep">Keep current value</NativeSelectOption>
-            <NativeSelectOption value="true">Replace with true</NativeSelectOption>
-            <NativeSelectOption value="false">Replace with false</NativeSelectOption>
-          </NativeSelect>
+            <SelectTrigger id={inputId} aria-label={label}>
+              <SelectValue>{replacementLabel}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="keep">Keep current value</SelectItem>
+              <SelectItem value="true">Replace with true</SelectItem>
+              <SelectItem value="false">Replace with false</SelectItem>
+            </SelectContent>
+          </Select>
           <p className="text-xs text-muted-foreground">
             The stored boolean is not read into this form.
           </p>

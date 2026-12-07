@@ -1,6 +1,6 @@
 # Repository structure
 
-The approved target repository organization is documentation/rules/Devin agent operations plus one root Rust package. The current implementation uses `src/` at the repository root, not a nested `src-tauri` package.
+The approved target repository organization is documentation/rules/Factory agent operations plus one root Rust package. The current implementation uses `src/` at the repository root, not a nested `src-tauri` package.
 
 ```text
 kavrix/
@@ -10,8 +10,11 @@ kavrix/
 ├── CONTRIBUTING.md
 ├── docs/                 # product/features/architecture/contracts/security/migration/engineering/adr
 ├── rules/                # binding engineering rules
-├── .devin/skills/        # canonical reusable agent skills
-├── .devin/agents/        # canonical roles, pipelines, handoffs, checklists
+├── .factory/skills/      # canonical reusable agent skills
+├── .factory/droids/      # canonical droid roles
+├── .factory/pipelines/   # canonical feature/incident pipelines
+├── .factory/handoffs/    # substantive handoff evidence
+├── .factory/checklists/  # orchestrator and independent-review checklists
 ├── desktop/frontend/     # approved React/TypeScript presentation assets
 ├── src/                  # one Rust modular monolith
 ├── scripts/              # verification and maintenance scripts
@@ -23,7 +26,7 @@ ADR 0007 approves React/TypeScript frontend assets in `desktop/frontend/`; they 
 
 ## Harness registration
 
-`.devin/skills/` and `.devin/agents/` are the canonical engineering artifacts and the active Devin CLI harness location. Do not recreate duplicate root-level `skills/` or `agents/` directories.
+`.factory/skills/` and `.factory/droids/` are the canonical engineering artifacts and the active Factory harness location, with pipelines, handoffs, and checklists under `.factory/pipelines/`, `.factory/handoffs/`, and `.factory/checklists/`. Do not recreate duplicate root-level `skills/` or `agents/` directories.
 
 ## Responsibility rules
 

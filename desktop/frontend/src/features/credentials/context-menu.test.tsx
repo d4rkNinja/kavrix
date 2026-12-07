@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -110,13 +110,19 @@ beforeEach(() => {
 
 async function renderScreen(items: CredentialSummary[], overrides: Partial<CredentialService> = {}) {
   const service = makeService(items, overrides)
-  render(<CredentialsScreen service={service} />)
+  render(<CredentialsScreen service={service} organizationSelection={{ kind: "all" }} />)
   await waitFor(() => expect(screen.getByText(items[0].name)).toBeInTheDocument())
   return service
 }
 
+async function enterSelectionMode(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "More credential actions" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Select multiple" }))
+}
+
 function rowOf(name: string): HTMLElement {
-  const label = screen.getByText(name)
+  const list = screen.getByRole("list", { name: "Credentials" })
+  const label = within(list).getByText(name)
   const row = label.closest("button")
   if (!row) throw new Error(`no row button for ${name}`)
   return row
@@ -264,6 +270,7 @@ describe("credential row context menu", () => {
     const user = userEvent.setup()
     const items = [summary("item_1", "Router admin"), summary("item_2", "Switch admin", { folderId: "folder_1" })]
     await renderScreen(items)
+    await enterSelectionMode(user)
     // Context menu path on a single row.
     fireEvent.contextMenu(rowOf("Router admin"))
     await user.click(await screen.findByRole("menuitem", { name: "Move to folder…" }))
@@ -280,6 +287,7 @@ describe("credential row context menu", () => {
     const user = userEvent.setup()
     const items = [summary("item_1", "Router admin"), summary("item_2", "Switch admin", { folderId: "folder_1" })]
     await renderScreen(items)
+    await enterSelectionMode(user)
     await user.click(screen.getByRole("checkbox", { name: "Select Router admin for bulk actions" }))
     await user.click(screen.getByRole("checkbox", { name: "Select Switch admin for bulk actions" }))
     fireEvent.contextMenu(rowOf("Router admin"))
@@ -299,6 +307,7 @@ describe("credential row context menu", () => {
     const user = userEvent.setup()
     const items = [summary("item_1", "Router admin", { folderId: "folder_1" }), summary("item_2", "Switch admin", { folderId: "folder_1" })]
     await renderScreen(items)
+    await enterSelectionMode(user)
     vi.mocked(invoke).mockImplementation(async (command: string) => {
       if (command === "credential_bulk_move") return { credentialIds: ["item_1", "item_2"], vaultRevision: 6 }
       return { items: [] }
@@ -321,6 +330,7 @@ describe("credential row context menu", () => {
     const user = userEvent.setup()
     const items = [summary("item_1", "Router admin"), summary("item_2", "Switch admin")]
     await renderScreen(items)
+    await enterSelectionMode(user)
     await user.click(screen.getByRole("checkbox", { name: "Select Router admin for bulk actions" }))
     await user.click(screen.getByRole("checkbox", { name: "Select Switch admin for bulk actions" }))
     fireEvent.contextMenu(rowOf("Router admin"))
@@ -339,6 +349,7 @@ describe("credential row context menu", () => {
       summary("item_3", "Firewall admin"),
     ]
     await renderScreen(items)
+    await enterSelectionMode(user)
     await user.click(screen.getByRole("checkbox", { name: "Select Router admin for bulk actions" }))
     await user.click(screen.getByRole("checkbox", { name: "Select Switch admin for bulk actions" }))
     fireEvent.contextMenu(rowOf("Firewall admin"))
@@ -357,6 +368,7 @@ describe("credential row context menu", () => {
     const user = userEvent.setup()
     const items = [summary("item_1", "Router admin"), summary("item_2", "Switch admin")]
     await renderScreen(items)
+    await enterSelectionMode(user)
     await user.click(screen.getByRole("checkbox", { name: "Select Router admin for bulk actions" }))
     await user.click(screen.getByRole("checkbox", { name: "Select Switch admin for bulk actions" }))
     fireEvent.contextMenu(rowOf("Router admin"))

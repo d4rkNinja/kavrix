@@ -68,6 +68,18 @@ describe("usage screen", () => {
     expect(await screen.findByText("No executions recorded")).toBeInTheDocument()
   })
 
+  it("starts pre-filtered when opened from a project", async () => {
+    const listExecutions = vi.fn(async () => [execution])
+    render(
+      <UsageScreen
+        service={makeService({ listExecutions })}
+        initialProjectId="project_1"
+      />,
+    )
+    await screen.findByText("/bin/echo")
+    expect(listExecutions).toHaveBeenCalledWith(expect.objectContaining({ projectId: "project_1" }))
+  })
+
   it("filters rows by search and clears back to the full list", async () => {
     const user = userEvent.setup()
     render(<UsageScreen service={makeService()} />)
@@ -77,5 +89,44 @@ describe("usage screen", () => {
     expect(screen.getByText("No executions match the filters")).toBeInTheDocument()
     await user.click(screen.getAllByRole("button", { name: "Clear filters" })[0])
     expect(await screen.findByText("/bin/echo")).toBeInTheDocument()
+  })
+
+  it("renders real execution fields through the data table without selection affordances", async () => {
+    render(<UsageScreen service={makeService()} />)
+    await screen.findByText("/bin/echo")
+    expect(screen.getByText("Backend")).toBeInTheDocument()
+    expect(screen.getByText("dev")).toBeInTheDocument()
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0)
+  })
+
+  it("sorts the rendered execution rows from a table header", async () => {
+    const user = userEvent.setup()
+    const executions: UsageExecution[] = [
+      { ...execution, id: "exec_2", executable: "/bin/zeta" },
+      { ...execution, id: "exec_1", executable: "/bin/alpha" },
+    ]
+    render(<UsageScreen service={makeService({ listExecutions: vi.fn(async () => executions) })} />)
+    await screen.findByText("/bin/zeta")
+    await user.click(screen.getByRole("button", { name: "Operation" }))
+    const operationLinks = screen.getAllByRole("button", { name: /^Open execution details for/ })
+    expect(operationLinks.map((link) => link.textContent)).toEqual(["/bin/alpha", "/bin/zeta"])
+  })
+
+  it("sorts the full result set, not only the visible page", async () => {
+    const user = userEvent.setup()
+    // Twelve rows in descending order: the first page holds run-11..run-02.
+    // A page-local sort would leave run-00/run-01 off screen entirely.
+    const executions: UsageExecution[] = Array.from({ length: 12 }, (_, index) => ({
+      ...execution,
+      id: `exec_${index}`,
+      executable: `/bin/run-${String(index).padStart(2, "0")}`,
+    })).reverse()
+    render(<UsageScreen service={makeService({ listExecutions: vi.fn(async () => executions) })} />)
+    await screen.findByText("/bin/run-11")
+    await user.click(screen.getByRole("button", { name: "Operation" }))
+    const operationLinks = screen.getAllByRole("button", { name: /^Open execution details for/ })
+    expect(operationLinks.map((link) => link.textContent)).toEqual(
+      Array.from({ length: 10 }, (_, index) => `/bin/run-${String(index).padStart(2, "0")}`),
+    )
   })
 })

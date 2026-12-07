@@ -2,6 +2,37 @@
 
 This register records current evidence and its limits. It must not be read as a release approval. Evidence is host- and scope-bound; unlisted platforms, deployment shapes, and interface behaviors are unverified.
 
+## KAV-UI-001 local desktop build smoke snapshot (2026-12-07, Windows development host)
+
+Scope: local test build of the real single-package Rust/Tauri application with the current production React assets embedded through the custom-protocol build. This is not release packaging, installer evidence, signing evidence, or a production-readiness claim.
+
+Build and smoke evidence on this Windows host:
+
+- `npm --prefix desktop/frontend run build` — passed; the existing non-fatal >500 kB chunk warning remains.
+- `cargo build --locked --release --features custom-protocol` — passed in 4m23s; only the pre-existing unused-`rustix` manifest warning was emitted.
+- Artifact: `target/release/kavrix.exe`, 33 MiB, SHA-256 `74f76d82a789d609f295caabf2ac0263ef476a04f91e74015bfbb30f3360050f`.
+- `./target/release/kavrix.exe --version` — passed, output `kavrix 0.1.0`.
+- `./target/release/kavrix.exe desktop --help` — passed and confirms the desktop route.
+- The production `desktop/frontend/dist` output did not contain the development mock IPC markers (`vault_ui_preview`, `mock-ipc`, or `preview.html`). The built desktop was launched as `kavrix.exe desktop`, not through Vite or `preview.html`.
+- Isolated smoke launch used repository-local `HOME`, `APPDATA`, `XDG_CONFIG_HOME`, and `WEBVIEW2_USER_DATA_FOLDER` values under `target/desktop-smoke/`. The process remained alive and responding with a visible top-level window titled `Kavrix`; stdout and stderr were both zero bytes. The process was then terminated. This proves runtime startup and real webview creation on this host only; it does not prove onboarding completion, vault unlock, secret operations, packaging, installer behavior, or visual correctness inside the production window.
+- Convenience launcher written for local testing: `target/release/start-kavrix-desktop.cmd`. It is a disposable build artifact, not packaging implementation.
+
+## KAV-UI-001 desktop polish snapshot (2026-12-07, Windows development host)
+
+Scope: presentation-only consolidation in `desktop/frontend` for status/outcome badges, shared metadata and metric lists, empty/loading/error states, Appearance single-choice controls, and the development-preview execution fixture. No Rust/backend behavior was changed.
+
+Evidence on this Windows host:
+
+- `npm run typecheck` — passed.
+- `npm run lint` — exit 0 with **401 warnings, 0 errors**; warnings remain pre-existing review signals, mostly shadcn restyle and React effect warnings. The starting baseline for this pass was 411 warnings, 0 errors.
+- `npm run test` — passed: **40 files, 311 tests**.
+- `npm run build` — passed; the existing non-fatal >500 kB chunk warning remains.
+- Browser development preview (`preview.html`, mock IPC) in Carbon visually showed the shared Dot Matrix metric summary, badge-treated recent credential outcomes, badge-treated Usage execution outcomes, and a destructive `Alert` in the execution detail error path. Independent Chrome DevTools Protocol verification then rechecked Carbon and Paper: the recent-activity outcome badges rendered in both themes, the Paper Usage screen rendered the shared metric summary plus `succeeded`/`failed` badges, the execution-detail sheet opened successfully with real variable-delivery, metadata, timeline, revision, and cleanup badges, and the Appearance density `ToggleGroup` changed the root density token to `compact`. This is development-preview evidence only, not production Tauri/webview evidence.
+- `git diff --check` — exit 0.
+- `scripts/check-ui-anti-slop.py` could not be rerun on this Windows shell because both the Python Store shim and `py` launcher resolve to a missing interpreter. The script remains unverified for this final pass rather than passed.
+
+Limits: no clipboard, secret handling, authorization, MongoDB, packaging, production Tauri/webview, or cross-platform claim is made.
+
 ## KAV-ONB-001 current host snapshot
 
 Host: macOS arm64 development machine. Worktree: uncommitted `main-rust` implementation. Test artifacts were confined below `target/kavrix-test-tmp/` during verification and are cleaned after use. Synthetic passphrases/URIs only; no production secrets were used.
@@ -360,3 +391,258 @@ Final gate sweep for the current tree on macOS arm64:
 - `cargo deny --locked check all`: `advisories ok, bans ok, licenses ok, sources ok` with pre-existing default-feature warnings.
 
 Non-evidence/limits: no interactive terminal confirmation PTY test, no crash/partial-deletion fault-injection matrix, no MongoDB destruction behavior, no Windows/Linux evidence, no TUI/desktop adapter, no audit-event emission because the audit surface is unimplemented, and no independent security-review subagent sign-off for this destruction workflow. Multi-file destruction is not atomic; partial failure is reported rather than rolled back.
+
+
+## 2026-12-06 dashboard analytics snapshot (documentation update)
+
+Host: Windows 10.0.26300 development machine. Branch `main-rust`, uncommitted worktree. Synthetic data only; no production vault was read. This entry was written while updating design and engineering documentation, so it records what was actually run and nothing more.
+
+- `cargo test --locked analytics --lib`: **passed, 7/7** -
+  `window_defaults_and_rejects_invalid_ranges`,
+  `credential_series_totals_match_recorded_records`,
+  `project_dashboard_reports_outcomes_distributions_and_durations`,
+  `project_filter_scopes_the_series`,
+  `forecast_gates_on_volume_and_period_progress`,
+  `dashboard_output_never_contains_environment_values`, and
+  `missing_credential_reference_is_reported`. This is targeted unit evidence
+  for the Rust aggregation service, not interface or visual evidence.
+- Desktop dashboard source exists under
+  `desktop/frontend/src/features/dashboard/` with typed contracts mirroring the
+  Rust serialization. Both dashboards (Credentials, Projects) are wired as
+  their mode's landing destination, and the workspace transition preference
+  lives in `features/workspace/workspace-transition.tsx`.
+- TUI dashboard and terminal transition: **not present in this tree**. The TUI
+  provides the usage view (executions, events, active tab, aggregate
+  statistics) and project screens, but no analytics dashboard and no
+  transition overlay. The TUI rules in `docs/design/interaction-patterns.md`
+  are therefore normative design constraints, not evidence of implementation.
+- Full gates (`cargo fmt`/`check`/`clippy`/`test`/`build`, boundary and docs
+  scripts, frontend `ci`/`typecheck`/`lint`/`test`/`build`, `cargo audit`,
+  `cargo deny`): **pending final verification** for this tree.
+  `python3 -B scripts/check-docs.py` could not run on this host because no
+  Python interpreter resolved; it remains unverified, not passed.
+- Visual verification: **none**. No GUI automation was available, so there is
+  no screenshot, keyboard, or webview interaction evidence for either
+  dashboard, and the TUI was not exercised interactively. jsdom tests are not
+  visual evidence.
+- No MongoDB, cross-platform, or production-vault evidence exists for the
+  analytics path.
+
+## 2026-12-07 dashboard and TUI final verification snapshot
+
+Host: Windows 10.0.26300 development machine. Branch `main-rust`, uncommitted
+worktree. Synthetic data only. This supersedes the TUI line in the
+2026-12-06 entry: the Ratatui Credentials and Projects dashboards and the
+terminal transition are now implemented in `src/presentation/tui/`
+(`dashboard.rs`, `screens/dashboard.rs`, `transition.rs`), and the TUI suite is
+128/128 passing.
+
+- `cargo fmt --all -- --check`, `cargo check --locked --all-targets`,
+  `cargo clippy --locked --all-targets -- -D warnings`: **passed** (only the
+  pre-existing unused-`rustix` manifest warning).
+- `cargo test --locked --lib presentation::tui`: **passed, 128 tests**
+  (10 added: dashboard ownership/errors/scroll, transition policy, empty and
+  stale rendering, ASCII glyphs).
+- `cargo test --locked --lib activity::analytics`: **passed, 7 tests**.
+- `cargo test --locked`: **335 passed, 70 failed, 1 ignored**. All 70 failures
+  are Windows platform limitations in protected-filesystem, credential
+  integration, and onboarding integration tests
+  (`owner-only protected filesystem enforcement is not implemented on this
+  platform`, `configuration directory is unsafe`); none is in the analytics or
+  TUI code. The full suite is therefore not green on this host.
+- `cargo build --locked --release --features custom-protocol`: **passed**
+  (5m38s). Plain `cargo build --locked --release` was not run because it would
+  overwrite the production binary with a dev-URL build; the custom-protocol
+  build is the desktop release artifact.
+- Frontend: `typecheck` **passed**; `test` **255/255 across 30 files**;
+  `lint` **0 errors, 396 warnings**; `build` **passed** with the pre-existing
+  chunk-size warning.
+- Boundary, documentation-consistency, and anti-slop scripts: **not run**,
+  because no Python interpreter is installed on this host. Unverified, not
+  passed.
+- Visual verification: **none**. No GUI automation was available, and the TUI
+  was not exercised interactively; jsdom and `TestBackend` tests are not
+  visual evidence.
+
+## 2026-12-07 appearance shell correction snapshot
+
+Host: Windows 10.0.26300. Branch `main-rust`, uncommitted worktree. Browser
+evidence used the development-only `preview.html` mock and is visual/interaction
+evidence only, not production Tauri evidence.
+
+Implemented and checked in this pass:
+
+- Global Ctrl/Cmd+K command palette added for real shell navigation, project
+  creation, and vault locking. A browser regression was found and fixed:
+  `CommandDialog` previously rendered command children outside the `cmdk`
+  context, crashing the React tree when opened. jsdom regression coverage now
+  exercises palette rendering and command dispatch.
+- Workspace motion now consumes the authoritative Appearance setting: Full ->
+  cinematic, Reduced -> minimal, Off/OS reduced-motion -> no animation.
+- The transition atmosphere was replaced with a bounded SVG dot field and CSS
+  scanline; no canvas or WebGL remains in that path.
+- Credentials and Projects primary activity charts now use the shared
+  segmented dot-matrix chart over returned analytics buckets. Light-mode
+  browser review caught the missing utility definition; it was fixed and the
+  chart rechecked visibly in Paper.
+- Mobile content chrome now exposes the real sidebar trigger when the sidebar
+  becomes an off-canvas sheet.
+- Settings tabs use the shared accessible Tabs primitive rather than buttons
+  with tab ARIA.
+- Overlay/destructive/elevated colors were centralized into semantic tokens;
+  dialog/sheet/drawer backdrops no longer use raw black alpha or backdrop blur.
+- SIL OFL license texts for all bundled font families are included in source
+  and copied through `public/font-licenses/` into the frontend distribution.
+
+Verification actually run:
+
+- `npm run typecheck`: passed.
+- `npm run test`: passed - **38 files, 300 tests**.
+- `npm run lint`: exit 0; warnings remain in pre-existing primitive restyle
+  and React effect migration areas, with no errors.
+- `npm run build`: passed; existing >500 kB main chunk warning remains.
+- `cargo fmt --all -- --check`: passed.
+- `cargo check --locked --all-targets`: passed with the pre-existing unused
+  `rustix` manifest warning.
+- `cargo clippy --locked --all-targets -- -D warnings`: passed with the same
+  manifest warning.
+- `python -B scripts/check-module-boundaries.py` (Python 3.12): passed.
+- `python -B scripts/check-ui-anti-slop.py` (Python 3.12): passed.
+- `python -B scripts/check-docs.py` (Python 3.12): **failed** on pre-existing
+  `.factory/skills/context-doctor/` format/link defects unrelated to the
+  desktop redesign. That gate is therefore not green in this worktree.
+- Browser interaction evidence: Ctrl+K palette opened visibly; Credentials
+  dashboard reviewed in Paper light mode; segmented activity chart visibly
+  rendered after the correction. Earlier Carbon review covered Settings ->
+  Appearance structure. This remains mock-backed development-preview evidence,
+  not production webview evidence.
+
+`cargo test --locked`: **not green on this Windows host**. Library tests passed
+(**417 passed, 0 failed, 1 ignored**), but the CLI black-box suite failed
+**12 of 19** tests because test configuration directories are rejected as
+unsafe on this platform (`configuration directory is unsafe Field: configDir`).
+This matches the previously recorded Windows platform limitation and is not a
+frontend regression. No production Tauri, packaged application, MongoDB, or
+cross-platform visual evidence was produced.
+
+
+### Activity calendar correction addendum
+
+The browser-reviewed calendar defect was corrected after the snapshot above:
+sparse heatmap cells are densified only within the response's authoritative UTC
+range, zero-count days remain visible, the development mock returns range-shaped
+heatmap cells, and the visual encoding uses segmented cells rather than opacity
+swatches. Verification: frontend typecheck passed; targeted ActivityHeatmap and
+CredentialsDashboard tests passed (2 files, 4 tests); frontend lint exited 0
+with the existing warning set. Paper and Carbon browser previews were inspected.
+
+### Dashboard duplication correction addendum
+
+The Credentials and Projects desktop dashboards were corrected so sparse or
+single-record data is not repeated across decorative charts. Duplicate
+operation/scope encodings were removed or consolidated; health matrix cells now
+represent the worst finding per credential; chart peak text follows the selected
+metric; trends require two active buckets; single-category comparisons are not
+stretched into meaningless full-width bars; outcome/scope/duration/forecast
+panels are hidden unless they add a real comparison or pass their service gate.
+The development mock now keeps heatmap, series, metrics, rankings, and recent
+activity in the same selected range so preview evidence is coherent. Verification
+on 2026-12-07: frontend typecheck passed; full Vitest suite passed (**39 files,
+302 tests**); production frontend build passed with the existing >500 kB chunk
+warning; lint exited 0 with the pre-existing warning set. Browser preview was
+inspected in Carbon for both dashboards. This remains development-preview
+evidence, not production Tauri evidence.
+
+### Hover-affordance correction addendum
+
+A centralized `--hover` interaction token was added after browser review showed
+that Carbon uses the same solid value for popovers, muted surfaces, accents, and
+several hover states, making hover feedback disappear inside dialogs. Buttons,
+toggles, menu/command/select/combobox items, table rows, tag-manager rows,
+color swatches, and sidebar tag chips now use the shared surface-relative hover
+affordance. Tag color controls expose named tooltips and pointer/ring feedback;
+sidebar tag chips no longer suppress hover. Verification: typecheck passed;
+lint exited 0 with the pre-existing warning set; the full frontend suite passed (**39 files, 302 tests**); production
+frontend build passed with the existing chunk-size warning; the Carbon browser
+preview showed visible hover feedback and color tooltips in Manage tags.
+
+### Theme-toggle and residual hover addendum
+
+A later Windows pass added the persistent desktop titlebar light/dark toggle.
+The toggle consumes the centralized resolved appearance state, writes only an
+explicit `light` or `dark` preference, and leaves System selectable in
+Settings → Appearance; the phase-local onboarding duplicate was removed. The
+same pass migrated residual feature-level hover gaps to the centralized
+`bg-hover` token with reduced-motion guards: native window controls,
+appearance theme/preset/accent choices, sidebar navigation/folder/tag rows,
+credential rows, storage option cards, environment tabs, dashboard drilldown
+links, and advanced disclosures. Verification on this host: frontend
+typecheck passed; targeted titlebar tests passed (3 tests); the full Vitest
+suite passed (**40 files, 311 tests**); frontend lint exited 0 with **412
+warnings and 0 errors** (the warnings are the existing non-failing review
+set). The development preview exposed the toggle in the persistent titlebar,
+clicked through Carbon and Paper with the persisted explicit preference
+changing each time, and showed a visible sidebar-row hover state. This is
+development-preview evidence only; no production Tauri or packaged-application
+visual evidence was produced.
+
+### Windows GUI desktop packaging addendum
+
+Host: Windows 10.0.26300 x86_64. Branch `main-rust`, uncommitted worktree.
+Scope: local GUI desktop artifact generation and smoke evidence only; this is
+not release approval.
+
+Implemented packaging surface:
+
+- `desktop/tauri.conf.json` now selects `desktop/windows/hooks.nsh` for NSIS.
+- The NSIS hooks make Start Menu/Desktop shortcuts and the installer finish
+  action invoke the single executable as `kavrix.exe desktop`. The bare
+  executable remains the CLI/TUI route; no startup-routing rule was weakened.
+
+Verification actually run on this host:
+
+- `powershell -NoProfile -ExecutionPolicy Bypass -File
+  packaging/build-windows-local.ps1` exited 0. The script used Tauri CLI
+  2.13.0, completed the production frontend build, compiled the Rust release
+  binary with `--features custom-protocol` in 4m39s, and produced the NSIS
+  bundle. Because the repository intentionally keeps the only Cargo package at
+  the root while Tauri metadata lives in `desktop/`, the script creates a
+  temporary hardlink/junction layout bridge and passes `--manifest-path
+  ../Cargo.toml`. Post-run inspection confirmed that neither
+  `desktop/Cargo.toml` nor `desktop/target` remained in the worktree.
+- Final installer artifact:
+  `target/release/bundle/nsis/Kavrix_0.1.0_x64-setup.exe`
+  (9,209,788 bytes). SHA-256:
+  `64967e2f14d39fe41f41e364a0ad88ce28bc6cc38d2188b37776d4140e172db9`.
+- Final bundler-patched executable: `target/release/kavrix.exe`
+  (29,633,024 bytes). SHA-256:
+  `403f872ec7595ca9534759b9575cb2b1dcb42e21b1b4cf10312bfdc2420b1efb`.
+  `./target/release/kavrix.exe --version` printed `kavrix 0.1.0`, and
+  `desktop --help` printed the desktop route. The production frontend
+  distribution still contains no mock IPC/preview markers.
+- The installer was silently installed into repository-local
+  `target/kavrix-install-smoke/` and then removed. Both the Start Menu and
+  Desktop shortcuts pointed at the installed `kavrix.exe` with arguments exactly
+  `desktop`. The installed executable launched a responding native window
+  titled `Kavrix`. Silent uninstall exited 0; the test installation directory,
+  both shortcuts, and the per-user uninstall registry entry were absent after
+  cleanup.
+- The final installed executable was launched as `kavrix.exe desktop` with
+  repository-local `HOME`, `APPDATA`, `LOCALAPPDATA`, `XDG_CONFIG_HOME`,
+  `TEMP`, `TMP`, and `WEBVIEW2_USER_DATA_FOLDER` values. The process remained
+  responding with window title `Kavrix`; the WebView2 child command line used
+  the isolated repository-local user-data folder; stdout and stderr were both
+  zero bytes. The smoke process was terminated and the smoke directory removed.
+- Convenience local shortcut written as a disposable build artifact:
+  `target/release/Kavrix Desktop.lnk`; inspected target was
+  `target/release/kavrix.exe`, arguments exactly `desktop`, working directory
+  `target/release`.
+- `desktop/tauri.conf.json` parses as JSON and `git diff --check` passed for
+  the packaging/documentation files touched in this pass.
+
+Limits: the installer is unsigned and local-test-only. No MSI, macOS, Linux,
+signing/notarization, provenance, reproducibility, SBOM, upgrade, downgrade,
+rollback, interactive-installer copy review, release publication, production
+vault workflow, or cross-platform evidence exists. The verified entrypoint is
+only the local unsigned Windows build script above; it is not a release
+pipeline and does not make the artifact distributable.

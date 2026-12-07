@@ -61,8 +61,8 @@ The authoritative historical inventory is
 The permanent product/engineering documentation system starts at
 `docs/README.md`. Contributors and AI agents must start with `AGENTS.md`, then
 follow `rules/00-source-of-truth.md`, the relevant feature specification and
-contracts, the applicable canonical skill in `.devin/skills/`, and the agent
-pipeline in `.devin/agents/`. Those `.devin` files are the canonical harness
+contracts, the applicable canonical skill in `.factory/skills/`, and the agent
+pipeline in `.factory/droids/`. Those `.factory` files are the canonical harness
 locations, not duplicate adapters.
 
 ## Verification

@@ -10,14 +10,14 @@ Kavrix is a security product with documentation-driven, evidence-bound developme
 4. Relevant feature specification in `docs/features/`
 5. Relevant contracts in `docs/contracts/`
 6. Relevant migration/security/ADR documents
-7. Applicable skill in `.devin/skills/<skill-name>/SKILL.md`
-8. Assigned role/pipeline in `.devin/agents/` when working in an agent workflow
+7. Applicable skill in `.factory/skills/<skill-name>/SKILL.md`
+8. Assigned role/pipeline in `.factory/droids/` when working in an agent workflow
 
-Canonical Devin CLI skills and agent roles live in `.devin/skills/` and `.devin/agents/`; do not duplicate them at the repository root.
+Canonical Factory skills and droid roles live in `.factory/skills/` and `.factory/droids/`; do not duplicate them at the repository root.
 
 ## Development pipeline
 
-Feature work follows `.devin/agents/pipelines/feature-development.md`:
+Feature work follows `.factory/pipelines/feature-development.md`:
 
 1. discovery and reuse search;
 2. contract planning;

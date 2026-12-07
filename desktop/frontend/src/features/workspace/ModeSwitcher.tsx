@@ -18,9 +18,11 @@ const SEGMENTS = [
 ] as const
 
 /**
- * Accessible segmented mode switcher for the unlocked vault workspace.
- * It is a real tablist; it never filters or changes vault data, and it
- * renders no counts it cannot verify.
+ * Primary workspace switcher for the unlocked vault.
+ *
+ * Credentials and Projects are different workspaces over the same vault
+ * session, so this is a full-width segmented control, not a table filter.
+ * It is a real tablist and renders no counts it cannot verify.
  */
 export function ModeSwitcher({
   mode,
@@ -52,9 +54,12 @@ export function ModeSwitcher({
     <Tabs
       value={mode}
       onValueChange={(value) => onRequestMode(value as VaultMode)}
-      className="w-fit gap-0"
+      className="w-full gap-0"
     >
-      <TabsList aria-label="Vault workspace mode" className="border bg-muted/40">
+      <TabsList
+        aria-label="Vault workspace mode"
+        className="grid h-11 w-full grid-cols-2 gap-1 rounded-lg border bg-muted/40 p-1 group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:grid-cols-1"
+      >
         {SEGMENTS.map((segment, index) => {
           const Icon = segment.icon
           return (
@@ -64,10 +69,10 @@ export function ModeSwitcher({
               id={`vault-mode-tab-${segment.id}`}
               aria-controls="vault-workspace-panel"
               onKeyDown={(event) => onKeyDown(event, index)}
-              className="h-7 flex-none gap-1.5 px-2.5 text-xs"
+              className="h-full min-w-0 gap-1.5 rounded-md px-2 text-xs font-medium data-[state=active]:shadow-sm"
             >
-              <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="truncate">{segment.label}</span>
+              <Icon aria-hidden="true" className="size-4 shrink-0" />
+              <span className="truncate group-data-[collapsible=icon]:sr-only">{segment.label}</span>
             </TabsTrigger>
           )
         })}

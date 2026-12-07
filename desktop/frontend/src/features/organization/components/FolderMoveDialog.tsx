@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -75,7 +76,11 @@ export function FolderMoveDialog({
           />
           <p className="text-xs text-muted-foreground">“Vault root” moves the folder to the top level.</p>
         </div>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {error ? (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
           <Button type="button" disabled={busy || target === (folder?.parentId ?? "")} onClick={() => void move()}>Move folder</Button>

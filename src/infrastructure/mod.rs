@@ -16,6 +16,8 @@ pub mod locking;
 pub mod platform;
 pub mod process;
 pub mod storage;
+#[cfg(windows)]
+pub(crate) mod windows_acl;
 
 #[cfg(test)]
 mod credential_integration_test;

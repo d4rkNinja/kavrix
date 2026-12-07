@@ -4,11 +4,64 @@ These patterns apply to both surfaces unless stated otherwise.
 
 ## Workspace modes
 
-- Credentials and Projects are peer modes of one vault; switching is
-  presentation-only and must preserve each side's selection and filters.
-- Switching drops revealed secrets, open dialogs, staged import buffers, and
-  pending editors; a dirty editor blocks the switch with an explanation.
-- Usage is a shared view with a return target, not a third vault mode.
+- One vault is selected at a time. Credentials and Projects are peer
+  workspaces of that vault; a segmented selector in the sidebar header
+  switches between them.
+- Switching is presentation-only: it preserves the authenticated session,
+  vault data, and each side's selection and filters. It must not re-run
+  storage or crypto initialization.
+- Only the active workspace panel is mounted. Switching drops revealed
+  secrets, open dialogs, staged import buffers, and pending editors; a dirty
+  editor blocks the switch with an explanation.
+- Each mode owns its navigation: credentials workspaces, folders, tags, notes,
+  and templates in Credentials; projects and their environments in Projects.
+  Shared management pages (Usage, Security, Settings) are reached from the
+  same sidebar in both.
+- Vault switching is not a mode switch and not a filter: it locks the
+  session, zeroizes key material, and requires the master passphrase for the
+  chosen vault.
+- Usage is a shared view with a return target, not a third workspace mode.
+  Project-scoped entry points pre-filter it without hiding the active filter.
+
+## Dashboards
+
+- Credentials and Projects each open on their dashboard. It is a destination
+  in the mode navigation, not a third mode; switching mode keeps the
+  authenticated session and each dashboard's own range and filters.
+- One range control per dashboard (Today, 24 hours, 7 days, 30 days, 90 days,
+  Custom) plus the filters that exist for that mode. Filters stay visible and
+  clearable; an active restriction is never hidden.
+- Changing range or filters refetches through the service. Previous data stays
+  visible until the response arrives; an invalid range keeps the previous view
+  and explains the bound instead of querying it.
+- Loading shows skeletons, empty explains why there is nothing, and error
+  shows the sanitized engine message with a retry. No fake rows and no
+  placeholder numbers.
+- A comparison or delta appears only when the previous window has records;
+  otherwise the interface says there is no comparison data.
+- Every dashboard is read-only. Drill-downs open the existing credential,
+  project, or execution detail; they never mutate.
+- Desktop: charts, tables, and the shared panels described in
+  `desktop-ui-guidelines.md`.
+- TUI: the same service presented as text. Metric lines, ranked tables, a
+  terminal-sized time series made of theme glyphs, and the active execution
+  tab. No hand-drawn chart, no literal color, no emoji. Narrow terminals stack
+  the list above the detail.
+
+## Workspace transition
+
+- Switching workspace plays a short, full-window Dot Matrix ASCII atmosphere
+  plus a scan overlay. There is no separate transition preference: the
+  Appearance → Motion setting and the OS preference govern it.
+- Reduced motion or motion off switches instantly.
+- The transition commits the switch at its scan stage, independently of any
+  data loading, and has a safety timeout. Input is never blocked, and a second
+  request during a transition is committed rather than dropped.
+- The overlay carries no text, no secret, and no copied DOM, and is hidden
+  from assistive technology.
+- A terminal transition is a brief status-line change (100-200 ms) with no
+  overlay. It never prints fake system or "hacking" output and never blocks the
+  next keypress.
 
 ## Destructive actions
 

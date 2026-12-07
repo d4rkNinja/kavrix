@@ -3,10 +3,12 @@
 //! POSIX platforms enforce owner-only modes (0600 files, 0700 created
 //! directories, no group/other write on write-directories), symlink rejection,
 //! ownership checks, bounded reads, and atomic same-directory publication
-//! through a temporary file plus hard-link-create or rename. Windows uses the
-//! same structural validation but POSIX-mode enforcement does not apply;
-//! owner-only ACL hardening on Windows is tracked as unresolved platform
-//! evidence and must not be claimed without native verification.
+//! through a temporary file plus hard-link-create or rename. Windows enforces
+//! the equivalent through native DACLs: every protected file and directory
+//! carries exactly one allow ACE granting full control to the current user's
+//! SID with inheritance disabled, reparse points are rejected, and hard-link
+//! counts above one fail closed. Both paths share the same structural
+//! validation, bounded reads, and same-directory publication discipline.
 
 #![allow(clippy::unused_self)]
 #![allow(clippy::trivially_copy_pass_by_ref)]
@@ -65,6 +67,13 @@ struct ObjectIdentity {
     ino: u64,
 }
 
+/// Non-POSIX object identity: Windows has no stable portable inode identity
+/// in `std` (file-index APIs are unstable), so exact-replacement revalidates
+/// the live owner-only shape immediately before the rename instead of
+/// comparing an object identifier. Same-directory rename publication is
+/// atomic on NTFS, so the post-publication DACL/shape check observes the
+/// staged object. Concurrent same-user writers remain outside the
+/// threat-model guarantee, as on POSIX.
 #[cfg(not(unix))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ObjectIdentity;
@@ -98,6 +107,8 @@ impl ObjectIdentity {
 
     #[cfg(not(unix))]
     fn matches(&self, _metadata: &fs::Metadata) -> bool {
+        // No portable same-object proof outside POSIX; Windows revalidates
+        // the live DACL/shape at each step instead.
         true
     }
 }
@@ -117,12 +128,74 @@ fn owner_only_regular_file(metadata: &fs::Metadata) -> bool {
         && metadata.nlink() == 1
 }
 
-/// Non-unix platforms cannot prove owner-only POSIX shape; they fail closed
-/// earlier in publication, so this conservative fallback is unreachable in
-/// successful publication paths.
-#[cfg(not(unix))]
+/// Non-unix owner-only shape: regular file, not a reparse point, carrying an
+/// owner-only DACL with a single hard link. DACL verification shells to the
+/// OS (`icacls`); link-count verification uses `fsutil`. Either signal being
+/// unavailable fails closed.
+#[cfg(all(not(unix), not(windows)))]
 fn owner_only_regular_file(_metadata: &fs::Metadata) -> bool {
     false
+}
+
+#[cfg(not(unix))]
+fn owner_only_regular_file_at(metadata: &fs::Metadata, path: Option<&Path>) -> bool {
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        if crate::infrastructure::windows_acl::is_reparse_point(metadata) {
+            return false;
+        }
+        let Some(path) = path else {
+            return false;
+        };
+        if !crate::infrastructure::windows_acl::is_owner_only(path) {
+            return false;
+        }
+        // Multiple hard links mean a second directory entry aliases the same
+        // bytes outside the protected path; fail closed. An undeterminable
+        // count also fails closed.
+        crate::infrastructure::windows_acl::hard_link_count(path) == Some(1)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Best-effort same-file signal for non-POSIX publication checks. Windows
+/// has no stable inode API in safe Rust; this helper is retained for future
+/// hardening work and is not part of the current enforcement path.
+#[cfg(not(unix))]
+#[allow(dead_code)]
+fn same_file_by_inspection(first: &Path, second: &Path) -> bool {
+    let (Ok(first_meta), Ok(second_meta)) =
+        (fs::symlink_metadata(first), fs::symlink_metadata(second))
+    else {
+        return false;
+    };
+    if !first_meta.is_file() || !second_meta.is_file() {
+        return false;
+    }
+    if first_meta.len() != second_meta.len() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        match (
+            crate::infrastructure::windows_acl::hard_link_count(first),
+            crate::infrastructure::windows_acl::hard_link_count(second),
+        ) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// Publication discipline for protected files.
@@ -184,40 +257,68 @@ impl LocalProtectedFileSystem {
     }
 
     fn validate_write_directory(directory: &Path) -> Result<(), ProtectionError> {
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            return Err(unsafe_err(
-                "owner-only protected filesystem enforcement is not implemented on this platform",
-            ));
+            let metadata = fs::symlink_metadata(directory)
+                .map_err(|e| io_failed("reading directory metadata", &e))?;
+            if !metadata.is_dir() {
+                return Err(invalid_path("parent is not a directory"));
+            }
+            if metadata.file_type().is_symlink()
+                || crate::infrastructure::windows_acl::is_reparse_point(&metadata)
+            {
+                return Err(unsafe_err("write directory is a link"));
+            }
+            if !crate::infrastructure::windows_acl::is_owner_only(directory) {
+                return Err(unsafe_err("write directory is not owner-only protected"));
+            }
+            Ok(())
         }
-        let metadata = fs::symlink_metadata(directory)
-            .map_err(|e| io_failed("reading directory metadata", &e))?;
-        if !metadata.is_dir() {
-            return Err(invalid_path("parent is not a directory"));
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = directory;
+            Err(unsafe_err(
+                "owner-only protected filesystem enforcement is not implemented on this platform",
+            ))
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt as _;
-            if metadata.file_type().is_symlink() {
-                return Err(unsafe_err("write directory is a symlink"));
+            let metadata = fs::symlink_metadata(directory)
+                .map_err(|e| io_failed("reading directory metadata", &e))?;
+            if !metadata.is_dir() {
+                return Err(invalid_path("parent is not a directory"));
             }
-            // SAFETY-free FFI: geteuid is a bare syscall wrapper in libc.
-            let owner = rustix::process::geteuid().as_raw();
-            if metadata.uid() != owner {
-                return Err(unsafe_err(
-                    "write directory is not owned by the current user",
-                ));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                if metadata.file_type().is_symlink() {
+                    return Err(unsafe_err("write directory is a symlink"));
+                }
+                // SAFETY-free FFI: geteuid is a bare syscall wrapper in libc.
+                let owner = rustix::process::geteuid().as_raw();
+                if metadata.uid() != owner {
+                    return Err(unsafe_err(
+                        "write directory is not owned by the current user",
+                    ));
+                }
+                if metadata.mode() & 0o022 != 0 {
+                    return Err(unsafe_err("write directory is writable by group or others"));
+                }
             }
-            if metadata.mode() & 0o022 != 0 {
-                return Err(unsafe_err("write directory is writable by group or others"));
-            }
+            Ok(())
         }
-        Ok(())
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     fn classify_metadata(metadata: &fs::Metadata) -> PathOccupant {
         if metadata.file_type().is_symlink() {
             return PathOccupant::Link;
+        }
+        #[cfg(windows)]
+        {
+            if crate::infrastructure::windows_acl::is_reparse_point(metadata) {
+                return PathOccupant::Link;
+            }
         }
         if metadata.is_dir() {
             return PathOccupant::Directory;
@@ -231,12 +332,46 @@ impl LocalProtectedFileSystem {
                 }
                 return PathOccupant::ExposedFile { size };
             }
-            #[cfg(not(unix))]
+            #[cfg(windows)]
+            {
+                // DACL verification needs the path; metadata-only callers
+                // conservatively report exposed and let path-aware paths
+                // reclassify (see `inspect_one`).
+                return PathOccupant::ExposedFile { size };
+            }
+            #[cfg(not(any(unix, windows)))]
             {
                 return PathOccupant::ExposedFile { size };
             }
         }
         PathOccupant::Other
+    }
+
+    fn classify_metadata_at(metadata: &fs::Metadata, path: &Path) -> PathOccupant {
+        #[cfg(windows)]
+        {
+            if metadata.file_type().is_symlink()
+                || crate::infrastructure::windows_acl::is_reparse_point(metadata)
+            {
+                return PathOccupant::Link;
+            }
+            if metadata.is_dir() {
+                return PathOccupant::Directory;
+            }
+            if metadata.is_file() {
+                let size = metadata.len();
+                if owner_only_regular_file_at(metadata, Some(path)) {
+                    return PathOccupant::ProtectedFile { size };
+                }
+                return PathOccupant::ExposedFile { size };
+            }
+            PathOccupant::Other
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+            Self::classify_metadata(metadata)
+        }
     }
 
     fn inspect_one(path: &Path) -> Result<PathOccupant, ProtectionError> {
@@ -245,7 +380,7 @@ impl LocalProtectedFileSystem {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(PathOccupant::Vacant),
             Err(e) => return Err(io_failed("inspecting path", &e)),
         };
-        Ok(Self::classify_metadata(&metadata))
+        Ok(Self::classify_metadata_at(&metadata, path))
     }
 
     fn write_temp_file(directory: &Path, bytes: &[u8]) -> Result<PathBuf, ProtectionError> {
@@ -282,6 +417,17 @@ impl LocalProtectedFileSystem {
                 return Err(io_failed("writing publication file", &e));
             }
             drop(file);
+            #[cfg(windows)]
+            {
+                // Harden the staging file before publication so its bytes are
+                // never owner-exposed, even if publication fails afterwards.
+                if let Err(message) =
+                    crate::infrastructure::windows_acl::harden_owner_only(&candidate)
+                {
+                    let _ = fs::remove_file(&candidate);
+                    return Err(unsafe_err(&message));
+                }
+            }
             return Ok(candidate);
         }
         Err(err(
@@ -290,6 +436,13 @@ impl LocalProtectedFileSystem {
         ))
     }
 
+    /// Synchronizes a directory entry to durable storage where the platform
+    /// exposes the operation. NTFS durability notes live inline.
+    /// On Windows every compiled branch is infallible (NTFS has no
+    /// directory-fsync), but the `Result` return is kept so the Unix and
+    /// Windows signatures match; the pedantic lint is allowed there only.
+    #[cfg(any(unix, windows))]
+    #[cfg_attr(windows, allow(clippy::unnecessary_wraps))]
     fn sync_directory(directory: &Path) -> Result<(), ProtectionError> {
         #[cfg(unix)]
         {
@@ -298,7 +451,23 @@ impl LocalProtectedFileSystem {
             opened
                 .sync_all()
                 .map_err(|e| io_failed("synchronizing directory", &e))?;
+            Ok(())
         }
+        #[cfg(windows)]
+        {
+            // NTFS has no userspace directory-fsync through `std`; every
+            // published file is individually synced before publication and
+            // the target is revalidated afterwards, so directory-entry
+            // durability rests on NTFS journaling. Documented here so the
+            // gap is explicit rather than a silent `Ok(())`.
+            let _ = directory;
+            Ok(())
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn sync_directory(directory: &Path) -> Result<(), ProtectionError> {
+        let _ = directory;
         Ok(())
     }
 
@@ -340,8 +509,20 @@ impl LocalProtectedFileSystem {
                     }
                     Err(e) => return Err(io_failed("revalidating replacement target", &e)),
                 };
-                if !owner_only_regular_file(&current) || !expected.matches(&current) {
-                    return Err(unsafe_err("replacement target changed before publication"));
+                #[cfg(windows)]
+                {
+                    // Windows has no portable same-object identity; the live
+                    // DACL/shape revalidation is the substitution defense.
+                    let _ = expected;
+                    if !owner_only_regular_file_at(&current, Some(target)) {
+                        return Err(unsafe_err("replacement target changed before publication"));
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    if !owner_only_regular_file(&current) || !expected.matches(&current) {
+                        return Err(unsafe_err("replacement target changed before publication"));
+                    }
                 }
                 fs::rename(temp, target).map_err(|e| io_failed("publishing protected file", &e))
             }
@@ -361,7 +542,10 @@ impl LocalProtectedFileSystem {
         let temp = Self::write_temp_file(&directory, bytes)?;
         // Capture the exact staged object before publication so the
         // post-publication check can prove the object at the target is the
-        // inode this invocation wrote, not a same-shaped substitute.
+        // object this invocation wrote, not a same-shaped substitute. POSIX
+        // compares device/inode identity; Windows has no stable inode API in
+        // safe Rust, so the post-publication DACL/shape/size check below is
+        // the substitution defense there.
         let publication_identity = match fs::symlink_metadata(&temp) {
             Ok(metadata) => ObjectIdentity::capture(&metadata),
             Err(e) => {
@@ -380,6 +564,12 @@ impl LocalProtectedFileSystem {
         // Post-publication validation: the object at the target must be the
         // exact owner-only regular-file inode this invocation staged, not
         // merely same-shaped content at the same path.
+        //
+        // Hard-link publication gives the target the staged file's DACL on
+        // Windows automatically (same object, second directory entry), so no
+        // separate hardening call is needed here; rename publication moves
+        // the already-hardened staging file. Either way the check below
+        // re-reads the live DACL.
         let published = match fs::symlink_metadata(&target) {
             Ok(metadata) => metadata,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -390,7 +580,7 @@ impl LocalProtectedFileSystem {
             Err(e) => return Err(io_failed("validating published file", &e)),
         };
         let exact_shape = matches!(
-            Self::classify_metadata(&published),
+            Self::classify_metadata_at(&published, &target),
             PathOccupant::ProtectedFile { size } if size == bytes.len() as u64
         );
         if !exact_shape || !publication_identity.matches(&published) {
@@ -532,6 +722,14 @@ impl ProtectedFileSystemPort for LocalProtectedFileSystem {
                 return Err(unsafe_err("protected file failed read-time validation"));
             }
         }
+        #[cfg(windows)]
+        {
+            // Re-read the live DACL and link count from the opened path: a
+            // swap between inspection and open fails closed here.
+            if !owner_only_regular_file_at(&metadata, Some(path.as_path())) {
+                return Err(unsafe_err("protected file failed read-time validation"));
+            }
+        }
         let mut limited = std::io::Read::take(file, maximum_bytes.saturating_add(1));
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut limited, &mut bytes)
@@ -553,6 +751,19 @@ impl ProtectedFileSystemPort for LocalProtectedFileSystem {
                     return Err(unsafe_err(
                         "configuration directory is not a real directory",
                     ));
+                }
+                #[cfg(windows)]
+                {
+                    if crate::infrastructure::windows_acl::is_reparse_point(&metadata) {
+                        return Err(unsafe_err(
+                            "configuration directory is not a real directory",
+                        ));
+                    }
+                    if !crate::infrastructure::windows_acl::is_owner_only(input) {
+                        return Err(unsafe_err(
+                            "configuration directory is not owner-only protected",
+                        ));
+                    }
                 }
                 #[cfg(unix)]
                 {
@@ -590,7 +801,21 @@ impl ProtectedFileSystemPort for LocalProtectedFileSystem {
             options.mode(0o700);
         }
         match options.create(input) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                #[cfg(windows)]
+                {
+                    // New directories inherit the parent DACL; harden
+                    // immediately so the window of inherited exposure is
+                    // limited to this call, then verify.
+                    if let Err(message) =
+                        crate::infrastructure::windows_acl::harden_owner_only(input)
+                    {
+                        let _ = fs::remove_dir(input);
+                        return Err(unsafe_err(&message));
+                    }
+                }
+                Ok(())
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // Creation raced another process; validate whatever won.
                 self.ensure_owner_only_directory(path)
@@ -684,6 +909,7 @@ mod tests {
             .join("kavrix-test-tmp")
             .join(unique);
         std::fs::create_dir_all(&dir).expect("create test dir");
+        crate::infrastructure::windows_acl::harden_test_dir_for_windows(&dir);
         dir
     }
 
@@ -727,11 +953,11 @@ mod tests {
     #[test]
     fn symlink_targets_fail_closed() {
         let dir = test_dir("links");
-        let fs = LocalProtectedFileSystem::new();
         let real = dir.join("real.key");
         std::fs::write(&real, b"x").expect("write");
         #[cfg(unix)]
         {
+            let fs = LocalProtectedFileSystem::new();
             let link = dir.join("link.key");
             std::os::unix::fs::symlink(&real, &link).expect("symlink");
             let protected = ProtectedPathBuf::new(&link).expect("path");
@@ -748,11 +974,11 @@ mod tests {
     #[test]
     fn exposed_files_are_rejected_on_read() {
         let dir = test_dir("exposed");
-        let fs = LocalProtectedFileSystem::new();
         let target = dir.join("broad.key");
         std::fs::write(&target, b"x").expect("write");
         #[cfg(unix)]
         {
+            let fs = LocalProtectedFileSystem::new();
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644))
                 .expect("chmod");

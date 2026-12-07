@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react"
-import { CircleX, LoaderCircle, ShieldCheck, TriangleAlert } from "lucide-react"
+import { CircleX, LoaderCircle, TriangleAlert } from "lucide-react"
+
+import { KavrixMark } from "@/components/kavrix-mark"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -119,7 +121,7 @@ export function InitializationOverlay({
       >
         <div className="flex items-center gap-3">
           <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-card shadow-sm">
-            <ShieldCheck className="size-6 text-primary" aria-hidden="true" />
+            <KavrixMark className="size-6" />
           </div>
           <div className="min-w-0">
             <h2 className="text-lg font-semibold tracking-tight">

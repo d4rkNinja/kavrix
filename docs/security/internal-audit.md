@@ -4,7 +4,7 @@
 
 ## Audit inputs
 
-Three inventory reviews established the baseline: cryptographic format compatibility, Feature 11 lifecycle semantics, and CLI/TUI/desktop adapter state. Their important findings are tracked in `.devin/agents/handoffs/feature-10-11-working-notes.md` until remediated or accepted.
+Three inventory reviews established the baseline: cryptographic format compatibility, Feature 11 lifecycle semantics, and CLI/TUI/desktop adapter state. Their important findings are tracked in `.factory/handoffs/feature-10-11-working-notes.md` until remediated or accepted.
 
 ## Implemented remediations in this phase
 

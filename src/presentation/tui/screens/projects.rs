@@ -18,10 +18,7 @@ use super::super::theme::Theme;
 
 /// Minimum width for the three-column layout.
 const WIDE: u16 = 110;
-/// Rows reserved for the selected-variable metadata block.
-const DETAIL_ROWS: u16 = 6;
-
-fn selection_style(theme: Theme, selected: bool) -> Style {
+fn selected_style(theme: Theme, selected: bool) -> Style {
     if selected {
         theme.selection()
     } else {
@@ -96,7 +93,7 @@ fn render_project_list(frame: &mut Frame, state: &AppState, theme: Theme, area: 
                     },
                     theme.title(),
                 ),
-                Span::styled(cell(&project.name), selection_style(theme, selected)),
+                Span::styled(cell(&project.name), selected_style(theme, selected)),
                 Span::styled(
                     format!(
                         "  {} env · {} var",
@@ -157,16 +154,13 @@ fn render_environment_list(frame: &mut Frame, state: &AppState, theme: Theme, ar
                     },
                     theme.title(),
                 ),
-                Span::styled(cell(&environment.name), selection_style(theme, selected)),
+                Span::styled(cell(&environment.name), selected_style(theme, selected)),
             ];
             if environment.is_default {
                 spans.push(Span::styled(" *default", theme.title()));
             }
             spans.push(Span::styled(
-                format!(
-                    "  {} var · {} sens",
-                    environment.variable_count, environment.sensitive_count
-                ),
+                format!("  {} var", environment.variable_count),
                 theme.hint(),
             ));
             Line::from(spans)
@@ -180,12 +174,7 @@ fn render_environment_details(frame: &mut Frame, state: &AppState, theme: Theme,
     let focused = workspace.focus == ProjectFocus::Variable;
     let title = workspace.selected_environment().map_or_else(
         || " Variables ".to_owned(),
-        |environment| {
-            format!(
-                " Variables · {} · rev {} ",
-                environment.name, environment.revision
-            )
-        },
+        |environment| format!(" Variables · {} ", environment.name),
     );
     let block = pane_block(&title, theme, focused);
     let inner = block.inner(area);
@@ -209,9 +198,14 @@ fn render_environment_details(frame: &mut Frame, state: &AppState, theme: Theme,
     let history_height = u16::try_from(history_rows())
         .unwrap_or(u16::MAX)
         .min(inner.height / 3);
+    let detail_rows = if state.projects.selected_variable().is_some() {
+        5
+    } else {
+        2
+    };
     let sections = Layout::vertical([
         Constraint::Min(3),
-        Constraint::Length(DETAIL_ROWS.min(inner.height)),
+        Constraint::Length(detail_rows.min(inner.height)),
         Constraint::Length(history_height),
     ])
     .split(inner);
@@ -265,23 +259,11 @@ fn render_variable_list(frame: &mut Frame, state: &AppState, theme: Theme, area:
                     },
                     theme.title(),
                 ),
-                Span::styled(cell(&variable.name), selection_style(theme, selected)),
+                Span::styled(cell(&variable.name), selected_style(theme, selected)),
+                Span::styled(format!("  {source}"), theme.hint()),
                 Span::styled(
-                    format!(
-                        "  {source}{}{}{}",
-                        if variable.sensitive {
-                            " · sensitive"
-                        } else {
-                            ""
-                        },
-                        if variable.required {
-                            " · required"
-                        } else {
-                            ""
-                        },
-                        if variable.empty { " · empty" } else { "" }
-                    ),
-                    theme.hint(),
+                    if variable.empty { " · empty" } else { "" },
+                    theme.danger_style(),
                 ),
             ])
         })
@@ -340,10 +322,7 @@ fn render_history(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
         return;
     }
     let height = usize::from(area.height);
-    let mut lines = vec![Line::from(Span::styled(
-        "History (h expands)",
-        theme.title(),
-    ))];
+    let mut lines = vec![Line::from(Span::styled("History", theme.title()))];
     lines.extend(
         state
             .projects
@@ -391,7 +370,7 @@ pub(super) fn render_run(frame: &mut Frame, state: &AppState, theme: Theme, run:
             ),
             Span::styled(
                 pad(RunDraft::row_label(index), 20),
-                selection_style(theme, focused),
+                selected_style(theme, focused),
             ),
             Span::styled(cell(value), theme.body()),
         ]));

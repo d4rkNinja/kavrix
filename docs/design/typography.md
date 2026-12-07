@@ -2,25 +2,46 @@
 
 ## Desktop
 
-Font: Geist Variable (`@fontsource-variable/geist`), with the system sans
-fallback. No display font, no script font, no second family.
+Three independent typography layers, chosen in Settings → Appearance. Every
+face is bundled locally through Fontsource; Kavrix never fetches a font from a
+CDN.
 
-| Role | Size / line | Weight | Usage |
+| Layer | Default | Alternatives | Used for |
 | --- | --- | --- | --- |
-| Page title | 20-24 / 1.3 | 600 | One per screen |
-| Section title | 16 / 1.4 | 600 | Panels, dialog titles |
-| Body | 14 / 1.5 | 400 | Default text and forms |
-| Label | 13 / 1.4 | 500 | Field and control labels |
-| Secondary | 12-13 / 1.4 | 400 | Descriptions, timestamps |
-| Code / value | 13 / 1.5 | 400 mono | Variable names, argv, identifiers |
+| Display | Doto | Pixelify Sans; Standard (resolves to the interface font) | Brand, dashboard metric values, vault unlock, selected section headings, loading and empty-state marks, security visualizations |
+| Interface | Geist Sans | Inter; IBM Plex Sans | Navigation, buttons, forms, dialogs, settings, credential names, tables, descriptions |
+| Technical | JetBrains Mono | Geist Mono; IBM Plex Mono | Environment variable names, paths, commands, credential identifiers, audit logs, process ids, timestamps, execution output |
+
+Visual presets adjust emphasis, never layout: **Dot Matrix** keeps the chosen
+display face; **Minimal** resolves display type to the interface face and
+calms dot geometry; **Terminal** resolves display type to the technical face
+and squares the radius scale.
+
+| Role | Size / line | Weight | Layer |
+| --- | --- | --- | --- |
+| Page title | 24 / 1.3 | 600 | Interface |
+| Setup step title | 28-32 / 1.2 | 600 | Interface |
+| Section title | 16 / 1.4 | 600 | Interface |
+| Body | 14 / 1.5 | 400 | Interface |
+| Label | 13 / 1.4 | 500 | Interface |
+| Secondary | 12-13 / 1.4 | 400 | Interface |
+| Metric value | 24 / 1 | 700 | Display |
+| Code / value | 13 / 1.5 | 400 | Technical |
 
 Rules:
 
+- Dot-matrix type is for short values and identity; never for prose or a
+  security decision the user must read carefully.
 - One page title per screen; hierarchy comes from size and weight, not color.
 - Uppercase micro-labels are allowed only for table headers and metadata
   keys, with letter-spacing and 11-12px.
 - Numbers that users compare use tabular figures.
+- Timestamps, identifiers, paths, and command output use the technical layer.
 - Never truncate a security-relevant name without a tooltip or detail view.
+- Font size is a centralized root scale (Small 87.5%, Default 100%, Large
+  112.5%); components never override individual sizes to fake that setting.
+- Licensing: every family is SIL OFL; the license text ships in its
+  Fontsource package and is preserved by the build.
 - No marketing headlines, no oversized hero type inside the app shell.
 
 ## TUI

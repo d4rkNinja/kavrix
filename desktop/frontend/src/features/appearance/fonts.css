@@ -1,0 +1,29 @@
+/**
+ * Locally bundled display + technical fonts.
+ *
+ * Every face is served from the application bundle (Fontsource packages);
+ * Kavrix never fetches fonts from a CDN. Only the weights the UI actually
+ * uses are imported to keep the bundle lean.
+ *
+ * Licenses: Doto + Pixelify Sans (SIL OFL, Google Fonts), Inter (SIL OFL),
+ * IBM Plex Sans/Mono (SIL OFL, IBM), JetBrains Mono (SIL OFL, JetBrains),
+ * Geist Mono (SIL OFL, Vercel). Full license texts ship inside each
+ * Fontsource package and are preserved by the build.
+ */
+@import "@fontsource/doto/500.css";
+@import "@fontsource/doto/700.css";
+@import "@fontsource/pixelify-sans/500.css";
+@import "@fontsource/pixelify-sans/600.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/600.css";
+@import "@fontsource/geist-mono/400.css";
+@import "@fontsource/geist-mono/500.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";

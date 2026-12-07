@@ -1,5 +1,14 @@
 import { useRef } from "react"
-import { KeyRound, Plus } from "lucide-react"
+import {
+  Braces,
+  Database,
+  FileKey,
+  KeyRound,
+  NotebookText,
+  Plus,
+  Terminal,
+  UserRound,
+} from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -14,13 +23,38 @@ import {
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { formatTimestamp } from "@/lib/format"
 import type { CredentialSummary } from "../contracts"
 import { CredentialRowContextMenu, type CredentialRowMenuActions } from "./CredentialRowContextMenu"
+
+/**
+ * Credential-type icon. Templates are identified by their stable backend id;
+ * an unknown future template keeps the generic key rather than inventing a
+ * misleading category.
+ */
+function CredentialTypeIcon({ templateId }: { templateId: string }) {
+  const Icon = templateId.includes("database")
+    ? Database
+    : templateId.includes("ssh") || templateId.includes("terminal")
+      ? Terminal
+      : templateId.includes("certificate")
+        ? FileKey
+        : templateId.includes("note")
+          ? NotebookText
+          : templateId.includes("login") || templateId.includes("user")
+            ? UserRound
+            : templateId.includes("environment")
+              ? Braces
+              : KeyRound
+  return <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+}
 
 export function CredentialListItem({
   item,
   selected,
   checked,
+  selectionMode,
+  templateLabel,
   tabIndex,
   rowRef,
   onToggleChecked,
@@ -30,6 +64,8 @@ export function CredentialListItem({
   item: CredentialSummary
   selected: boolean
   checked?: boolean
+  selectionMode?: boolean
+  templateLabel?: string
   tabIndex?: number
   rowRef?: (node: HTMLButtonElement | null) => void
   onToggleChecked?: (checked: boolean) => void
@@ -39,11 +75,11 @@ export function CredentialListItem({
   const row = (
     <div
       className={cn(
-        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent active:bg-accent motion-reduce:transition-none",
+        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-hover active:bg-hover motion-reduce:transition-none",
         selected && "bg-accent",
       )}
     >
-      {onToggleChecked ? (
+      {selectionMode && onToggleChecked ? (
         <Checkbox
           aria-label={`Select ${item.name} for bulk actions`}
           checked={checked ?? false}
@@ -63,14 +99,17 @@ export function CredentialListItem({
           event.dataTransfer.effectAllowed = "move"
         }}
         aria-current={selected ? "true" : undefined}
-        className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-sm px-1 py-0.5 text-left font-normal"
+        className="h-auto min-w-0 flex-1 justify-start gap-2 rounded-sm px-1 py-1 text-left font-normal"
       >
-        <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <CredentialTypeIcon templateId={item.templateId} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{item.name}</span>
+          <span className="block truncate text-sm">{item.name}</span>
           <span className="block truncate text-xs text-muted-foreground">
-            {item.templateId}
+            {templateLabel ?? item.templateId}
           </span>
+        </span>
+        <span className="hidden shrink-0 text-right text-xs text-muted-foreground sm:block">
+          <span className="font-technical">{formatTimestamp(item.updatedAt)}</span>
         </span>
         {item.deletedAt ? <Badge variant="secondary">removed</Badge> : null}
       </Button>
@@ -84,19 +123,28 @@ export function CredentialList({
   items,
   loading,
   selectedId,
+  selectionMode,
   checkedIds,
+  templateLabels,
+  filtered = false,
   onToggleChecked,
   onSelect,
   onCreate,
+  onClearFilters,
   menuActions,
 }: {
   items: CredentialSummary[] | null
   loading: boolean
   selectedId?: string
+  selectionMode?: boolean
   checkedIds?: ReadonlySet<string>
+  templateLabels?: Readonly<Record<string, string>>
+  /** Whether a search or organization filter is narrowing the collection. */
+  filtered?: boolean
   onToggleChecked?: (item: CredentialSummary, checked: boolean) => void
   onSelect: (item: CredentialSummary) => void
   onCreate?: () => void
+  onClearFilters?: () => void
   menuActions?: CredentialRowMenuActions
 }) {
   const rowRefs = useRef(new Map<string, HTMLButtonElement>())
@@ -113,12 +161,22 @@ export function CredentialList({
     return (
       <Empty className="m-2">
         <EmptyHeader>
-          <EmptyTitle>No credentials</EmptyTitle>
+          <EmptyTitle>{filtered ? "No credentials match" : "No credentials yet"}</EmptyTitle>
           <EmptyDescription>
-            No credentials match the current filters. Create one to get started.
+            {filtered
+              ? "Adjust the search, folder, or tag filters to see stored credentials."
+              : "Create a credential or import existing secrets."}
           </EmptyDescription>
         </EmptyHeader>
-        {onCreate ? (
+        {filtered ? (
+          onClearFilters ? (
+            <EmptyContent>
+              <Button type="button" size="sm" variant="outline" onClick={onClearFilters}>
+                Clear filters
+              </Button>
+            </EmptyContent>
+          ) : null
+        ) : onCreate ? (
           <EmptyContent>
             <Button type="button" size="sm" onClick={onCreate}>
               <Plus className="size-4" aria-hidden="true" /> New credential
@@ -177,13 +235,15 @@ export function CredentialList({
           <CredentialListItem
             item={item}
             selected={item.id === selectedId}
+            templateLabel={templateLabels?.[item.templateId]}
             tabIndex={index === tabbableIndex ? 0 : -1}
             rowRef={(node) => {
               if (node) rowRefs.current.set(item.id, node)
               else rowRefs.current.delete(item.id)
             }}
-            {...(checkedIds && onToggleChecked
+            {...(selectionMode && checkedIds && onToggleChecked
               ? {
+                  selectionMode: true,
                   checked: checkedIds.has(item.id),
                   onToggleChecked: (checked: boolean) => onToggleChecked(item, checked),
                 }

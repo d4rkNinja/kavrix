@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react"
 import { Copy, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react"
 
 import { formatTimestamp } from "@/lib/format"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -195,7 +196,11 @@ export function AttachedNotes({
           <Plus className="size-4" aria-hidden="true" /> Add note
         </Button>
       </div>
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {error ? (
+        <Alert variant="destructive" className="mb-2">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
       {notes.length === 0 && !error && !loadingNotes ? <p className="text-sm text-muted-foreground">No notes are attached to this credential.</p> : null}
       <div className="grid gap-1">
         {notes.map((note) => {

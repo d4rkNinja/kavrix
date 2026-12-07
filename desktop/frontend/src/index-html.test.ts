@@ -10,4 +10,22 @@ describe("index.html document shell", () => {
     expect(title).toContain("Kavrix")
     expect(title.toLowerCase()).toContain("setup")
   })
+
+  it("applies every appearance attribute before first paint", () => {
+    // The inline script must stay in sync with the appearance provider:
+    // a missing attribute would flash the default theme or font on reload.
+    for (const attribute of [
+      "theme",
+      "preset",
+      "accent",
+      "interfaceFont",
+      "displayFont",
+      "technicalFont",
+      "fontSize",
+      "density",
+      "motion",
+    ]) {
+      expect(html).toContain(`root.dataset.${attribute}`)
+    }
+  })
 })

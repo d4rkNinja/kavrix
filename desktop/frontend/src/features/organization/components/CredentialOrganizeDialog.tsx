@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -96,7 +97,11 @@ export function CredentialOrganizeDialog({
             <TagPicker id="organize-tags" service={service} selected={tags} onChange={setTags} />
           </div>
         )}
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {error ? (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
           {kind === "move" ? (

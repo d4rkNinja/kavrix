@@ -2,6 +2,13 @@ import { useMemo, useState } from "react"
 import { Search } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
@@ -43,7 +50,7 @@ export function TemplatePicker({
   return (
     <div className={cn("flex min-h-0 min-w-0 flex-col gap-2", className)}>
       <div className="relative shrink-0">
-        <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
         <Input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -52,16 +59,26 @@ export function TemplatePicker({
           className="pl-8"
         />
       </div>
-      <ScrollArea className="h-72 min-w-0 lg:h-auto lg:min-h-0 lg:flex-1">
+      <ScrollArea className="min-h-0 min-w-0 flex-1">
         <div className="grid min-w-0 gap-3 pr-3">
           {grouped.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              No templates match.
-            </p>
+            <Empty>
+              <EmptyHeader>
+                <EmptyTitle>No templates match</EmptyTitle>
+                <EmptyDescription>
+                  No template name, description, or category matches “{query.trim()}”.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button type="button" variant="outline" size="sm" onClick={() => setQuery("")}>
+                  Clear search
+                </Button>
+              </EmptyContent>
+            </Empty>
           ) : null}
           {grouped.map(([category, items]) => (
             <section key={category} className="min-w-0">
-              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <h3 className="mb-1 text-xs font-medium text-muted-foreground">
                 {category}
               </h3>
               <ul className="grid min-w-0 gap-1">

@@ -2,9 +2,12 @@ import { useCallback, useEffect, useState } from "react"
 import { ChevronDownIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Page, PageBody, PageHeader } from "@/components/layout/page"
+import { MetadataList, MetadataRow } from "@/components/layout/metadata"
+import { HealthMatrix, type HealthCell } from "@/components/matrix/matrix"
+import { SecurityStatus, type SecurityStatusKind } from "@/components/security-status"
 import type { CryptoInformation, SecurityInspection, SecurityService } from "../contracts"
 import { normalizeSecurityError } from "../service"
 import {
@@ -13,20 +16,6 @@ import {
   CreateShareKeyDialog,
   VerifySecurityDialog,
 } from "../components/SecurityDialogs"
-
-function truthBadge(value: boolean | null, yes = "Verified", no = "Attention", unknown = "Unknown") {
-  if (value === null) return <Badge variant="outline">{unknown}</Badge>
-  return value ? <Badge variant="secondary">{yes}</Badge> : <Badge variant="destructive">{no}</Badge>
-}
-
-function MetadataRow({ label, value, mono = false }: { label: string; value: string | number; mono?: boolean }) {
-  return (
-    <div className="grid gap-0.5 sm:grid-cols-[13rem_1fr] sm:gap-3">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className={mono ? "min-w-0 font-mono text-xs break-all" : "min-w-0 break-words"}>{value}</dd>
-    </div>
-  )
-}
 
 function WarningList({ warnings }: { warnings: string[] }) {
   if (warnings.length === 0) return null
@@ -43,6 +32,13 @@ function WarningList({ warnings }: { warnings: string[] }) {
 }
 
 type ActiveDialog = "verify" | "change" | "copy" | "share" | null
+
+function cellStatus(cell: HealthCell): SecurityStatusKind {
+  if (cell === "ok") return "allowed"
+  if (cell === "warn") return "warning"
+  if (cell === "bad") return "error"
+  return "locked"
+}
 
 export function SecurityScreen({ service }: { service: SecurityService }) {
   const [inspection, setInspection] = useState<SecurityInspection | null>(null)
@@ -82,23 +78,54 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
           ? "The inspection response did not include owner-key status."
           : null
       : null
+  // Each cell is a real inspection field: protected, invalid, or unknown.
+  const protectionChecks: { label: string; cell: HealthCell }[] = key
+    ? [
+        {
+          label: "Key file protection",
+          cell: key.fileProtected === true ? "ok" : key.fileProtected === false ? "bad" : "idle",
+        },
+        {
+          label: "Armor",
+          cell: key.armorValid === true ? "ok" : key.armorValid === false ? "bad" : "idle",
+        },
+        {
+          label: "Database binding",
+          cell:
+            key.databaseBindingMatchesProfile === true
+              ? "ok"
+              : key.databaseBindingMatchesProfile === false
+                ? "bad"
+                : "idle",
+        },
+        {
+          label: "Revision anchor",
+          cell: key.anchorExists ? (key.anchorProtected ? "ok" : "warn") : "bad",
+        },
+        {
+          label: "KDF parameters",
+          cell: key.kdfParametersSupported ? "ok" : "warn",
+        },
+      ]
+    : []
+  const passingChecks = protectionChecks.filter((check) => check.cell === "ok").length
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 lg:p-6" aria-labelledby="security-heading">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 id="security-heading" className="flex items-center gap-2 text-xl font-semibold">
+    <Page className="mx-auto w-full max-w-6xl">
+      <PageHeader
+        title={
+          <span className="flex items-center gap-2">
             <ShieldCheckIcon className="size-5" aria-hidden="true" /> Security
-          </h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-            Inspect owner-key protection, encrypted database binding, and revision integrity. Read-only
-            inspection is unauthenticated and is not proof of verification.
-          </p>
-        </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
-          <RefreshCwIcon /> Refresh
-        </Button>
-      </header>
+          </span>
+        }
+        description="Inspect owner-key protection, encrypted database binding, and revision integrity. Read-only inspection is unauthenticated and is not proof of verification."
+        actions={
+          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()} disabled={loading}>
+            <RefreshCwIcon /> Refresh
+          </Button>
+        }
+      />
+      <PageBody>
 
       {error ? (
         <Alert variant="destructive">
@@ -126,36 +153,6 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
 
       {status && key ? (
         <>
-          <div className="grid gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-3">
-            <div className="bg-background p-4">
-              <h2 className="text-sm font-medium">Protection</h2>
-              <p className="text-xs text-muted-foreground">Owner key file structure</p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {truthBadge(key.fileProtected, "Protected", "Unprotected")}
-                {truthBadge(key.armorValid, "Armor valid", "Armor invalid")}
-              </div>
-              <p className="mt-2 text-sm text-muted-foreground">Authentication: {key.authentication}</p>
-            </div>
-            <div className="bg-background p-4">
-              <h2 className="text-sm font-medium">Integrity verification</h2>
-              <p className="text-xs text-muted-foreground">Active verification state</p>
-              <div className="mt-2">
-                <Badge variant="outline">{status.integrityVerification}</Badge>
-              </div>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Run verification to authenticate the key and compare exact revision anchors.
-              </p>
-            </div>
-            <div className="bg-background p-4">
-              <h2 className="text-sm font-medium">Database binding</h2>
-              <p className="text-xs text-muted-foreground">Key-to-profile authority binding</p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {truthBadge(key.databaseBindingMatchesProfile, "Binding matches", "Binding mismatch")}
-              </div>
-              <p className="mt-2 text-sm text-muted-foreground">Database: {key.databaseId ?? "unreadable"}</p>
-            </div>
-          </div>
-
           <section aria-labelledby="owner-key-heading" className="grid gap-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
@@ -169,7 +166,40 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
                 <Button type="button" size="sm" variant="outline" onClick={() => setDialog("share")}>Create share key</Button>
               </div>
             </div>
-            <dl className="grid gap-2 rounded-lg border p-4 text-sm">
+            <MetadataList>
+              <MetadataRow
+                label="File protection"
+                value={
+                  key.fileProtected
+                    ? "Protected"
+                    : key.fileProtected === false
+                      ? "Unprotected"
+                      : "Unknown"
+                }
+              />
+              <MetadataRow
+                label="Armor"
+                value={
+                  key.armorValid
+                    ? "Valid"
+                    : key.armorValid === false
+                      ? "Invalid"
+                      : "Unknown"
+                }
+              />
+              <MetadataRow label="Authentication" value={key.authentication} />
+              <MetadataRow label="Integrity verification" value={status.integrityVerification} />
+              <MetadataRow
+                label="Database binding"
+                value={
+                  key.databaseBindingMatchesProfile
+                    ? "Matches this profile"
+                    : key.databaseBindingMatchesProfile === false
+                      ? "Does not match this profile"
+                      : "Unknown"
+                }
+              />
+              <MetadataRow label="Database id" value={key.databaseId ?? "unreadable"} mono />
               <MetadataRow label="Key file" value={key.keyFile} mono />
               <MetadataRow label="Format version" value={key.formatVersion ?? "unreadable"} />
               <MetadataRow label="Key slot" value={key.keySlotId ?? "unreadable"} mono />
@@ -187,22 +217,41 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
                 label="Anchor state"
                 value={key.anchorExists ? (key.anchorProtected ? "present and protected" : "present but unprotected") : "missing"}
               />
-            </dl>
+            </MetadataList>
+            {protectionChecks.length > 0 ? (
+              <div className="grid gap-2 border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    Protection matrix
+                  </h3>
+                  <span className="font-technical text-micro text-muted-foreground">
+                    {passingChecks} of {protectionChecks.length} checks pass
+                  </span>
+                </div>
+                <HealthMatrix
+                  cells={protectionChecks.map((check) => check.cell)}
+                  columns={protectionChecks.length}
+                />
+                <ul className="flex flex-wrap gap-x-3 gap-y-1">
+                  {protectionChecks.map((check) => (
+                    <li key={check.label}>
+                      <SecurityStatus status={cellStatus(check.cell)} label={check.label} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <WarningList warnings={[...status.warnings, ...key.warnings]} />
           </section>
 
           <section aria-labelledby="inspection-heading" className="grid gap-2">
             <h2 id="inspection-heading" className="text-base font-semibold">Inspection model</h2>
             <p className="text-xs text-muted-foreground">What the current interface can and cannot prove.</p>
-            <dl className="grid gap-2 rounded-lg border p-4 text-sm">
+            <MetadataList>
               <MetadataRow label="Vault isolation" value={inspection?.vaultIsolation ?? "unavailable"} />
               <MetadataRow label="Key hierarchy" value={inspection?.keyHierarchy ?? "unavailable"} />
               <MetadataRow label="Authenticated inspection" value={inspection?.inspectionAuthenticated ? "yes" : "no"} />
-            </dl>
-            <p className="text-sm text-muted-foreground">
-              This inspection does not decrypt or expose keys. Only an authenticated verification proves
-              integrity.
-            </p>
+            </MetadataList>
           </section>
         </>
       ) : null}
@@ -224,7 +273,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
               </CollapsibleTrigger>
             </div>
             <CollapsibleContent>
-              <dl className="mt-2 grid gap-2 rounded-lg border p-4 text-sm">
+              <MetadataList>
                 <MetadataRow label="Authenticated encryption" value={crypto.authenticatedEncryption} />
                 <MetadataRow label="Key derivation" value={crypto.keyDerivation} />
                 <MetadataRow label="Purpose derivation" value={crypto.purposeDerivation} />
@@ -238,7 +287,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
                 />
                 <MetadataRow label="Envelope format" value={crypto.databaseEnvelopeFormat} />
                 <MetadataRow label="Owner key versions" value={crypto.ownerKeyFileVersions.join(", ")} />
-              </dl>
+              </MetadataList>
             </CollapsibleContent>
           </Collapsible>
         </section>
@@ -258,6 +307,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
       />
       <CopyProtectedKeyDialog open={dialog === "copy"} service={service} onOpenChange={(open) => setDialog(open ? "copy" : null)} />
       <CreateShareKeyDialog open={dialog === "share"} service={service} onOpenChange={(open) => setDialog(open ? "share" : null)} />
-    </section>
+      </PageBody>
+    </Page>
   )
 }

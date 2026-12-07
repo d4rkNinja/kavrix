@@ -4,8 +4,14 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import type { CredentialFieldType, CustomFieldInput, FieldValueInput } from "../contracts"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import type { CustomFieldInput, FieldValueInput } from "../contracts"
 import { FIELD_TYPES, FIELD_TYPE_LABELS, INHERENTLY_SENSITIVE_FIELD_TYPES } from "../contracts"
 import { CredentialFieldRenderer } from "./CredentialFieldRenderer"
 
@@ -133,11 +139,11 @@ export function CustomFieldBuilder({
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="grid gap-1">
                 <Label htmlFor={`cf-type-${field.draftId}`}>Type</Label>
-                <NativeSelect
-                  id={`cf-type-${field.draftId}`}
+                <Select
                   value={field.fieldType}
-                  onChange={(event) => {
-                    const fieldType = event.target.value as CredentialFieldType
+                  onValueChange={(next) => {
+                    if (!next) return
+                    const fieldType = next
                     // Changing type invalidates the current input shape: the
                     // staged value is cleared and the renderer remounts empty
                     // instead of reinterpreting stale text. Inherently
@@ -152,12 +158,17 @@ export function CustomFieldBuilder({
                     })
                   }}
                 >
-                  {FIELD_TYPES.map((type) => (
-                    <NativeSelectOption key={type} value={type}>
-                      {FIELD_TYPE_LABELS[type]}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                  <SelectTrigger id={`cf-type-${field.draftId}`}>
+                    <SelectValue>{FIELD_TYPE_LABELS[field.fieldType]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FIELD_TYPES.map((type) => (
+                      <SelectItem key={type} value={type}>
+                        {FIELD_TYPE_LABELS[type]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="flex flex-wrap items-end gap-4 pb-1">
                 <span className="flex items-center gap-1.5">

@@ -33,6 +33,7 @@ mod tests {
             .join("kavrix-test-tmp")
             .join(unique);
         std::fs::create_dir_all(&dir).expect("create test dir");
+        crate::infrastructure::windows_acl::harden_test_dir_for_windows(&dir);
         dir
     }
 
@@ -78,6 +79,7 @@ mod tests {
             std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o700))
                 .expect("chmod config");
         }
+        crate::infrastructure::windows_acl::harden_test_dir_for_windows(&config_dir);
     }
 
     fn engine<'a>(
@@ -374,6 +376,7 @@ mod tests {
             std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o700))
                 .expect("chmod config");
         }
+        crate::infrastructure::windows_acl::harden_test_dir_for_windows(&config_dir);
         let request = InitializationRequest {
             profile_id: None,
             storage: StorageSelection::File {
@@ -1707,6 +1710,19 @@ mod tests {
                 )
                 .expect("chmod exposed key");
             }
+            #[cfg(windows)]
+            {
+                // Broaden the DACL past owner-only through the OS so the
+                // inspection observes an exposed key: grant World full
+                // control without re-hardening.
+                let status = std::process::Command::new("icacls")
+                    .arg(dir.join("kavrix.key"))
+                    .arg("/grant")
+                    .arg("*S-1-1-0:F")
+                    .status()
+                    .expect("broaden key DACL");
+                assert!(status.success(), "icacls must broaden the key DACL");
+            }
         });
         assert_eq!(
             inspection.assessment,
@@ -2301,10 +2317,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     struct MongodProcess(std::process::Child);
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     impl Drop for MongodProcess {
         fn drop(&mut self) {
             let _ = self.0.kill();

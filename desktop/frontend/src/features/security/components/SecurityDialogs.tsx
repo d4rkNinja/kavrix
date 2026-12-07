@@ -59,12 +59,22 @@ function ContextFields({
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border p-3">
-      <CollapsibleTrigger type="button" className="flex w-full items-center justify-between text-left text-sm font-medium">
+    <Collapsible open={open} onOpenChange={setOpen} className="border-t pt-3">
+      <CollapsibleTrigger
+        type="button"
+        className="cursor-pointer flex w-full items-center justify-between text-left text-sm font-medium transition-colors outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+      >
         Advanced profile or storage routing
-        <ChevronDownIcon className={open ? "rotate-180" : undefined} aria-hidden="true" />
+        <ChevronDownIcon
+          className={`transition-transform motion-reduce:transition-none${open ? " rotate-180" : ""}`}
+          aria-hidden="true"
+        />
       </CollapsibleTrigger>
       <CollapsibleContent className="grid gap-3 pt-3">
+        <p className="text-xs leading-5 text-muted-foreground">
+          Only change these if Kavrix cannot find your installation
+          automatically. Leave empty to use the active profile.
+        </p>
         <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-profile`}>Profile ID override</Label>
           <Input

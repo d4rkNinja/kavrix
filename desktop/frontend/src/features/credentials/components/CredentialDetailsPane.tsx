@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
-import { ArrowDown, ArrowUp, Copy, Pencil, Plus, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Copy, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react"
 
+import { DetailItem, DetailList } from "@/components/layout/section"
 import { formatTimestamp } from "@/lib/format"
 import {
   AlertDialog,
@@ -12,6 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,9 +24,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AttachedNotes, createTauriNoteService } from "@/features/notes"
 import type {
   CredentialDetails,
@@ -144,7 +160,11 @@ function EditFieldLabelDialog({
                 maxLength={256}
               />
             </div>
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={closeDialog}>
@@ -207,27 +227,32 @@ export function CredentialField({
 
   return (
     <div role="listitem" className="border-b py-3 last:border-0">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-medium">{field.label}</span>
-            <Badge variant="outline">
-              {[
-                FIELD_TYPE_LABELS[field.fieldType] ?? field.fieldType,
-                field.sensitive ? "sensitive" : null,
-                field.required ? "required" : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </Badge>
-          </div>
-          <p className="mt-0.5 font-mono text-xs text-muted-foreground">key: {field.key}</p>
-          {field.description ? (
-            <p className="mt-0.5 text-xs text-muted-foreground">{field.description}</p>
-          ) : null}
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="text-sm font-medium">{field.label}</span>
+          <span
+            className="text-xs text-muted-foreground"
+            title={
+              field.origin === "template"
+                ? "Template field labels are fixed by the built-in template schema and cannot be edited."
+                : undefined
+            }
+          >
+            {[
+              FIELD_TYPE_LABELS[field.fieldType] ?? field.fieldType,
+              field.sensitive ? "sensitive" : null,
+              field.required ? "required" : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
         </div>
+        <p className="mt-0.5 font-mono text-xs text-muted-foreground">key: {field.key}</p>
+        {field.description ? (
+          <p className="mt-0.5 text-xs text-muted-foreground">{field.description}</p>
+        ) : null}
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         <SensitiveValue
           field={field}
           reference={{ id: credential.id }}
@@ -235,30 +260,31 @@ export function CredentialField({
           service={service}
           autoClearSeconds={30}
         />
-        {onMove ? (
+        <div className="flex-1" />
+        {onMove && (canMoveUp || canMoveDown) ? (
           <span className="flex gap-0.5">
             {canMoveUp ? (
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
                 onClick={() => onMove(-1)}
                 title="Move field up"
+                aria-label="Move field up"
               >
                 <ArrowUp className="size-3.5" />
-                <span className="sr-only">Move field up</span>
               </Button>
             ) : null}
             {canMoveDown ? (
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
                 onClick={() => onMove(1)}
                 title="Move field down"
+                aria-label="Move field down"
               >
                 <ArrowDown className="size-3.5" />
-                <span className="sr-only">Move field down</span>
               </Button>
             ) : null}
           </span>
@@ -283,17 +309,7 @@ export function CredentialField({
               <Trash2 className="size-3.5" /> Remove field
             </Button>
           </>
-        ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled
-            title="Template field labels are fixed by the built-in template schema and cannot be edited."
-          >
-            <Pencil className="size-3.5" /> Edit label
-          </Button>
-        )}
+        ) : null}
       </div>
       <AlertDialog open={confirmingRemove} onOpenChange={setConfirmingRemove}>
         <AlertDialogContent>
@@ -304,7 +320,11 @@ export function CredentialField({
               It will no longer be active on this credential.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -415,7 +435,11 @@ function AddCustomFieldDialog({
             allowMultiple={false}
             onChange={setFields}
           />
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={closeDialog}>
               Cancel
@@ -437,12 +461,10 @@ export function CredentialActions({
   credential: CredentialDetails
   onAction: (kind: CredentialActionKind, target: CredentialActionTarget) => void
 }) {
-  // The buttons only open the screen-level shared credential action dialog;
-  // rename/duplicate/remove logic (including the exact-name removal
-  // confirmation) lives in exactly one place so row context menus and these
-  // buttons can never diverge.
+  // Every item opens the same screen-level dialog as the row context menu,
+  // so the two entry points can never diverge.
   return (
-    <div className="flex gap-2">
+    <div className="flex items-center gap-2">
       <Button
         type="button"
         variant="outline"
@@ -451,22 +473,32 @@ export function CredentialActions({
       >
         <Pencil className="size-4" /> Rename
       </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => onAction("duplicate", credential)}
-      >
-        <Copy className="size-4" /> Duplicate
-      </Button>
-      <Button
-        type="button"
-        variant="destructive"
-        size="sm"
-        onClick={() => onAction("remove", credential)}
-      >
-        <Trash2 className="size-4" /> Remove
-      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              aria-label="More credential actions"
+            />
+          }
+        >
+          <MoreHorizontal className="size-4" aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuItem onClick={() => onAction("duplicate", credential)}>
+            <Copy className="size-4" /> Duplicate
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            onClick={() => onAction("remove", credential)}
+          >
+            <Trash2 className="size-4" /> Remove
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }
@@ -503,9 +535,14 @@ export function CredentialDetailsPane({
   }
   if (!credential) {
     return (
-      <div className="flex h-full items-center justify-center p-8 text-sm text-muted-foreground">
-        Select a credential to view its details.
-      </div>
+      <Empty className="h-full">
+        <EmptyHeader>
+          <EmptyTitle>Nothing selected</EmptyTitle>
+          <EmptyDescription>
+            Choose a credential from the list to inspect its fields, notes, and recorded usage.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     )
   }
   const currentCredential = credential
@@ -539,61 +576,106 @@ export function CredentialDetailsPane({
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-2xl gap-4 p-4">
+    <div className="mx-auto grid w-full max-w-3xl gap-5 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="break-words text-lg font-semibold">{credential.name}</h2>
+          <h2 className="break-words text-xl font-semibold tracking-tight">
+            {credential.name}
+          </h2>
           {credential.description ? (
-            <p className="text-sm text-muted-foreground">{credential.description}</p>
+            <p className="mt-1 text-sm leading-5 text-muted-foreground">
+              {credential.description}
+            </p>
           ) : null}
-          <p className="mt-1 break-words text-xs text-muted-foreground">
-            {credential.templateId} · revision {credential.revision} · updated {formatTimestamp(credential.updatedAt)}
+          <p className="mt-1 text-xs text-muted-foreground">
+            Updated <span className="font-technical">{formatTimestamp(credential.updatedAt)}</span>
           </p>
           {credential.tags.length > 0 ? (
-            <div className="mt-1 flex flex-wrap gap-1">
+            <div className="mt-2 flex flex-wrap gap-1">
               {credential.tags.map((tag) => (
-                <Badge key={tag} variant="outline">{tag}</Badge>
+                <Badge key={tag} variant="outline">
+                  {tag}
+                </Badge>
               ))}
             </div>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button type="button" size="sm" onClick={onEdit}>
+            Edit fields
+          </Button>
           <CredentialActions
             credential={credential}
             onAction={onCredentialAction}
           />
-          <Button type="button" variant="outline" size="sm" onClick={onEdit}>
-            Edit fields
-          </Button>
-          <AddCustomFieldDialog
-            credential={credential}
-            service={service}
-            onChanged={onChanged}
-          />
         </div>
       </div>
-      {reorderError ? <p className="text-sm text-destructive">{reorderError}</p> : null}
-      <AttachedNotes credential={credential} service={noteService} />
-      {orderedFields.length === 0 ? (
-        <p className="py-4 text-sm text-muted-foreground">
-          No fields on this credential yet. Add a custom field to start.
-        </p>
-      ) : null}
-      <div role="list" aria-label="Fields">
-        {orderedFields.map((field, index) => (
-          <CredentialField
-            key={field.key}
-            field={field}
-            credential={credential}
-            service={service}
-            onChanged={onChanged}
-            onMove={(delta) => void reorderField(index, delta)}
-            canMoveUp={!reorderBusy && index > 0}
-            canMoveDown={!reorderBusy && index < orderedFields.length - 1}
-          />
-        ))}
-      </div>
-      <CredentialUsageSection credentialId={credential.id} reader={usageReader} />
+      <Tabs defaultValue="fields" className="gap-3">
+        <TabsList variant="line" className="max-w-full justify-start overflow-x-auto">
+          <TabsTrigger value="fields">Fields</TabsTrigger>
+          <TabsTrigger value="notes">Notes</TabsTrigger>
+          <TabsTrigger value="usage">Usage</TabsTrigger>
+          <TabsTrigger value="details">Details</TabsTrigger>
+        </TabsList>
+        <TabsContent value="fields" className="grid gap-3">
+          {reorderError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{reorderError}</AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-medium">Fields</h3>
+            <AddCustomFieldDialog
+              credential={credential}
+              service={service}
+              onChanged={onChanged}
+            />
+          </div>
+          {orderedFields.length === 0 ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyTitle>No fields yet</EmptyTitle>
+                <EmptyDescription>
+                  Add a custom field to start storing values on this credential.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : null}
+          <div role="list" aria-label="Fields" className="border-t">
+            {orderedFields.map((field, index) => (
+              <CredentialField
+                key={field.key}
+                field={field}
+                credential={credential}
+                service={service}
+                onChanged={onChanged}
+                onMove={(delta) => void reorderField(index, delta)}
+                canMoveUp={!reorderBusy && index > 0}
+                canMoveDown={!reorderBusy && index < orderedFields.length - 1}
+              />
+            ))}
+          </div>
+        </TabsContent>
+        <TabsContent value="notes">
+          <AttachedNotes credential={credential} service={noteService} />
+        </TabsContent>
+        <TabsContent value="usage">
+          <CredentialUsageSection credentialId={credential.id} reader={usageReader} />
+        </TabsContent>
+        <TabsContent value="details">
+          <DetailList columns={3} className="border-t pt-4 text-xs">
+            <DetailItem mono label="Template" value={`${credential.templateId} v${credential.templateVersion}`} />
+            <DetailItem mono label="Revision" value={String(credential.revision)} />
+            <DetailItem mono label="Created" value={formatTimestamp(credential.createdAt)} />
+            <DetailItem mono label="Updated" value={formatTimestamp(credential.updatedAt)} />
+            <DetailItem mono label="Expires" value={credential.expiresAt ? formatTimestamp(credential.expiresAt) : "never"} />
+            <DetailItem mono label="Rotation interval" value={credential.rotationIntervalDays ? `${credential.rotationIntervalDays} days` : "not set"} />
+            <DetailItem mono label="Last rotated" value={credential.lastRotatedAt ? formatTimestamp(credential.lastRotatedAt) : "never"} />
+            <DetailItem mono label="Last verified" value={credential.lastVerifiedAt ? formatTimestamp(credential.lastVerifiedAt) : "never"} />
+            <DetailItem label="Production sensitive" value={credential.productionSensitive ? "yes" : "no"} />
+          </DetailList>
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

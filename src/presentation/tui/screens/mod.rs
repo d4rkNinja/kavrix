@@ -10,17 +10,23 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, Wrap};
 
+use crate::modules::credential::domain::{CredentialField, FieldValueState};
+
 use super::components::{
     ascii_fallback, border_set, cell, centered, display_width, pad, render_confirm_dialog,
     render_keymap, render_palette, render_picker, render_text_dialog, truncate, window_start,
 };
+use super::keymap::{CREDENTIALS_NAV, NavBinding, PROJECTS_NAV, SHARED_NAV, help_groups};
 use super::state::{
-    AppState, CreateFlow, Dialog, Mode, MultilineDialog, PAGE_SIZE, Pane, View, filter_palette,
-    palette_entries, value_state_text,
+    AppState, CreateFlow, Dialog, Mode, MultilineDialog, PAGE_SIZE, Pane, View, Workspace,
+    filter_palette, palette_entries, value_state_text,
 };
 use super::theme::Theme;
 
+mod dashboard;
 mod projects;
+mod security;
+mod tags;
 mod usage;
 
 const MIN_WIDTH: u16 = 56;
@@ -42,65 +48,75 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState, theme: Theme) {
 
     let rows = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(1),
         Constraint::Min(5),
         Constraint::Length(1),
         Constraint::Length(1),
     ])
     .split(area);
 
-    render_mode_bar(frame, state, theme, rows[0]);
-    render_toolbar(frame, state, theme, rows[1]);
+    render_navigation(frame, state, theme, rows[0]);
 
-    if state.org.view == View::Projects {
-        projects::render(frame, state, theme, rows[2]);
+    if state.org.view == View::CredentialsDashboard {
+        dashboard::render_credentials(frame, state, theme, rows[1]);
+    } else if state.org.view == View::ProjectsDashboard {
+        dashboard::render_projects(frame, state, theme, rows[1]);
+    } else if state.org.view == View::Projects {
+        projects::render(frame, state, theme, rows[1]);
     } else if state.org.view == View::Usage {
-        usage::render(frame, state, theme, rows[2]);
+        usage::render(frame, state, theme, rows[1]);
     } else if state.org.view == View::Security {
-        render_security(frame, state, theme, rows[2]);
+        security::render(frame, state, theme, rows[1]);
+    } else if state.org.view == View::Tags {
+        tags::render(frame, state, theme, rows[1]);
     } else if state.org.view == View::Credentials {
         // Minimum-terminal adaptation (80x24): below 100 columns a
         // side-by-side detail pane leaves neither surface usable, so the
         // list and the details table share the region by mode instead of
         // being squeezed together. No key hint is ever truncated to fit.
-        if rows[2].width < 100 {
+        if rows[1].width < 100 {
             if state.mode == Mode::Details && state.details.is_some() {
-                render_details(frame, state, theme, rows[2]);
+                render_details(frame, state, theme, rows[1]);
             } else {
-                render_list(frame, state, theme, rows[2]);
+                render_list(frame, state, theme, rows[1]);
             }
-        } else if rows[2].width >= 140 {
+        } else if rows[1].width >= 140 {
             let panes = Layout::horizontal([
                 Constraint::Percentage(22),
                 Constraint::Percentage(30),
                 Constraint::Percentage(48),
             ])
-            .split(rows[2]);
+            .split(rows[1]);
             render_tree(frame, state, theme, panes[0]);
             render_list(frame, state, theme, panes[1]);
             render_details(frame, state, theme, panes[2]);
         } else {
             let panes =
                 Layout::horizontal([Constraint::Percentage(38), Constraint::Percentage(62)])
-                    .split(rows[2]);
+                    .split(rows[1]);
             render_list(frame, state, theme, panes[0]);
             render_details(frame, state, theme, panes[1]);
         }
     } else {
         // The remaining view is the secure-notes workspace.
         let panes = Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
-            .split(rows[2]);
+            .split(rows[1]);
         render_note_list(frame, state, theme, panes[0]);
         render_note_details(frame, state, theme, panes[1]);
     }
 
+    // A workspace transition masks content only: status, key hints, and
+    // overlays stay readable while the wipe finishes.
+    if let Some(transition) = state.transition.as_ref() {
+        super::transition::render(frame, rows[1], transition, theme);
+    }
+
     // Status above the hint line: errors are read before the key map.
-    render_status(frame, state, theme, rows[3]);
+    render_status(frame, state, theme, rows[2]);
     render_keymap(
         frame,
         theme,
-        rows[4],
-        fit_keymap_hint(state, usize::from(rows[4].width)),
+        rows[3],
+        fit_keymap_hint(state, usize::from(rows[3].width)),
     );
 
     render_overlays(frame, state, theme);
@@ -113,93 +129,200 @@ pub(crate) fn render(frame: &mut Frame, state: &AppState, theme: Theme) {
     }
 }
 
-/// Prominent top-level mode switcher. The usage view is shared by both modes,
-/// so it is marked as an overlay rather than a third mode. Switching is
-/// presentation-only: the profile, vault, authentication, and cryptographic
-/// context never change here. Secure notes belong to the credentials
-/// workspace, so they keep the Credentials segment active.
-fn render_mode_bar(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
-    let base = if state.org.view == View::Usage {
-        state.usage.return_view
+/// One navigation row: the two workspace tabs, the active workspace's
+/// destinations, and the shared management pages. All labels and keys come
+/// from the same descriptors used by global key handling and help, so there is
+/// one location per concept and no second mode/context row to keep in sync.
+fn render_navigation(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let width = usize::from(area.width);
+    let tier = if width >= 140 {
+        2
     } else {
-        state.org.view
+        usize::from(width >= 110)
     };
-    let projects_active = base == View::Projects;
-    let credentials_active = matches!(base, View::Credentials | View::Notes);
-    let usage_active = state.org.view == View::Usage;
-    let glyphs = theme.glyphs();
-    let marker = |active: bool| if active { "> " } else { "  " };
-    let line = Line::from(vec![
-        Span::styled(
-            marker(credentials_active),
-            theme.indicator(credentials_active),
-        ),
-        Span::styled("[ Credentials ]", theme.indicator(credentials_active)),
-        Span::raw(" "),
-        Span::styled(marker(projects_active), theme.indicator(projects_active)),
-        Span::styled("[ Projects ]", theme.indicator(projects_active)),
-        Span::raw("   "),
-        Span::styled(
-            if usage_active {
-                glyphs.usage_active
-            } else {
-                glyphs.usage_idle
-            },
-            theme.indicator(usage_active),
-        ),
-        Span::styled(" Usage", theme.indicator(usage_active)),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
+    let mut line = NavLine::new(tier);
+    push_workspace_tabs(&mut line, state.workspace(), tier, theme);
+    match state.workspace() {
+        Workspace::Credentials => push_credentials_destinations(&mut line, state, tier, theme),
+        Workspace::Projects => push_project_destinations(&mut line, state, tier, theme),
+    }
+    push_shared_destinations(&mut line, state, tier, theme);
+    render_header_line(frame, area, line.spans);
 }
 
-fn render_toolbar(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
-    let title = match state.org.view {
-        View::Credentials => {
-            let vault = state.vault_id.as_deref().unwrap_or("default");
-            let lock = if state.locked { "locked" } else { "unlocked" };
-            let listing = if state.total == 0 {
-                "0 credentials".to_owned()
-            } else if state.credentials.is_empty() {
-                format!("0 of {} credentials", state.total)
-            } else {
-                let start = state.offset + 1;
-                let end = state.offset + state.credentials.len();
-                let page = state.offset / PAGE_SIZE + 1;
-                let pages = state.total.div_ceil(PAGE_SIZE);
-                format!(
-                    "{start}-{end} of {} credentials · page {page}/{pages}",
-                    state.total
-                )
-            };
-            format!(" Kavrix · vault {vault} · {lock} · {listing} ")
+/// Navigation row under construction. The separator is part of the width
+/// tier: the narrow tier relies on the two-cell selection prefixes alone.
+struct NavLine {
+    spans: Vec<Span<'static>>,
+    separator: &'static str,
+}
+
+impl NavLine {
+    fn new(tier: usize) -> Self {
+        Self {
+            spans: Vec::new(),
+            separator: match tier {
+                0 => "",
+                1 => " ",
+                _ => "  ",
+            },
         }
-        View::Notes => format!(" Kavrix · secure notes · {} ", state.org.notes.len()),
-        View::Projects => format!(
-            " Kavrix · projects · {} · environments {} ",
-            state.projects.projects.len(),
-            state.projects.environments.len()
+    }
+
+    fn push(&mut self, span: Span<'static>) {
+        if !self.spans.is_empty() && !self.separator.is_empty() {
+            self.spans.push(Span::raw(self.separator));
+        }
+        self.spans.push(span);
+    }
+}
+
+fn push_workspace_tabs(line: &mut NavLine, workspace: Workspace, tier: usize, theme: Theme) {
+    for (active, label) in [
+        (workspace == Workspace::Credentials, "Credentials"),
+        (workspace == Workspace::Projects, "Projects"),
+    ] {
+        let (label, prefix) = if tier == 0 {
+            (
+                if label == "Credentials" {
+                    "Cred"
+                } else {
+                    "Proj"
+                },
+                if active { "> " } else { "  " },
+            )
+        } else {
+            (label, if active { "> [ " } else { "  [ " })
+        };
+        line.push(Span::styled(
+            format!("{prefix}{label}{}", if tier == 0 { "" } else { " ]" }),
+            theme.indicator(active),
+        ));
+    }
+}
+
+fn push_credentials_destinations(line: &mut NavLine, state: &AppState, tier: usize, theme: Theme) {
+    let home = state.home_view();
+    let all_active = home == View::Credentials
+        && state.org.pane != Pane::Tree
+        && state.org.folder_filter.is_none()
+        && !state.org.unfiled_only
+        && state.org.tag_filter.is_empty();
+    let folders_active = home == View::Credentials
+        && state.org.pane == Pane::Tree
+        && state.org.tag_filter.is_empty();
+    for binding in CREDENTIALS_NAV {
+        let active = match binding.action {
+            super::state::TuiAction::OpenDashboard => home == View::CredentialsDashboard,
+            super::state::TuiAction::SwitchToCredentialsMode => all_active,
+            super::state::TuiAction::SwitchToNotesMode => home == View::Notes,
+            super::state::TuiAction::SwitchToFolders => folders_active,
+            super::state::TuiAction::SwitchToTags => home == View::Tags,
+            _ => false,
+        };
+        line.push(nav_span(binding, active, tier, theme));
+    }
+}
+
+fn push_project_destinations(line: &mut NavLine, state: &AppState, tier: usize, theme: Theme) {
+    let home = state.home_view();
+    let projects_active =
+        home == View::Projects && state.mode != Mode::Search && state.projects.filter.is_empty();
+    let search_active =
+        home == View::Projects && (state.mode == Mode::Search || !state.projects.filter.is_empty());
+    for binding in PROJECTS_NAV {
+        let active = match binding.action {
+            super::state::TuiAction::OpenDashboard => home == View::ProjectsDashboard,
+            _ => projects_active,
+        };
+        line.push(nav_span(binding, active, tier, theme));
+    }
+    line.push(Span::styled(
+        format!(
+            "{}/ {}",
+            if search_active { "> " } else { "  " },
+            if tier == 0 { "Find" } else { "Search" }
         ),
-        View::Usage => " Kavrix · usage and execution history ".to_owned(),
-        View::Security => " Kavrix · security and key management ".to_owned(),
+        theme.indicator(search_active),
+    ));
+}
+
+fn push_shared_destinations(line: &mut NavLine, state: &AppState, tier: usize, theme: Theme) {
+    for binding in SHARED_NAV {
+        let active = match binding.action {
+            super::state::TuiAction::OpenUsageView => state.org.view == View::Usage,
+            super::state::TuiAction::OpenSecurityView => state.org.view == View::Security,
+            _ => false,
+        };
+        line.push(nav_span(binding, active, tier, theme));
+    }
+}
+
+fn nav_span(binding: &NavBinding, active: bool, tier: usize, theme: Theme) -> Span<'static> {
+    let label = match tier {
+        2 => binding.label,
+        1 => binding.compact_label,
+        _ => binding.narrow_label,
     };
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            cell(&truncate(&title, usize::from(area.width))),
-            theme.title(),
-        ))),
-        area,
-    );
+    Span::styled(
+        format!(
+            "{}{} {label}",
+            if active { "> " } else { "  " },
+            binding.key
+        ),
+        theme.indicator(active),
+    )
+}
+
+/// Renders the navigation row, truncating whole trailing segments only when
+/// the terminal is narrower than the documented 80-column minimum.
+fn render_header_line(frame: &mut Frame, area: Rect, left: Vec<Span<'static>>) {
+    let width = usize::from(area.width);
+    let mut spans = Vec::new();
+    let mut used = 0usize;
+    for span in left {
+        if used >= width {
+            break;
+        }
+        let piece = truncate(span.content.as_ref(), width - used);
+        used += display_width(&piece);
+        spans.push(Span::styled(piece, span.style));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn focus_prefix(focused: bool) -> &'static str {
+    if focused { "> " } else { "  " }
 }
 
 fn render_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let listing = if state.total == 0 {
+        "0".to_owned()
+    } else if state.credentials.is_empty() {
+        format!("0 of {}", state.total)
+    } else {
+        let start = state.offset + 1;
+        let end = state.offset + state.credentials.len();
+        format!("{start}-{end} of {}", state.total)
+    };
+    let page = if state.total > PAGE_SIZE {
+        format!(
+            " · page {}/{}",
+            state.offset / PAGE_SIZE + 1,
+            state.total.div_ceil(PAGE_SIZE)
+        )
+    } else {
+        String::new()
+    };
     let title = if state.mode == Mode::Search {
         format!(" Credentials · /{} ", state.query)
     } else if state.query.is_empty() {
-        " Credentials ".to_owned()
+        format!(" Credentials · {listing}{page} ")
     } else {
-        format!(" Credentials · filter: {} ", state.query)
+        format!(" Credentials · filter: {} · {listing}{page} ", state.query)
     };
     let focused = state.mode == Mode::Normal && state.org.pane == Pane::List;
+    let title = format!("{}{}", focus_prefix(focused), title.trim_start());
     let block = Block::default()
         .title(cell(&truncate(
             &title,
@@ -256,7 +379,7 @@ fn render_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
 fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
     let focused = state.mode == Mode::Details;
     let block = Block::default()
-        .title(" Details ")
+        .title(cell(&format!("{}Details ", focus_prefix(focused))))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
         .border_style(theme.border(focused));
@@ -280,10 +403,9 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
     let meta = vec![
         Line::from(truncate(
             &format!(
-                "Name: {}   Template: {} v{}",
+                "Name: {}   Template: {}",
                 cell(&details.name),
-                cell(details.template_id.as_str()),
-                details.template_version
+                cell(details.template_id.as_str())
             ),
             width,
         )),
@@ -293,10 +415,9 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
         )),
         Line::from(truncate(
             &format!(
-                "Created: {}   Updated: {}   Revision: {}",
+                "Created: {}   Updated: {}",
                 cell(&details.created_at),
-                cell(&details.updated_at),
-                details.revision
+                cell(&details.updated_at)
             ),
             width,
         )),
@@ -323,23 +444,7 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
         .enumerate()
         .skip(start)
         .take(visible)
-        .map(|(index, field)| {
-            let sensitive = if field.sensitive { "yes" } else { "no" };
-            let required = if field.required { "*" } else { "" };
-            let style = if focused && index == state.field_index {
-                theme.selection()
-            } else {
-                theme.body()
-            };
-            Row::new(vec![
-                Cell::from(cell(field.key.as_str())),
-                Cell::from(cell(&format!("{}{required}", field.label))),
-                Cell::from(field.field_type.legacy_wire_name().to_owned()),
-                Cell::from(sensitive.to_owned()),
-                Cell::from(value_state_text(&field.value_state)),
-            ])
-            .style(style)
-        });
+        .map(|(index, field)| field_table_row(field, focused && index == state.field_index, theme));
     frame.render_widget(
         Table::new(
             rows,
@@ -347,268 +452,145 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
                 Constraint::Length(12),
                 Constraint::Min(8),
                 Constraint::Length(10),
-                Constraint::Length(4),
-                Constraint::Length(20),
+                Constraint::Min(20),
             ],
         )
-        .header(Row::new(vec!["key", "label", "type", "sens", "value"]).style(theme.hint())),
+        .header(Row::new(vec!["key", "label", "type", "value"]).style(theme.hint())),
         header[1],
     );
 }
 
-fn security_heading(theme: Theme) -> Style {
-    theme.title()
+/// One details-table row. Only a required field that is actually missing or
+/// empty gets a warning marker; sensitivity and defaults stay metadata.
+fn field_table_row(field: &CredentialField, selected: bool, theme: Theme) -> Row<'static> {
+    let style = if selected {
+        theme.selection()
+    } else {
+        theme.body()
+    };
+    let value = value_state_text(&field.value_state);
+    let warning = field.required
+        && matches!(
+            field.value_state,
+            FieldValueState::Missing | FieldValueState::Empty
+        );
+    let value_cell = if warning {
+        Cell::from(format!("{value} · required")).style(theme.danger_style())
+    } else {
+        Cell::from(value)
+    };
+    Row::new(vec![
+        Cell::from(cell(field.key.as_str())),
+        Cell::from(cell(&field.label)),
+        Cell::from(field.field_type.legacy_wire_name().to_owned()),
+        value_cell,
+    ])
+    .style(style)
 }
 
-fn security_flag(value: bool) -> &'static str {
-    if value { "yes" } else { "no" }
-}
-
-fn security_tri_state(value: Option<bool>) -> &'static str {
-    match value {
-        Some(true) => "yes",
-        Some(false) => "no",
-        None => "unknown",
+fn render_help(frame: &mut Frame, state: &AppState, theme: Theme) {
+    let groups = help_groups(state);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for (index, group) in groups.iter().enumerate() {
+        if index > 0 {
+            lines.push(Line::from(""));
+        }
+        lines.push(Line::from(Span::styled(group.title, theme.title())));
+        for row in &group.rows {
+            lines.push(Line::from(vec![
+                Span::styled(pad(&row.keys, 14), theme.heading()),
+                Span::styled(row.label, theme.body()),
+            ]));
+        }
     }
-}
-
-/// Renders the security/key-management overview. Every service projection is
-/// secret-free by contract; rendered strings are still sanitized like every
-/// other TUI surface. Long content scrolls vertically inside the pane so the
-/// minimum terminal size remains usable.
-#[allow(clippy::too_many_lines)] // Flat section renderer; each block maps one service projection.
-fn render_security(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
+    let width = lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| display_width(span.content.as_ref()))
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(40)
+        .saturating_add(4)
+        .clamp(48, 78);
+    let height = u16::try_from(lines.len() + 3)
+        .unwrap_or(u16::MAX)
+        .min(frame.area().height.saturating_sub(2));
+    let area = centered(frame.area(), u16::try_from(width).unwrap_or(78), height);
+    frame.render_widget(Clear, area);
     let block = Block::default()
-        .title(" Security and key management ")
+        .title(" Help ")
         .border_set(border_set(theme))
         .borders(Borders::ALL)
         .border_style(theme.border(true));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    if inner.height == 0 || inner.width == 0 {
-        return;
-    }
 
-    let heading = security_heading(theme);
-    let dim = theme.hint();
-    let danger = theme.danger_style();
-    let mut lines: Vec<Line> = Vec::new();
-
-    if let Some(error) = &state.security.error {
-        lines.push(Line::from(Span::styled(
-            cell(&format!("Inspection error: {error}")),
-            danger,
-        )));
-    }
-
-    match &state.security.inspection {
-        Some(inspection) => {
-            let status = &inspection.status;
-            let key = &status.key;
-            let crypto = &status.crypto;
-
-            lines.push(Line::from(Span::styled("Cryptographic suite", heading)));
-            lines.push(Line::from(cell(&format!(
-                "AEAD {} · KDF {} · HKDF {} · revision {}",
-                crypto.authenticated_encryption,
-                crypto.key_derivation,
-                crypto.purpose_derivation,
-                crypto.revision_authentication
-            ))));
-            lines.push(Line::from(cell(&format!(
-                "digest {} · randomness {} · key {} bytes · nonce {} · tag {}",
-                crypto.integrity_digest,
-                crypto.randomness,
-                crypto.key_bytes,
-                crypto.nonce_bytes,
-                crypto.authentication_tag_bytes
-            ))));
-            lines.push(Line::from(cell(&format!(
-                "Argon2id memory {}-{} KiB · passes {}-{} · parallelism {}-{}",
-                crypto.argon2id_memory_kib_range.0,
-                crypto.argon2id_memory_kib_range.1,
-                crypto.argon2id_passes_range.0,
-                crypto.argon2id_passes_range.1,
-                crypto.argon2id_parallelism_range.0,
-                crypto.argon2id_parallelism_range.1
-            ))));
-            lines.push(Line::from(cell(&format!(
-                "database envelope {} · owner key versions {} / {} · anchor v{}",
-                crypto.database_envelope_format,
-                crypto.owner_key_file_versions[0],
-                crypto.owner_key_file_versions[1],
-                crypto.revision_anchor_format_version
-            ))));
-            lines.push(Line::from(""));
-
-            lines.push(Line::from(Span::styled("Key file status", heading)));
-            lines.push(Line::from(cell(&format!(
-                "profile {} · key file {}",
-                key.profile_id, key.key_file
-            ))));
-            lines.push(Line::from(cell(&format!(
-                "file exists: {} · owner-only protection: {} · armor valid: {}",
-                security_flag(key.file_exists),
-                security_flag(key.file_protected),
-                security_flag(key.armor_valid)
-            ))));
-            lines.push(Line::from(cell(&format!(
-                "format {} · database {} · slot {} · profile binding {}",
-                key.format_version
-                    .map_or_else(|| "unknown".to_owned(), |version| format!("v{version}")),
-                key.database_id.as_deref().unwrap_or("unknown"),
-                key.key_slot_id.as_deref().unwrap_or("unknown"),
-                security_tri_state(key.database_binding_matches_profile)
-            ))));
-            lines.push(Line::from(cell(&format!(
-                "KDF memory {} KiB · passes {} · parallelism {} · parameters supported {}",
-                key.kdf_memory_kib
-                    .map_or_else(|| "unknown".to_owned(), |value| value.to_string()),
-                key.kdf_passes
-                    .map_or_else(|| "unknown".to_owned(), |value| value.to_string()),
-                key.kdf_parallelism
-                    .map_or_else(|| "unknown".to_owned(), |value| value.to_string()),
-                security_flag(key.kdf_parameters_supported)
-            ))));
-            lines.push(Line::from(cell(&format!(
-                "anchor {} · anchor exists: {} · anchor protected: {} · authentication {}",
-                key.anchor_file,
-                security_flag(key.anchor_exists),
-                security_flag(key.anchor_protected),
-                key.authentication
-            ))));
-            lines.push(Line::from(""));
-
-            lines.push(Line::from(Span::styled("Protection model", heading)));
-            lines.push(Line::from(cell(inspection.vault_isolation)));
-            lines.push(Line::from(cell(inspection.key_hierarchy)));
-            lines.push(Line::from(cell(&format!(
-                "inspection authenticated: {} · read-only integrity status: {}",
-                security_flag(inspection.inspection_authenticated),
-                status.integrity_verification
-            ))));
-            lines.push(Line::from(""));
-
-            if !status.warnings.is_empty() {
-                lines.push(Line::from(Span::styled("Warnings", heading)));
-                for warning in &status.warnings {
-                    lines.push(Line::from(Span::styled(
-                        format!("- {}", cell(warning)),
-                        dim,
-                    )));
-                }
-                lines.push(Line::from(""));
-            }
-        }
-        None if state.security.error.is_none() => {
-            lines.push(Line::from(Span::styled(
-                "Security inspection is unavailable.",
-                dim,
-            )));
-        }
-        None => {}
-    }
-
-    if let Some(verification) = &state.security.key_verification {
-        lines.push(Line::from(Span::styled(
-            "Authenticated key verification",
-            heading,
-        )));
-        lines.push(Line::from(cell(&format!(
-            "profile {} · database {} · slot {} · format v{}",
-            verification.profile_id,
-            verification.database_id,
-            verification.key_slot_id,
-            verification.format_version
-        ))));
-        lines.push(Line::from(cell(&format!(
-            "passphrase authenticated: {} · binding: {} · database access: {} · catalog: {}",
-            security_flag(verification.passphrase_authenticated),
-            security_flag(verification.binding_verified),
-            security_flag(verification.database_access_verified),
-            security_flag(verification.catalog_verified)
-        ))));
-        lines.push(Line::from(cell(&format!(
-            "vaults {} verified: {} · anchor: {} · database revision {}",
-            verification.vault_count,
-            security_flag(verification.vaults_verified),
-            security_flag(verification.anchor_verified),
-            verification.database_revision
-        ))));
-        lines.push(Line::from(""));
-    }
-
-    if let Some(verification) = &state.security.integrity_verification {
-        lines.push(Line::from(Span::styled(
-            "Authenticated security/integrity verification",
-            heading,
-        )));
-        lines.push(Line::from(cell(&format!(
-            "result {} · database {} · revision {} · vaults {}",
-            verification.result,
-            verification.key.database_id,
-            verification.key.database_revision,
-            verification.key.vault_count
-        ))));
-        lines.push(Line::from(cell(&format!(
-            "catalog: {} · vaults verified: {} · revision anchor: {}",
-            security_flag(verification.catalog_verified),
-            security_flag(verification.vaults_verified),
-            security_flag(verification.revision_anchor_verified)
-        ))));
-        lines.push(Line::from(""));
-    }
-
-    if let Some(receipt) = &state.security.operation_receipt {
-        lines.push(Line::from(Span::styled(
-            "Last key operation receipt",
-            heading,
-        )));
-        lines.push(Line::from(cell(&format!(
-            "profile {} · database {} · slot {} · key file {} · format v{}",
-            receipt.profile_id,
-            receipt.database_id,
-            receipt.key_slot_id,
-            receipt.key_file,
-            receipt.format_version
-        ))));
-        lines.push(Line::from(cell(&format!(
-            "verified: {} · semantics: {}",
-            security_flag(receipt.verified),
-            receipt.semantics
-        ))));
-        lines.push(Line::from(""));
-    }
-
-    lines.push(Line::from(Span::styled(
-        "Use : for the palette: verify, change passphrase, copy protected key, or create a whole-database share key. Esc returns.",
-        dim,
-    )));
-
-    let height = usize::from(inner.height);
-    let max_scroll = lines.len().saturating_sub(height);
-    state.security.clamp_scroll(max_scroll);
-    let scroll = state.security.scroll.get().min(max_scroll);
-    let visible: Vec<Line> = lines.into_iter().skip(scroll).take(height).collect();
-    frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), inner);
+    // The close hint is pinned: help may be taller than the minimum 80x24
+    // terminal, and clipping the only way out behind scrolling is a trap.
+    let sections = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+    let max_scroll = lines.len().saturating_sub(usize::from(sections[0].height));
+    state.help_scroll_max.set(max_scroll);
+    let start = state.help_scroll.get().min(max_scroll);
+    state.help_scroll.set(start);
+    let visible: Vec<Line<'static>> = lines
+        .into_iter()
+        .skip(start)
+        .take(usize::from(sections[0].height))
+        .collect();
+    frame.render_widget(
+        Paragraph::new(visible).wrap(Wrap { trim: false }),
+        sections[0],
+    );
+    let footer = if max_scroll == 0 {
+        "Esc close".to_owned()
+    } else {
+        format!("Esc close · j/k scroll · {}/{}", start + 1, max_scroll + 1)
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(footer, theme.hint()))),
+        sections[1],
+    );
 }
 
 fn render_status(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
-    if state.status.is_empty() {
-        return;
-    }
-    let (text, style) = if state.status_is_error {
-        (format!("! {}", state.status), theme.danger_style())
+    // Session identity lives at the right edge of the status row: it stays
+    // visible at every width without competing with the navigation row for
+    // space, and the left side is reserved for the transient message.
+    let width = usize::from(area.width);
+    let vault = truncate(state.vault_id.as_deref().unwrap_or("default"), 16);
+    let session = if state.locked {
+        format!("vault {vault} · locked · L lock")
     } else {
-        (state.status.clone(), theme.success_style())
+        format!("vault {vault} · L lock")
     };
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            cell(&truncate(&text, usize::from(area.width))),
-            style,
-        ))),
-        area,
-    );
+    let session_style = if state.locked {
+        theme.danger_style()
+    } else {
+        theme.hint()
+    };
+    let session_width = display_width(&session);
+    let left_budget = width.saturating_sub(session_width + 1);
+    let mut spans = Vec::new();
+    if !state.status.is_empty() && left_budget > 0 {
+        let (text, style) = if state.status_is_error {
+            (format!("! {}", state.status), theme.danger_style())
+        } else {
+            (state.status.clone(), theme.success_style())
+        };
+        spans.push(Span::styled(truncate(&text, left_budget), style));
+    }
+    let used: usize = spans
+        .iter()
+        .map(|span| display_width(span.content.as_ref()))
+        .sum();
+    spans.push(Span::raw(
+        " ".repeat(width.saturating_sub(used + session_width)),
+    ));
+    spans.push(Span::styled(session, session_style));
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn render_overlays(frame: &mut Frame, state: &AppState, theme: Theme) {
@@ -671,7 +653,7 @@ fn render_overlays(frame: &mut Frame, state: &AppState, theme: Theme) {
                 render_palette(frame, theme, &filtered, palette);
             }
         }
-        Mode::Help => render_help(frame, theme),
+        Mode::Help => render_help(frame, state, theme),
         _ => {}
     }
 }
@@ -829,48 +811,6 @@ fn render_reveal(frame: &mut Frame, theme: Theme, reveal: &super::state::RevealS
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
-fn render_help(frame: &mut Frame, theme: Theme) {
-    // Grouped so the full key map fits the 80x24 minimum without clipping.
-    const KEYS: &[&str] = &[
-        "j/k or arrows   move selection or fields",
-        "g / G           first / last",
-        "Tab / Shift-Tab cycle focus",
-        "Enter           open details / activate",
-        "Esc             back / close one layer",
-        "/               search credentials",
-        ":               command palette",
-        "[ / ]           previous / next page",
-        "n / m / i       new / rename / edit description",
-        "e / x / a / l   edit / clear / add / relabel field",
-        "r / c           reveal / copy field",
-        "d / D           duplicate / remove credential",
-        "N / S           notes / security overview",
-        "1-4             workspace switch",
-        "R / L           refresh / lock and exit",
-        "? / q           this help / quit",
-    ];
-    let height = u16::try_from(KEYS.len() + 4).unwrap_or(u16::MAX);
-    let area = centered(
-        frame.area(),
-        68,
-        height.min(frame.area().height.saturating_sub(2)),
-    );
-    frame.render_widget(Clear, area);
-    let block = Block::default()
-        .title(" Help ")
-        .border_set(border_set(theme))
-        .borders(Borders::ALL)
-        .border_style(theme.border(true));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let mut lines: Vec<Line> = KEYS
-        .iter()
-        .map(|line| Line::from((*line).to_owned()))
-        .collect();
-    lines.push(Line::from(Span::styled("Esc close", theme.hint())));
-    frame.render_widget(Paragraph::new(lines), inner);
-}
-
 /// Picks the richest hint that fits `width`, falling back to the compact
 /// variant so a key token is never cut in half by the terminal edge.
 fn fit_keymap_hint(state: &AppState, width: usize) -> &'static str {
@@ -901,6 +841,13 @@ fn keymap_hint(state: &AppState) -> &'static str {
     if state.projects.run.is_some() {
         return "j/k row · Enter edit · a arg · v envs · t timeout · o capture · r run · x pop arg · Esc close";
     }
+    if matches!(
+        state.org.view,
+        View::CredentialsDashboard | View::ProjectsDashboard
+    ) && state.mode == Mode::Normal
+    {
+        return "j/k scroll · g/G ends · Tab other dashboard · R refresh · 7 dashboard · Esc back · q quit · ? help";
+    }
     if state.org.view == View::Projects && state.mode == Mode::Normal {
         return "Tab pane · j/k move · n new · e edit · m rename · d dup · D del · i import · c compare · v validate · h history · s default · x run · / filter · 4 usage · P back";
     }
@@ -918,6 +865,9 @@ fn keymap_hint(state: &AppState) -> &'static str {
     }
     if state.org.view == View::Notes && state.mode == Mode::Normal {
         return "Tab pane · j/k move · n new · e edit · r reveal · c copy · p pin · D del · N back · ? help";
+    }
+    if state.org.view == View::Tags && state.mode == Mode::Normal {
+        return "j/k move · g/G ends · Enter filter · n new · m rename · D remove · a match · T filter · Esc back · ? help";
     }
     match state.mode {
         Mode::Normal => {
@@ -948,6 +898,13 @@ fn compact_keymap_hint(state: &AppState) -> &'static str {
     if state.projects.run.is_some() {
         return "j/k row · Enter edit · a arg · r run · Esc close";
     }
+    if matches!(
+        state.org.view,
+        View::CredentialsDashboard | View::ProjectsDashboard
+    ) && state.mode == Mode::Normal
+    {
+        return "j/k scroll · Tab switch · R refresh · Esc back · q quit";
+    }
     if state.org.view == View::Projects && state.mode == Mode::Normal {
         return "Tab pane · j/k move · n new · e edit · x run · / filter · P back";
     }
@@ -965,6 +922,9 @@ fn compact_keymap_hint(state: &AppState) -> &'static str {
     }
     if state.org.view == View::Notes && state.mode == Mode::Normal {
         return "Tab pane · j/k move · n new · e edit · r reveal · D del · N back";
+    }
+    if state.org.view == View::Tags && state.mode == Mode::Normal {
+        return "j/k move · Enter filter · n new · m rename · D remove · Esc back";
     }
     match state.mode {
         Mode::Normal => {
@@ -994,9 +954,10 @@ fn render_tree(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
     } else {
         String::new()
     };
+    let title = format!(" Folders{filter} ");
     let block = Block::default()
         .title(cell(&truncate(
-            &format!(" Folders{filter} "),
+            &format!("{}{}", focus_prefix(focused), title.trim_start()),
             usize::from(area.width.saturating_sub(2)),
         )))
         .border_set(border_set(theme))
@@ -1058,9 +1019,10 @@ fn render_note_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rec
         .note_credential_filter
         .as_ref()
         .map_or(String::new(), |(_, name)| format!(" · credential: {name}"));
+    let title = format!(" Secure notes{filter} ");
     let block = Block::default()
         .title(cell(&truncate(
-            &format!(" Secure notes{filter} "),
+            &format!("{}{}", focus_prefix(focused), title.trim_start()),
             usize::from(area.width.saturating_sub(2)),
         )))
         .border_set(border_set(theme))
@@ -1107,7 +1069,17 @@ fn render_note_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rec
             } else {
                 theme.body()
             };
-            Line::from(Span::styled(cell(&truncate(&text, width)), style))
+            Line::from(vec![
+                Span::styled(
+                    if index == state.org.note_selected {
+                        glyphs.selected
+                    } else {
+                        glyphs.idle
+                    },
+                    theme.title(),
+                ),
+                Span::styled(cell(&truncate(&text, width.saturating_sub(2))), style),
+            ])
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -1118,7 +1090,7 @@ fn render_note_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rec
 fn render_note_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
     let focused = state.org.view == View::Notes && state.org.pane == Pane::Details;
     let block = Block::default()
-        .title(cell(" Note details "))
+        .title(cell(&format!("{}Note details ", focus_prefix(focused))))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
         .border_style(theme.border(focused));

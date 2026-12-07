@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react"
-import { KeyRound, RefreshCw } from "lucide-react"
+import { KeyRound } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   Command,
   CommandEmpty,
@@ -48,6 +49,7 @@ export function CredentialReferencePicker({
 }) {
   const [open, setOpen] = useState(false)
   const [credentials, setCredentials] = useState<CredentialSummary[]>([])
+  const [credentialsTotal, setCredentialsTotal] = useState(0)
   const [fields, setFields] = useState<CredentialField[]>([])
   const [loading, setLoading] = useState(false)
   const [fieldsLoading, setFieldsLoading] = useState(false)
@@ -59,6 +61,7 @@ export function CredentialReferencePicker({
     try {
       const page = await service.list({ limit: 100, sort: "name", direction: "ascending" })
       setCredentials(page.items)
+      setCredentialsTotal(page.total)
     } catch (cause) {
       setCredentials([])
       setError(cause instanceof Error ? cause.message : "Credentials could not be loaded.")
@@ -127,34 +130,44 @@ export function CredentialReferencePicker({
           <Command>
             <CommandInput placeholder="Search credentials…" />
             <CommandList>
-              {loading ? <CommandEmpty>Loading credentials…</CommandEmpty> : null}
-              {error ? <CommandEmpty className="text-destructive">{error}</CommandEmpty> : null}
-              {!loading && !error && credentials.length === 0 ? (
+              {loading ? (
+                <div className="grid gap-2 p-3" aria-busy="true" aria-label="Loading credentials">
+                  <Skeleton className="h-6 w-full" />
+                  <Skeleton className="h-6 w-full" />
+                  <Skeleton className="h-6 w-2/3" />
+                </div>
+              ) : error ? (
+                <Alert variant="destructive" className="m-2">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : credentials.length === 0 ? (
                 <CommandEmpty>No credentials in this vault.</CommandEmpty>
               ) : null}
-              <CommandGroup heading="Credentials">
-                {credentials.map((credential) => (
-                  <CommandItem
-                    key={credential.id}
-                    value={`${credential.name} ${credential.id}`}
-                    data-checked={credential.id === selection.credentialId}
-                    onSelect={() => {
-                      onChange({ credentialId: credential.id, credentialName: credential.name })
-                      setOpen(false)
-                    }}
-                  >
-                    <span className="truncate">{credential.name}</span>
-                    <Badge variant="outline" className="ml-auto shrink-0">{credential.templateId}</Badge>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
+              {!loading && !error && credentialsTotal > credentials.length ? (
+                <p className="px-3 py-2 text-xs text-muted-foreground">
+                  Showing {credentials.length} of {credentialsTotal} credentials. The search covers
+                  only this first page.
+                </p>
+              ) : null}
+              {!loading && !error ? (
+                <CommandGroup heading="Credentials">
+                  {credentials.map((credential) => (
+                    <CommandItem
+                      key={credential.id}
+                      value={`${credential.name} ${credential.id}`}
+                      data-checked={credential.id === selection.credentialId}
+                      onSelect={() => {
+                        onChange({ credentialId: credential.id, credentialName: credential.name })
+                        setOpen(false)
+                      }}
+                    >
+                      <span className="truncate">{credential.name}</span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              ) : null}
             </CommandList>
           </Command>
-          <div className="flex justify-end border-t p-1">
-            <Button type="button" variant="ghost" size="xs" onClick={() => void loadCredentials()}>
-              <RefreshCw /> Reload
-            </Button>
-          </div>
         </PopoverContent>
       </Popover>
       {selection.credentialId ? (

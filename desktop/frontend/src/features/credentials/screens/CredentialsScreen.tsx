@@ -1,26 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
-import { FolderTree, ArrowLeft } from "lucide-react"
+import { ArrowLeft } from "lucide-react"
 import { cn } from "cn"
 import type {
   CredentialDetails,
@@ -28,7 +11,6 @@ import type {
   CredentialListRequest,
   CredentialSummary,
   CredentialTemplateMetadata,
-  VaultSummary,
 } from "../contracts"
 import type { CredentialService } from "../service"
 import type { CredentialUsageReader } from "../usage"
@@ -38,43 +20,56 @@ import { CredentialList } from "../components/CredentialList"
 import { CredentialToolbar } from "../components/CredentialToolbar"
 import { CredentialActionDialog, type CredentialActionKind, type CredentialActionRequest, type CredentialActionTarget } from "../components/CredentialActionDialog"
 import type { CredentialRowMenuActions } from "../components/CredentialRowContextMenu"
-import { OrganizationSidebar, createTauriOrganizationService, type OrganizationSelection } from "@/features/organization"
+import { createTauriOrganizationService, type OrganizationSelection, type OrganizationService } from "@/features/organization"
 import { BulkActionsBar } from "@/features/organization/components/BulkActionsBar"
 import { CredentialOrganizeDialog, type CredentialOrganizeKind, type CredentialOrganizeRequest } from "@/features/organization/components/CredentialOrganizeDialog"
 import { moveCredentialsToFolder } from "@/features/organization/operations"
 
 export function CredentialsScreen({
   service,
+  organizationService: organizationServiceProp,
   activeVaultId,
+  organizationSelection,
+  organizationRevision = 0,
   usageReader,
+  restoreSelectionId,
+  onSelectionChange,
   onDirtyChange,
-  onVaultSwitch,
 }: {
   service: CredentialService
+  organizationService?: OrganizationService
   activeVaultId?: string
+  organizationSelection: OrganizationSelection
+  organizationRevision?: number
   usageReader?: CredentialUsageReader
+  restoreSelectionId?: string
+  onSelectionChange?: (credentialId: string) => void
   onDirtyChange?: (dirty: boolean) => void
-  onVaultSwitch?: (vaultId: string) => void
 }) {
   // Credential operations are scoped to the vault selected at unlock, so the
   // list request never carries a caller-chosen vault filter: the engine's
   // active-vault scope is authoritative and no selection here may produce a
   // cross-vault operation.
-  const organizationService = useMemo(() => createTauriOrganizationService(), [])
-  const [organizationSelection, setOrganizationSelection] = useState<OrganizationSelection>({ kind: "all" })
-  const [organizationOpen, setOrganizationOpen] = useState(false)
+  const localOrganizationService = useMemo(() => createTauriOrganizationService(), [])
+  const organizationService = organizationServiceProp ?? localOrganizationService
+  const [selectionMode, setSelectionMode] = useState(false)
   const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(new Set())
   const [filters, setFilters] = useState<CredentialListRequest>({
     sort: "name",
     direction: "ascending",
     limit: 100,
   })
-  const [pendingVaultSwitch, setPendingVaultSwitch] = useState<string | null>(null)
   const [query, setQuery] = useState("")
   const [submittedQuery, setSubmittedQuery] = useState("")
   const [page, setPage] = useState<CredentialListPage | null>(null)
-  const [vaults, setVaults] = useState<VaultSummary[]>([])
   const [templates, setTemplates] = useState<CredentialTemplateMetadata[]>([])
+  const templateLabels = useMemo(
+    () =>
+      Object.fromEntries(
+        templates.map((template) => [template.id, template.displayName]),
+      ) as Record<string, string>,
+    [templates],
+  )
   const [selected, setSelected] = useState<CredentialSummary | null>(null)
   const [details, setDetails] = useState<CredentialDetails | null>(null)
   // Below the lg breakpoint the list and the detail pane share one column, so
@@ -155,13 +150,6 @@ export function CredentialsScreen({
   }, [service])
 
   useEffect(() => {
-    service
-      .vaults()
-      .then(setVaults)
-      .catch(() => setVaults([]))
-  }, [service])
-
-  useEffect(() => {
     setFilters((current) => {
       const next = { ...current, offset: 0 }
       delete next.folder
@@ -212,9 +200,35 @@ export function CredentialsScreen({
     [service],
   )
 
+  // A loaded collection always has a meaningful selection: restore the one the
+  // user left behind, otherwise open the first active credential. Details are
+  // metadata only; no field value is revealed by selecting.
+  useEffect(() => {
+    if (selected || !page) return
+    const preferred = restoreSelectionId
+      ? page.items.find((item) => item.id === restoreSelectionId && !item.deletedAt)
+      : undefined
+    const first = preferred ?? page.items.find((item) => !item.deletedAt)
+    if (!first) return
+    setSelected(first)
+    onSelectionChange?.(first.id)
+    void loadDetails(first)
+  }, [loadDetails, onSelectionChange, page, restoreSelectionId, selected])
+
+  // A filter or refresh must never leave details open for a credential that is
+  // no longer part of the visible collection.
+  useEffect(() => {
+    if (!page || !selected) return
+    if (page.items.some((item) => item.id === selected.id)) return
+    setSelected(null)
+    setDetails(null)
+    setMobileDetailOpen(false)
+  }, [page, selected])
+
   function select(item: CredentialSummary) {
     setSelected(item)
     setMobileDetailOpen(true)
+    onSelectionChange?.(item.id)
     void loadDetails(item)
   }
 
@@ -224,6 +238,16 @@ export function CredentialsScreen({
       void loadDetails(selected)
     }
   }
+
+  const organizationRevisionRef = useRef(organizationRevision)
+  useEffect(() => {
+    if (organizationRevisionRef.current === organizationRevision) return
+    organizationRevisionRef.current = organizationRevision
+    refreshSelected()
+    // Organization mutations change folder/tag metadata: refresh in place
+    // instead of remounting the workspace or re-authenticating.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [organizationRevision])
 
   function handleCredentialRemoved() {
     setSelected(null)
@@ -316,23 +340,43 @@ export function CredentialsScreen({
     setEditorOpen(true)
   }
 
+  // An empty list has two very different causes: an empty vault (offer
+  // creation) or filters that matched nothing (offer to clear them). The
+  // organization selection is cleared from the sidebar, so only the search
+  // and template filters are cleared here.
+  const listFiltered = Boolean(
+    submittedQuery || filters.templateId || organizationSelection.kind !== "all",
+  )
+  function clearSearchFilters() {
+    setQuery("")
+    setSubmittedQuery("")
+    setFilters((current) => {
+      const next = { ...current, offset: 0 }
+      delete next.templateId
+      return next
+    })
+  }
+
   return (
     <div className="flex h-full flex-col">
       <CredentialToolbar
+        title={
+          organizationSelection.kind === "folder"
+            ? organizationSelection.folder.name
+            : organizationSelection.kind === "tag"
+              ? organizationSelection.tag.name
+              : organizationSelection.kind === "unfiled"
+                ? "Unfiled"
+                : "All Credentials"
+        }
         query={query}
-        activeVaultId={activeVaultId}
         templateId={filters.templateId}
         sort={filters.sort ?? "name"}
         direction={filters.direction ?? "ascending"}
-        vaults={vaults}
         templates={templates}
         refreshing={loadingList}
+        selectionMode={selectionMode}
         onQueryChange={setQuery}
-        onVaultSwitch={(vaultId) => {
-          if (onVaultSwitch) {
-            setPendingVaultSwitch(vaultId)
-          }
-        }}
         onTemplateChange={(value) =>
           setFilters((f) => ({ ...f, templateId: value, offset: 0 }))
         }
@@ -341,43 +385,25 @@ export function CredentialsScreen({
         }
         onRefresh={() => void refresh()}
         onCreate={openNewEditor}
+        onToggleSelectionMode={() => {
+          setSelectionMode((current) => !current)
+          setCheckedIds(new Set())
+        }}
       />
       {error ? (
         <Alert variant="destructive" className="m-3 mb-0">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-      <BulkActionsBar
-        selected={(page?.items ?? []).filter((item) => checkedIds.has(item.id))}
-        onOrganize={openOrganizeDialog}
-        onMoveToRoot={(items) => void moveItemsToRoot(items)}
-        onClear={() => setCheckedIds(new Set())}
-      />
-      <div className="flex items-center gap-2 border-b px-4 py-2 lg:hidden">
-        <Button type="button" variant="outline" size="sm" onClick={() => setOrganizationOpen(true)}>
-          <FolderTree className="size-4" aria-hidden="true" />
-          Folders &amp; tags
-        </Button>
-        <span className="truncate text-xs text-muted-foreground">
-          {organizationSelection.kind === "all"
-            ? "Showing everything in this vault"
-            : organizationSelection.kind === "folder"
-              ? `Folder: ${organizationSelection.folder.name}`
-              : organizationSelection.kind === "unfiled"
-                ? "Unfiled credentials"
-                : `Tag: ${organizationSelection.tag.name}`}
-        </span>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[220px_minmax(220px,300px)_1fr]">
-        <div className="hidden min-h-0 border-r lg:flex lg:flex-col">
-          <OrganizationSidebar
-            service={organizationService}
-            selection={organizationSelection}
-            selectedCredential={selected}
-            onSelect={setOrganizationSelection}
-            onChanged={refreshSelected}
-          />
-        </div>
+      {selectionMode ? (
+        <BulkActionsBar
+          selected={(page?.items ?? []).filter((item) => checkedIds.has(item.id))}
+          onOrganize={openOrganizeDialog}
+          onMoveToRoot={(items) => void moveItemsToRoot(items)}
+          onClear={() => setCheckedIds(new Set())}
+        />
+      ) : null}
+      <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
         <div
           className={cn(
             "min-h-0 flex-col border-b lg:flex lg:border-b-0 lg:border-r",
@@ -389,7 +415,9 @@ export function CredentialsScreen({
               items={page?.items ?? null}
               loading={loadingList}
               selectedId={selected?.id}
+              selectionMode={selectionMode}
               checkedIds={checkedIds}
+              templateLabels={templateLabels}
               onToggleChecked={(item, checked) =>
                 setCheckedIds((current) => {
                   const next = new Set(current)
@@ -400,6 +428,8 @@ export function CredentialsScreen({
               }
               onSelect={select}
               onCreate={openNewEditor}
+              filtered={listFiltered}
+              onClearFilters={clearSearchFilters}
               menuActions={rowMenuActions}
             />
           </ScrollArea>
@@ -465,28 +495,6 @@ export function CredentialsScreen({
           </ScrollArea>
         </div>
       </div>
-      <Sheet open={organizationOpen} onOpenChange={setOrganizationOpen}>
-        <SheetContent side="left" className="w-80 gap-0 p-0">
-          <SheetHeader className="border-b p-3">
-            <SheetTitle className="text-sm">Folders and tags</SheetTitle>
-            <SheetDescription className="text-xs">
-              Filter this vault or manage its organization.
-            </SheetDescription>
-          </SheetHeader>
-          <div className="min-h-0 flex-1">
-            <OrganizationSidebar
-              service={organizationService}
-              selection={organizationSelection}
-              selectedCredential={selected}
-              onSelect={(next) => {
-                setOrganizationSelection(next)
-                setOrganizationOpen(false)
-              }}
-              onChanged={refreshSelected}
-            />
-          </div>
-        </SheetContent>
-      </Sheet>
       <CredentialEditor
         open={editorOpen}
         templates={templates}
@@ -513,41 +521,6 @@ export function CredentialsScreen({
           refreshSelected()
         }}
       />
-      <AlertDialog
-        open={pendingVaultSwitch !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPendingVaultSwitch(null)
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Switch vault?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Credential operations are scoped to the one vault selected at unlock.
-              Switching to vault{" "}
-              <code className="font-mono text-xs">{pendingVaultSwitch}</code> locks the
-              current session; you will need the master passphrase again. Unsaved edits
-              are discarded.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Stay in this vault</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                const target = pendingVaultSwitch
-                setPendingVaultSwitch(null)
-                if (target && onVaultSwitch) {
-                  onVaultSwitch(target)
-                }
-              }}
-            >
-              Lock and switch vault
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   )
 }

@@ -1,0 +1,29 @@
+.scan {
+  animation: vault-scan 9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes vault-scan {
+  0%,
+  100% {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.9;
+  }
+  50% {
+    transform: translateY(188px);
+    opacity: 0.7;
+  }
+  92% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan {
+    animation: none;
+    transform: translateY(96px);
+    opacity: 0.35;
+  }
+}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Copy, Eye } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useClearOnWindowChange } from "@/hooks/use-clear-on-window-change"
 import {
   Dialog,
@@ -88,9 +89,9 @@ export function SensitiveValue({
     const timeout = window.setTimeout(() => {
       setRevealedText(null)
       setRevealedEmpty(false)
-    }, 30_000)
+    }, Math.max(1, autoClearSeconds ?? 30) * 1000)
     return () => window.clearTimeout(timeout)
-  }, [isRevealed])
+  }, [isRevealed, revealedText, revealedEmpty, autoClearSeconds])
 
   useEffect(
     () => () => {
@@ -168,35 +169,53 @@ export function SensitiveValue({
   const shown = isRevealed ? (revealedEmpty ? "(empty)" : revealedText) : stateText(field)
 
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      <span className="max-w-64 whitespace-pre-wrap break-all font-mono text-sm">{shown}</span>
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <span className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-sm">
+        {shown}
+      </span>
       {canReveal ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() => (isRevealed ? hide() : request("reveal"))}
-          title={isRevealed ? "Hide value" : "Reveal value"}
-        >
-          <Eye className="size-4" aria-hidden="true" />
-          <span className="sr-only">{isRevealed ? "Hide" : "Reveal"}</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={busy}
+                onClick={() => (isRevealed ? hide() : request("reveal"))}
+                aria-label={isRevealed ? "Hide value" : "Reveal value"}
+              />
+            }
+          >
+            <Eye className="size-4" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent>{isRevealed ? "Hide value" : "Reveal value"}</TooltipContent>
+        </Tooltip>
       ) : null}
       {canCopy ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() => request("copy")}
-          title="Copy to clipboard (clears automatically)"
-        >
-          <Copy className="size-4" aria-hidden="true" />
-          <span className="sr-only">Copy</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={busy}
+                onClick={() => request("copy")}
+                aria-label="Copy value"
+              />
+            }
+          >
+            <Copy className="size-4" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent>Copy to clipboard (clears automatically)</TooltipContent>
+        </Tooltip>
       ) : null}
-      {copied ? <span className="text-xs text-muted-foreground">Copied</span> : null}
+      {copied ? (
+        <span className="text-xs text-muted-foreground" role="status">
+          Copied
+        </span>
+      ) : null}
       {error ? <span className="max-w-72 text-xs text-destructive">{error}</span> : null}
       <Dialog
         open={confirming !== null}

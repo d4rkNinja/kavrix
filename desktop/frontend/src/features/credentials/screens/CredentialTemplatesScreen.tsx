@@ -2,6 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { FIELD_TYPE_LABELS } from "../contracts"
@@ -66,12 +72,10 @@ export function CredentialTemplatesScreen({
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(220px,340px)_1fr] lg:overflow-hidden">
-      <div className="flex min-h-0 flex-col gap-3 border-b p-4 max-lg:shrink-0 lg:border-b-0 lg:border-r">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">Built-in templates</h2>
-        </div>
-        <p className="text-xs text-muted-foreground">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:overflow-hidden">
+      <div className="flex min-h-0 flex-col gap-3 border-b px-5 py-4 max-lg:shrink-0 lg:border-r lg:border-b-0">
+        <h2 className="text-sm font-semibold">Built-in templates</h2>
+        <p className="text-xs leading-5 text-muted-foreground">
           Built-in templates are read-only in this engine; create credentials from them in the vault.
         </p>
         {templates === null && error !== null ? (
@@ -96,7 +100,7 @@ export function CredentialTemplatesScreen({
         )}
       </div>
       <ScrollArea className="max-lg:shrink-0">
-        <div className="grid min-w-0 grid-cols-1 gap-4 p-4">
+        <div className="grid min-w-0 grid-cols-1 gap-4 p-5">
           {error ? (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
@@ -110,47 +114,44 @@ export function CredentialTemplatesScreen({
               ))}
             </div>
           ) : !detail ? (
-            <p className="flex min-h-60 items-center justify-center text-center text-sm text-muted-foreground">
-              Select a template to preview its field schema.
-            </p>
+            <Empty>
+              <EmptyHeader>
+                <EmptyTitle>No template selected</EmptyTitle>
+                <EmptyDescription>
+                  Select a template to preview its field schema.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : (
             <>
               <div>
-                <h2 className="text-lg font-semibold">{detail.displayName}</h2>
-                <p className="text-sm text-muted-foreground">{detail.description}</p>
-                <div className="mt-2 flex flex-wrap gap-1">
-                  <Badge variant="outline">{detail.category}</Badge>
-                  <Badge variant="outline">schema v{detail.schemaVersion}</Badge>
-                  {detail.customFieldsAllowed ? (
-                    <Badge variant="secondary">custom fields allowed</Badge>
-                  ) : null}
-                </div>
+                <h2 className="text-xl font-semibold tracking-tight">{detail.displayName}</h2>
+                <p className="mt-1 text-sm leading-5 text-muted-foreground">{detail.description}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {detail.category} · schema v{detail.schemaVersion}
+                  {detail.customFieldsAllowed ? " · custom fields allowed" : ""}
+                </p>
               </div>
-              <div className="grid gap-1">
+              <div className="divide-y border-y">
                 {sortedFields.map((field) => (
                   <div
                     key={field.key}
-                    className="flex items-center justify-between gap-3 rounded-md border px-3 py-2"
+                    className="flex items-center justify-between gap-3 py-2.5"
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-medium">{field.label}</p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {field.key} · {FIELD_TYPE_LABELS[field.fieldType]}
+                        <span className="font-mono">{field.key}</span> · {FIELD_TYPE_LABELS[field.fieldType]}
                         {field.description ? ` · ${field.description}` : ""}
                       </p>
                     </div>
-                    <div className="flex shrink-0 gap-1">
-                      {field.required ? <Badge>required</Badge> : null}
+                    <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                      {field.required ? <Badge variant="outline">required</Badge> : null}
                       {field.sensitive ? <Badge variant="secondary">sensitive</Badge> : null}
                       {field.repeatable ? <Badge variant="outline">repeatable</Badge> : null}
                     </div>
                   </div>
                 ))}
-              </div>
-              <div className="flex gap-2">
-                <p className="text-xs text-muted-foreground">
-                  Templates are read-only. Use a template from the vault to create a credential.
-                </p>
               </div>
             </>
           )}

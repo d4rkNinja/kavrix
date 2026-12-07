@@ -47,6 +47,9 @@ use crate::security::secrets::SecretString;
 
 use crate::core::errors::AppError;
 
+use super::keymap::{
+    details_action, navigation_action, normal_action, notes_action, security_action,
+};
 use super::note_editor::{EditResult, NoteTextEditor};
 use super::state::{
     AppState, ConfirmAction, ConfirmDialog, CreateFlow, Dialog, KeyFlow, KeyFlowKind, KeyFlowStep,
@@ -165,6 +168,7 @@ pub(crate) fn run(
     refresh_list_and_details(service, &mut state);
     refresh_org(org, &mut state);
     refresh_security(org, &mut state);
+    state.transitions = super::transition::transitions_enabled(options.color);
     let mut last_activity = Instant::now();
     // Redraw only when input changed state: idle timeouts must not re-render
     // (and re-parse) the whole frame twice a second.
@@ -182,11 +186,29 @@ pub(crate) fn run(
         // the idle-lock deadline. Input wakes the poll immediately, so there is
         // no reason to wake twice a second just to re-check elapsed time.
         let idle_wait = IDLE_LOCK.saturating_sub(last_activity.elapsed());
-        let wait = match state.search_pending {
-            Some(started) => idle_wait.min(SEARCH_DEBOUNCE.saturating_sub(started.elapsed())),
-            None => idle_wait,
-        };
+        let search_wait = state.search_pending.map_or(idle_wait, |started| {
+            idle_wait.min(SEARCH_DEBOUNCE.saturating_sub(started.elapsed()))
+        });
+        // A running workspace transition is the only reason to wake before
+        // the next input or deadline; once it ends no timer remains, so idle
+        // CPU stays at zero.
+        let wait = state.transition.as_ref().map_or(search_wait, |transition| {
+            search_wait.min(transition.remaining())
+        });
         if !event::poll(wait).map_err(|error| AppError::unclassified(error.to_string()))? {
+            if state
+                .transition
+                .as_ref()
+                .is_some_and(|transition| !transition.active())
+            {
+                state.transition = None;
+                dirty = true;
+                continue;
+            }
+            if state.transition.is_some() {
+                dirty = true;
+                continue;
+            }
             if state.search_pending.is_some() {
                 state.search_pending = None;
                 refresh_list_and_details(service, &mut state);
@@ -374,7 +396,10 @@ fn refresh_org(org: &OrgServices, state: &mut AppState) {
         Err(error) => state.set_status(error.to_string(), true),
     }
     match org.tags.list(None, None) {
-        Ok(tags) => state.org.tags = tags,
+        Ok(tags) => {
+            state.org.tags = tags;
+            state.org.clamp_tag_selection();
+        }
         Err(error) => state.set_status(error.to_string(), true),
     }
     refresh_notes(org, state);
@@ -551,7 +576,8 @@ fn handle_key(service: &CredentialService, org: &OrgServices, state: &mut AppSta
     // Top-level mode switching is presentation-only and deliberately global
     // to the normal/detail focus, but never while the run builder owns an
     // unsaved draft.
-    if matches!(state.mode, Mode::Normal | Mode::Details)
+    if !security_owns_key(state, key.code)
+        && matches!(state.mode, Mode::Normal | Mode::Details)
         && state.projects.run.is_none()
         && let Some(action) = mode_action_for_key(key.code)
     {
@@ -559,11 +585,7 @@ fn handle_key(service: &CredentialService, org: &OrgServices, state: &mut AppSta
         return;
     }
     match state.mode {
-        Mode::Help => {
-            if matches!(key.code, KeyCode::Esc | KeyCode::Char('q' | '?')) {
-                state.mode = Mode::Normal;
-            }
-        }
+        Mode::Help => handle_help_key(state, key.code),
         Mode::RevealView => handle_reveal_key(service, org, state, key),
         Mode::ConfirmDialog => handle_dialog_key(service, org, state, key),
         Mode::Create => handle_create_key(service, state, key),
@@ -574,131 +596,166 @@ fn handle_key(service: &CredentialService, org: &OrgServices, state: &mut AppSta
     }
 }
 
+/// The security view owns `S` as its return key: global navigation opens
+/// Security, but cannot close it. Every other global destination remains
+/// available from Security.
+fn security_owns_key(state: &AppState, code: KeyCode) -> bool {
+    state.org.view == View::Security
+        && matches!(state.mode, Mode::Normal | Mode::Details)
+        && code == KeyCode::Char('S')
+}
+
+/// Help overlay keys. The overlay scrolls because the full key map is taller
+/// than the 80x24 minimum terminal; the close hint stays pinned by the
+/// renderer, so scrolling can never hide the way out.
+fn handle_help_key(state: &mut AppState, code: KeyCode) {
+    match code {
+        KeyCode::Esc | KeyCode::Char('q' | '?') => state.mode = Mode::Normal,
+        KeyCode::Char('j') | KeyCode::Down => {
+            state.help_scroll.set(
+                state
+                    .help_scroll
+                    .get()
+                    .saturating_add(1)
+                    .min(state.help_scroll_max.get()),
+            );
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            state
+                .help_scroll
+                .set(state.help_scroll.get().saturating_sub(1));
+        }
+        KeyCode::PageDown => {
+            state.help_scroll.set(
+                state
+                    .help_scroll
+                    .get()
+                    .saturating_add(10)
+                    .min(state.help_scroll_max.get()),
+            );
+        }
+        KeyCode::PageUp => {
+            state
+                .help_scroll
+                .set(state.help_scroll.get().saturating_sub(10));
+        }
+        KeyCode::Home => state.help_scroll.set(0),
+        KeyCode::End => state.help_scroll.set(state.help_scroll_max.get()),
+        _ => {}
+    }
+}
+
 /// Top-level workspace and usage switching. These keys are handled before
-/// view-specific routing so they work from every focus, and they are also
-/// listed in the normal mapping so the palette invariant test can prove each
-/// palette row shares a real keybinding path.
+/// view-specific routing so they work from every focus, and the descriptors in
+/// [`super::keymap`] are the same ones rendered by the header and help overlay.
 fn mode_action_for_key(code: KeyCode) -> Option<TuiAction> {
-    Some(match code {
-        KeyCode::Char('1') => TuiAction::SwitchToCredentialsMode,
-        KeyCode::Char('2') => TuiAction::SwitchToProjectsMode,
-        KeyCode::Char('3') => TuiAction::SwitchToNotesMode,
-        KeyCode::Char('4') => TuiAction::OpenUsageView,
-        _ => return None,
-    })
+    let KeyCode::Char(character) = code else {
+        return None;
+    };
+    navigation_action(character)
 }
 
-/// Action-key mapping for the credential-list focus. Navigation keys and the
-/// palette opener are mode transitions handled inline; everything here is a
-/// pure key-to-action mapping shared with the palette tests.
+/// Key handling for the tag inventory. Tag mutations reuse the same typed
+/// service actions as the command palette; the inventory only holds
+/// non-secret tag metadata.
+fn handle_tags_key(
+    service: &CredentialService,
+    org: &OrgServices,
+    state: &mut AppState,
+    key: KeyEvent,
+) {
+    let count = state.org.tags.len();
+    match key.code {
+        KeyCode::Esc => switch_workspace(org, state, View::Credentials),
+        KeyCode::Char('j') | KeyCode::Down => {
+            if state.org.tag_selected + 1 < count {
+                state.org.tag_selected += 1;
+            }
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            state.org.tag_selected = state.org.tag_selected.saturating_sub(1);
+        }
+        KeyCode::Char('g') => move_to_edge(&mut state.org.tag_selected, count, false),
+        KeyCode::Char('G') => move_to_edge(&mut state.org.tag_selected, count, true),
+        KeyCode::Enter => {
+            let Some(tag) = state.org.selected_tag().cloned() else {
+                return;
+            };
+            if !state.org.tag_filter.iter().any(|name| name == &tag.name) {
+                state.org.tag_filter.push(tag.name.clone());
+            }
+            state.offset = 0;
+            switch_workspace(org, state, View::Credentials);
+            refresh_list_and_details(service, state);
+            state.set_status(format!("Filtering by tag '{}'.", tag.name), false);
+        }
+        KeyCode::Char('n') => dispatch(service, org, state, TuiAction::CreateTag),
+        KeyCode::Char('m') => {
+            let Some(tag) = state.org.selected_tag().cloned() else {
+                return;
+            };
+            state.org.pending.clone_from(&tag.id);
+            state.org.pending_revision = tag.revision;
+            state.dialog = Some(Dialog::Text(TextDialog {
+                title: format!("Rename tag '{}'", tag.name),
+                buffer: Zeroizing::new(tag.name.clone()),
+                masked: false,
+                bound: MAX_NAME_CHARS,
+                action: TextAction::RenameTag,
+                return_mode: state.mode,
+                cursor: tag.name.len(),
+            }));
+            state.mode = Mode::ConfirmDialog;
+        }
+        KeyCode::Char('D') | KeyCode::Delete => {
+            let Some(tag) = state.org.selected_tag().cloned() else {
+                return;
+            };
+            state.org.pending.clone_from(&tag.name);
+            state.org.pending_revision = tag.revision;
+            open_confirm(
+                state,
+                "Remove tag",
+                vec![
+                    format!("Remove tag '{}' everywhere?", tag.name),
+                    format!(
+                        "Used by {} credential(s) and {} note(s).",
+                        tag.usage_count, tag.note_usage_count
+                    ),
+                    "Associations are removed; credentials and notes are preserved.".to_owned(),
+                ],
+                ConfirmAction::RemoveTag,
+            );
+        }
+        KeyCode::Char('a') => dispatch(service, org, state, TuiAction::ToggleTagMatch),
+        KeyCode::Char('T') => dispatch(service, org, state, TuiAction::AddTagFilter),
+        KeyCode::Char('L') => dispatch(service, org, state, TuiAction::LockAndExit),
+        KeyCode::Char('?') => dispatch(service, org, state, TuiAction::ShowHelp),
+        KeyCode::Char('S') => dispatch(service, org, state, TuiAction::OpenSecurityView),
+        _ => {}
+    }
+}
+
+/// Action-key mapping for the credential-list focus. These delegates keep
+/// routing and help on the same descriptors.
 fn normal_action_for_key(code: KeyCode) -> Option<TuiAction> {
-    Some(match code {
-        KeyCode::Char('q') => TuiAction::Quit,
-        KeyCode::Char('L') => TuiAction::LockAndExit,
-        KeyCode::Char('?') => TuiAction::ShowHelp,
-        KeyCode::Char('/') => TuiAction::StartSearch,
-        KeyCode::Char('R') => TuiAction::RefreshList,
-        KeyCode::Char('S') => TuiAction::OpenSecurityView,
-        KeyCode::Char('n') => TuiAction::CreateCredential,
-        KeyCode::Char('m') => TuiAction::RenameCredential,
-        KeyCode::Char('i') => TuiAction::EditDescription,
-        KeyCode::Char('d') => TuiAction::DuplicateCredential,
-        KeyCode::Char('D') | KeyCode::Delete => TuiAction::RemoveCredential,
-        KeyCode::Char('[') | KeyCode::PageUp => TuiAction::PrevPage,
-        KeyCode::Char(']') | KeyCode::PageDown => TuiAction::NextPage,
-        KeyCode::Char('b') => TuiAction::CyclePane,
-        KeyCode::Char('N') => TuiAction::ToggleNotesView,
-        KeyCode::Char('P') => TuiAction::ToggleProjectsView,
-        KeyCode::Char('v') => TuiAction::ToggleMark,
-        KeyCode::Char('V') => TuiAction::ClearMarks,
-        KeyCode::Char('f') => TuiAction::FilterByFolder,
-        KeyCode::Char('U') => TuiAction::FilterUnfiled,
-        KeyCode::Char('u') => TuiAction::ClearOrgFilter,
-        KeyCode::Char('F') => TuiAction::CreateFolder,
-        KeyCode::Char('w') => TuiAction::RenameFolder,
-        KeyCode::Char('E') => TuiAction::EditFolderDescription,
-        KeyCode::Char('B') => TuiAction::MoveFolder,
-        KeyCode::Char('X') => TuiAction::RemoveFolder,
-        KeyCode::Char('M') => TuiAction::MoveCredentialsToFolder,
-        KeyCode::Char('O') => TuiAction::MoveCredentialsToRoot,
-        KeyCode::Char('C') => TuiAction::CreateTag,
-        KeyCode::Char('W') => TuiAction::RenameTag,
-        KeyCode::Char('x') => TuiAction::RemoveTag,
-        KeyCode::Char('A') => TuiAction::AssignTag,
-        KeyCode::Char('z') => TuiAction::UnassignTag,
-        KeyCode::Char('T') => TuiAction::AddTagFilter,
-        KeyCode::Char('a') => TuiAction::ToggleTagMatch,
-        KeyCode::Char('y') => TuiAction::MergeTags,
-        KeyCode::Char('1') => TuiAction::SwitchToCredentialsMode,
-        KeyCode::Char('2') => TuiAction::SwitchToProjectsMode,
-        KeyCode::Char('3') => TuiAction::SwitchToNotesMode,
-        KeyCode::Char('4') => TuiAction::OpenUsageView,
-        _ => return None,
-    })
+    normal_action(code)
 }
 
-/// Action-key mapping for the notes view. Keys are interpreted in notes
-/// context only, so letters may overlap credential-view meanings.
+/// Action-key mapping for the notes view.
 fn notes_action_for_key(code: KeyCode) -> Option<TuiAction> {
-    Some(match code {
-        KeyCode::Char('n') => TuiAction::CreateNote,
-        KeyCode::Char('e') => TuiAction::EditNote,
-        KeyCode::Char('m') => TuiAction::RenameNote,
-        KeyCode::Char('r') => TuiAction::RevealNote,
-        KeyCode::Char('c') => TuiAction::CopyNote,
-        KeyCode::Char('p') => TuiAction::ToggleNotePin,
-        KeyCode::Char('D') | KeyCode::Delete => TuiAction::RemoveNote,
-        KeyCode::Char('o') => TuiAction::AssignNoteFolder,
-        KeyCode::Char('t') => TuiAction::EditNoteTags,
-        KeyCode::Char('u') => TuiAction::ClearNoteFilter,
-        KeyCode::Char('q') => TuiAction::Quit,
-        KeyCode::Char('L') => TuiAction::LockAndExit,
-        KeyCode::Char('?') => TuiAction::ShowHelp,
-        KeyCode::Char('b') => TuiAction::CyclePane,
-        KeyCode::Char('N') => TuiAction::ToggleNotesView,
-        KeyCode::Char('P') => TuiAction::ToggleProjectsView,
-        _ => return None,
-    })
+    notes_action(code)
 }
 
 /// Action-key mapping for the details/fields focus.
 fn details_action_for_key(code: KeyCode) -> Option<TuiAction> {
-    Some(match code {
-        KeyCode::Char('q') => TuiAction::Quit,
-        KeyCode::Char('?') => TuiAction::ShowHelp,
-        KeyCode::Char('S') => TuiAction::OpenSecurityView,
-        KeyCode::Char('m') => TuiAction::RenameCredential,
-        KeyCode::Char('i') => TuiAction::EditDescription,
-        KeyCode::Char('e') => TuiAction::EditFieldValue,
-        KeyCode::Char('x') => TuiAction::ClearFieldValue,
-        KeyCode::Char('a') => TuiAction::AddCustomField,
-        KeyCode::Char('l') => TuiAction::RelabelField,
-        KeyCode::Char('r') => TuiAction::RevealField,
-        KeyCode::Char('c') => TuiAction::CopyField,
-        KeyCode::Char('Y') => TuiAction::CreateAttachedNote,
-        KeyCode::Char('Z') => TuiAction::ViewCredentialNotes,
-        KeyCode::Char('[') | KeyCode::PageUp => TuiAction::PrevPage,
-        KeyCode::Char(']') | KeyCode::PageDown => TuiAction::NextPage,
-        _ => return None,
-    })
+    details_action(code)
 }
 
 /// Action-key mapping for the security overview. Workflow keys open the same
 /// masked-input flows as palette rows; no key path bypasses confirmation.
 fn security_action_for_key(code: KeyCode) -> Option<TuiAction> {
-    Some(match code {
-        KeyCode::Char('q') => TuiAction::Quit,
-        KeyCode::Char('L') => TuiAction::LockAndExit,
-        KeyCode::Char('?') => TuiAction::ShowHelp,
-        KeyCode::Char('R') => TuiAction::RefreshSecurity,
-        KeyCode::Char('v') => TuiAction::VerifyIntegrity,
-        KeyCode::Char('V') => TuiAction::VerifyKeyFile,
-        KeyCode::Char('c') => TuiAction::ChangeKeyPassphrase,
-        KeyCode::Char('p') => TuiAction::CopyProtectedKey,
-        KeyCode::Char('s') => TuiAction::CreateShareKey,
-        KeyCode::Char('b' | 'S') => TuiAction::CloseSecurityView,
-        _ => return None,
-    })
+    security_action(code)
 }
 
 fn handle_normal_key(
@@ -730,12 +787,23 @@ fn handle_normal_key(
         handle_tree_key(service, org, state, key);
         return;
     }
+    if matches!(
+        state.org.view,
+        View::CredentialsDashboard | View::ProjectsDashboard
+    ) {
+        super::dashboard::handle_key(org, state, key);
+        return;
+    }
     if state.org.view == View::Projects {
         super::projects::handle_key(org, state, key);
         return;
     }
     if state.org.view == View::Usage {
         super::usage::handle_key(org, state, key);
+        return;
+    }
+    if state.org.view == View::Tags {
+        handle_tags_key(service, org, state, key);
         return;
     }
     if state.org.view == View::Notes {
@@ -946,7 +1014,11 @@ pub(crate) fn switch_workspace(org: &OrgServices, state: &mut AppState, target: 
             super::projects::refresh(org, state);
             super::usage::refresh(org, state);
         }
+        View::CredentialsDashboard | View::ProjectsDashboard => {
+            super::dashboard::refresh(org, state);
+        }
         View::Notes => refresh_notes(org, state),
+        View::Tags => refresh_org(org, state),
         View::Credentials | View::Security => {}
     }
 }
@@ -974,6 +1046,7 @@ fn apply_workspace_switch(state: &mut AppState, target: View) -> bool {
     state.mode = Mode::Normal;
     state.org.view = target;
     state.org.pane = Pane::List;
+    state.begin_transition();
     true
 }
 
@@ -1001,7 +1074,10 @@ fn dispatch(
     match action {
         TuiAction::Quit => state.quit = true,
         TuiAction::LockAndExit => state.lock_requested = true,
-        TuiAction::ShowHelp => state.mode = Mode::Help,
+        TuiAction::ShowHelp => {
+            state.help_scroll.set(0);
+            state.mode = Mode::Help;
+        }
         TuiAction::OpenSecurityView => {
             if state.org.view != View::Security {
                 state.security.return_view = state.org.view;
@@ -1017,10 +1093,16 @@ fn dispatch(
                 state.org.view = state.security.return_view;
                 state.org.pane = Pane::List;
                 state.mode = Mode::Normal;
-                if state.org.view == View::Notes {
-                    refresh_notes(org, state);
-                } else {
-                    refresh_list_and_details(service, state);
+                match state.org.view {
+                    View::Notes => refresh_notes(org, state),
+                    View::Tags => refresh_org(org, state),
+                    View::Projects => super::projects::refresh(org, state),
+                    View::CredentialsDashboard | View::ProjectsDashboard => {
+                        super::dashboard::refresh(org, state);
+                    }
+                    View::Credentials | View::Security | View::Usage => {
+                        refresh_list_and_details(service, state);
+                    }
                 }
                 state.set_status("Returned to the previous view.", false);
             }
@@ -1028,6 +1110,17 @@ fn dispatch(
         TuiAction::RefreshSecurity => {
             refresh_security(org, state);
             state.set_status("Security status refreshed.", false);
+        }
+        TuiAction::ToggleSecurityDetails => {
+            state.security.details_expanded = !state.security.details_expanded;
+            state.set_status(
+                if state.security.details_expanded {
+                    "Technical security details shown."
+                } else {
+                    "Technical security details hidden."
+                },
+                false,
+            );
         }
         TuiAction::VerifyIntegrity => start_key_flow(
             state,
@@ -1095,7 +1188,13 @@ fn dispatch(
             clear_transient_overlays(state);
             state.org.view = match state.org.view {
                 View::Credentials => View::Notes,
-                View::Notes | View::Security | View::Projects | View::Usage => View::Credentials,
+                View::Notes
+                | View::Tags
+                | View::Security
+                | View::Projects
+                | View::Usage
+                | View::CredentialsDashboard
+                | View::ProjectsDashboard => View::Credentials,
             };
             state.org.pane = Pane::List;
             state.mode = Mode::Normal;
@@ -1115,9 +1214,30 @@ fn dispatch(
                 super::projects::refresh(org, state);
             }
         }
-        TuiAction::SwitchToCredentialsMode => switch_workspace(org, state, View::Credentials),
+        TuiAction::SwitchToCredentialsMode => {
+            switch_workspace(org, state, View::Credentials);
+            state.org.pane = Pane::List;
+            state.mode = Mode::Normal;
+            if state.has_org_filters() {
+                state.org.folder_filter = None;
+                state.org.unfiled_only = false;
+                state.org.tag_filter.clear();
+                state.offset = 0;
+                refresh_list_and_details(service, state);
+            }
+        }
         TuiAction::SwitchToProjectsMode => switch_workspace(org, state, View::Projects),
+        TuiAction::OpenDashboard => {
+            let target = super::dashboard::default_view(state);
+            switch_workspace(org, state, target);
+        }
         TuiAction::SwitchToNotesMode => switch_workspace(org, state, View::Notes),
+        TuiAction::SwitchToFolders => {
+            switch_workspace(org, state, View::Credentials);
+            state.org.pane = Pane::Tree;
+            state.mode = Mode::Normal;
+        }
+        TuiAction::SwitchToTags => switch_workspace(org, state, View::Tags),
         TuiAction::OpenUsageView => {
             let target = if state.org.view == View::Usage {
                 state.usage.return_view
@@ -4116,7 +4236,10 @@ mod tests {
             .draw(|frame| super::super::screens::render(frame, &state, theme()))
             .unwrap();
         let text = buffer_text(&terminal);
-        assert!(text.contains("Credentials"), "mode bar must stay visible");
+        assert!(
+            text.contains("Cred"),
+            "narrow workspace tab must stay visible"
+        );
         assert!(
             !text.contains(" Details "),
             "the detail pane is hidden at the 80-column minimum"
@@ -4136,6 +4259,71 @@ mod tests {
         let text = buffer_text(&terminal);
         assert!(text.contains(" Details "));
         assert!(text.contains("password"));
+    }
+
+    #[test]
+    fn minimum_terminal_navigation_keeps_every_destination() {
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let state = AppState::new(None);
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let rows = buffer_rows(&terminal);
+        let nav = &rows[0];
+        for destination in [
+            "7 Dash", "1 All", "3 Notes", "5 Fold", "6 Tags", "4 Use", "S Sec",
+        ] {
+            assert!(
+                nav.contains(destination),
+                "the 80-column navigation must keep {destination:?}, got: {nav}"
+            );
+        }
+        assert!(nav.contains("Cred") && nav.contains("Proj"));
+    }
+
+    #[test]
+    fn help_scrolls_at_the_minimum_terminal_and_keeps_close_visible() {
+        let backend = TestBackend::new(80, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(None);
+        state.mode = Mode::Help;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let max = state.help_scroll_max.get();
+        assert!(
+            max > 0,
+            "the full key map is taller than 80x24 and must scroll"
+        );
+        let text = buffer_text(&terminal);
+        assert!(
+            text.contains("Esc close"),
+            "the close hint must stay pinned: {text}"
+        );
+
+        super::handle_help_key(&mut state, KeyCode::End);
+        assert_eq!(state.help_scroll.get(), max);
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(
+            text.contains(&format!("{}/{}", max + 1, max + 1)),
+            "the footer must report the scrolled position: {text}"
+        );
+        assert!(text.contains("Esc close"));
+    }
+
+    #[test]
+    fn security_view_owns_the_s_key_as_its_return_binding() {
+        let mut state = AppState::new(None);
+        assert!(!super::security_owns_key(&state, KeyCode::Char('S')));
+        state.org.view = View::Security;
+        assert!(super::security_owns_key(&state, KeyCode::Char('S')));
+        assert!(!super::security_owns_key(&state, KeyCode::Char('s')));
+        state.mode = Mode::ConfirmDialog;
+        assert!(!super::security_owns_key(&state, KeyCode::Char('S')));
     }
 
     #[test]
@@ -4523,13 +4711,18 @@ mod tests {
         // dispatch can never diverge into a palette-only fake action.
         let candidates: Vec<KeyCode> = ('a'..='z')
             .chain('A'..='Z')
-            .chain('1'..='4')
+            .chain('1'..='7')
             .chain(['/', '?', '[', ']'])
             .map(KeyCode::Char)
             .chain([KeyCode::Delete, KeyCode::PageUp, KeyCode::PageDown])
             .collect();
         let mut reachable = Vec::new();
         for code in candidates {
+            if let KeyCode::Char(character) = code
+                && let Some(action) = super::mode_action_for_key(KeyCode::Char(character))
+            {
+                reachable.push(action);
+            }
             if let Some(action) = super::normal_action_for_key(code) {
                 reachable.push(action);
             }
@@ -4557,6 +4750,12 @@ mod tests {
             if let (Some(hint), None) = (hint_chars.next(), hint_chars.next()) {
                 let code = KeyCode::Char(hint);
                 let bound = [
+                    match code {
+                        KeyCode::Char(character) => {
+                            super::mode_action_for_key(KeyCode::Char(character))
+                        }
+                        _ => None,
+                    },
                     super::normal_action_for_key(code),
                     super::details_action_for_key(code),
                     super::notes_action_for_key(code),
@@ -4764,7 +4963,7 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_renders_page_range_and_lock_state() {
+    fn header_renders_page_range_and_lock_state() {
         let backend = TestBackend::new(120, 40);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut state = state_with_details();
@@ -4775,10 +4974,141 @@ mod tests {
             .unwrap();
         let text = buffer_text(&terminal);
         assert!(
-            text.contains("101-101 of 250 credentials"),
-            "toolbar must render the offset-aware range, got: {text}"
+            text.contains("101-101 of 250"),
+            "list title must render the offset-aware range, got: {text}"
         );
         assert!(text.contains("page 2/3"));
+        assert!(
+            text.contains("vault default") && text.contains("L lock"),
+            "the header must keep the active-vault and lock indicator, got: {text}"
+        );
+        assert!(
+            text.contains("[ Credentials ]") && text.contains("All"),
+            "the header must show the workspace switcher and contextual nav, got: {text}"
+        );
+        let rows = buffer_rows(&terminal);
+        assert!(
+            rows[1].starts_with('╭') || rows[1].starts_with('+'),
+            "navigation must occupy one row, not a second mode row: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn security_disclosure_hides_crypto_until_requested() {
+        use crate::modules::key::KeyStatus;
+        use crate::modules::security::{CryptoInformation, SecurityInspection, SecurityStatus};
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = AppState::new(Some("vault_1".to_owned()));
+        state.org.view = View::Security;
+        state.security.inspection = Some(SecurityInspection {
+            status: SecurityStatus {
+                crypto: CryptoInformation {
+                    authenticated_encryption: "xchacha20-poly1305-ietf",
+                    key_derivation: "argon2id",
+                    purpose_derivation: "hkdf-sha256",
+                    revision_authentication: "hmac-sha256",
+                    integrity_digest: "sha256",
+                    randomness: "operating-system-csprng",
+                    key_bytes: 32,
+                    nonce_bytes: 24,
+                    authentication_tag_bytes: 16,
+                    argon2id_salt_bytes: 16,
+                    hkdf_salt_bytes: 32,
+                    argon2id_memory_kib_range: (65_536, 262_144),
+                    argon2id_passes_range: (2, 4),
+                    argon2id_parallelism_range: (1, 4),
+                    maximum_envelope_ciphertext_bytes: 1_048_576,
+                    database_envelope_format: "kavrix-database-envelope-v1",
+                    owner_key_file_versions: [1, 2],
+                    revision_anchor_format_version: 1,
+                },
+                key: KeyStatus {
+                    profile_id: "default".to_owned(),
+                    key_file: "owner.key".to_owned(),
+                    file_exists: true,
+                    file_protected: true,
+                    format_version: Some(2),
+                    database_id: Some("database_1".to_owned()),
+                    key_slot_id: Some("slot_1".to_owned()),
+                    database_binding_matches_profile: Some(true),
+                    kdf_memory_kib: Some(65_536),
+                    kdf_passes: Some(3),
+                    kdf_parallelism: Some(1),
+                    kdf_parameters_supported: true,
+                    armor_valid: true,
+                    anchor_file: "anchor.json".to_owned(),
+                    anchor_exists: true,
+                    anchor_protected: true,
+                    authentication: "not-authenticated",
+                    warnings: vec!["verification has not run".to_owned()],
+                },
+                integrity_verification: "not-run",
+                warnings: vec!["verification has not run".to_owned()],
+            },
+            vault_isolation: "vault root keys are independently generated",
+            key_hierarchy: "owner key unwraps database root key",
+            inspection_authenticated: false,
+        });
+
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Protection status"));
+        assert!(text.contains("Profile binding: matches"));
+        assert!(text.contains("not run; press v to verify"));
+        assert!(!text.contains("Argon2id bounds"));
+
+        state.security.details_expanded = true;
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(
+            text.contains("Technical details") && text.contains("cryptographic suite"),
+            "the technical disclosure must render its crypto section: {text}"
+        );
+        assert!(text.contains("Argon2id bounds"));
+    }
+
+    #[test]
+    fn tags_view_renders_inventory_and_keeps_nav_context() {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut state = state_with_details();
+        state.mode = Mode::Normal;
+        state.org.view = super::View::Tags;
+        state.org.tags = vec![crate::modules::credential::tags::TagDetails {
+            id: "tag_1".to_owned(),
+            name: "production".to_owned(),
+            normalized_name: "production".to_owned(),
+            color: None,
+            usage_count: 3,
+            note_usage_count: 1,
+            revision: 2,
+            created_at: "2024-01-01T00:00:00Z".to_owned(),
+            updated_at: "2024-01-02T00:00:00Z".to_owned(),
+        }];
+        terminal
+            .draw(|frame| super::super::screens::render(frame, &state, theme()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("> Tags"), "tags pane must be titled: {text}");
+        assert!(text.contains("production"));
+        assert!(
+            text.contains("Enter filter"),
+            "the hint line must describe the tags context: {text}"
+        );
+        assert!(
+            text.contains("> 6 Tags"),
+            "the contextual nav must mark Tags active: {text}"
+        );
+        assert!(
+            text.contains("1 All") && text.contains("3 Notes"),
+            "the credentials nav must remain visible in the tags workspace: {text}"
+        );
     }
 
     #[test]

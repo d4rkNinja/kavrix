@@ -34,9 +34,37 @@ consumed through Tailwind v4 `@theme inline`. Use semantic utilities only:
 | Danger | `text-destructive` / `border-destructive` | red for non-destructive emphasis |
 | Focus | `ring-ring`, `focus-visible:ring-3` | removing focus outlines |
 | Structure | `border-border` | shadows as the only separation |
+| Hover | `bg-hover` | `bg-muted` on elevated surfaces where it disappears |
 
-The palette is intentionally neutral (base-nova, neutral base color). A single
-accent comes from `--primary`; chart tokens are reserved for real data.
+The base palette has two appearances: **Paper** (light) and **Carbon** (dark),
+selected by `data-theme` plus the `dark` class. Accent is orthogonal to meaning:
+`data-accent` changes selected navigation, focus, and primary actions, while
+security statuses keep their own `--status-*` tokens in both appearances.
+Chart tokens are reserved for real data. `--hover` is a surface-relative
+overlay rather than another solid surface: it remains visible on cards,
+popovers, sidebar rows, and menu items in both Paper and Carbon. Interactive
+rows and controls must expose this hover affordance together with focus-visible
+styling; pointer cursor alone is not sufficient.
+
+One appearance configuration drives the document through `data-*` attributes;
+no screen owns its own theme logic:
+
+| Attribute | Values | Effect |
+| --- | --- | --- |
+| `data-theme` | `light`, `dark` | Resolved appearance (System follows the OS) |
+| `data-preset` | `dot-matrix`, `minimal`, `terminal` | Display emphasis, radius, dot geometry |
+| `data-accent` | `mono`, `signal-red`, `phosphor-green`, `amber`, `electric-blue` | Selection, focus, primary action |
+| `data-interface-font` | `geist-sans`, `inter`, `ibm-plex-sans` | Interface family |
+| `data-display-font` | `doto`, `pixelify-sans`, `standard` | Display family |
+| `data-technical-font` | `jetbrains-mono`, `geist-mono`, `ibm-plex-mono` | Technical family |
+| `data-font-size` | `small`, `default`, `large` | Root type scale |
+| `data-density` | `compact`, `comfortable`, `spacious` | Row, navigation, form, and control dimensions |
+| `data-motion` | `full`, `reduced`, `off` | Feedback motion; OS reduced-motion always wins |
+
+Dot-matrix geometry and density are tokens too (`--matrix-*`, `--density-*`),
+so presets and density change shared components instead of forking them.
+Appearance preferences persist in vault-independent local storage and never
+require unlocking a vault.
 
 TUI tokens come from `src/presentation/tui/theme`: `accent`, `text`, `dim`,
 `danger`, plus `ascii` and `color` accessibility flags. Screens must use these
@@ -45,8 +73,9 @@ stay consistent.
 
 ## Shape and elevation
 
-- Radius scale derives from `--radius` (0.625rem): sm 6px, md 8px, lg 10px,
-  xl 14px, 2xl 18px. Controls use md, surfaces lg, overlays xl.
+- Radius scale derives from `--radius` (0.375rem): sm ~4px, md ~5px, lg 6px,
+  xl ~8px, 2xl ~11px. Controls use md, surfaces lg, overlays xl. The Terminal
+  preset squares the scale to 0.125rem; Minimal raises it to 0.5rem.
 - Elevation is expressed with borders and one subtle shadow on overlays.
   No stacked shadows, glow, or gradient chrome.
 - The mode switcher is a compact segmented tablist: icon + label segments,
@@ -67,6 +96,24 @@ disabled, loading, error, and empty. Loading uses `Spinner` with a text label;
 empty uses `Empty` with a next action; errors state what failed and what the
 user can do. Skeletons only where content is genuinely pending.
 
+
+## Analytics truthfulness
+
+Dashboard charts answer different questions. Do not render the same record as
+several decorations:
+
+- A trend appears only when the selected measure has activity in at least two
+  returned buckets. One isolated record belongs in the recent-activity table,
+  not in a falsely precise chart.
+- Distribution and comparison charts require at least two non-zero categories.
+  A single category is stated as a fact or omitted from the chart area rather
+  than stretched into a 100% bar.
+- Execution outcomes, scope, duration, and forecast panels appear only when
+  their comparison or service gate is meaningful. Sparse periods use an honest
+  limited-data state and retain exact records in the appropriate table.
+- Projection is visually and verbally separate from measurement. Thresholds
+  are monitoring preferences and never authorization state.
+
 ## Motion
 
 - 120 ms for hover/press, 180 ms for overlays, 240 ms for layout transitions.
@@ -83,3 +130,14 @@ existing component overrides are migrated. Screen and feature code must
 resolve every error before a change is complete. The vendored primitives under
 `src/components/ui/` are the design-system layer itself, so the structural
 rules that would report their internals are disabled there.
+
+
+## 2026-12-07 implementation correction: lightweight transition atmosphere
+
+The workspace transition atmosphere is no longer WebGL/canvas. It is a bounded
+SVG dot field plus one hairline scanline, mounted only during a
+Credentials/Projects switch and absent under reduced/off motion. This keeps the
+dot-matrix identity while satisfying the performance rule that simple matrix
+surfaces prefer CSS/SVG over GPU work. The global command palette uses the
+shared `CommandDialog`/`cmdk` primitives; the dialog owns the command context
+so palette content cannot render outside a functioning command tree.

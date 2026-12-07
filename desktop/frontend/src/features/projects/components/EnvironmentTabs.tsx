@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { Copy, MoreHorizontal, Pencil, Plus, Search, Star, Trash2 } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -88,9 +87,9 @@ export function EnvironmentTabs({
   }
 
   return (
-    <div className="flex items-center gap-1 border-b px-3 py-2">
+    <div className="flex items-center gap-1 border-b px-5 py-2">
       <Tabs
-        value={activeId}
+        value={activeId ?? ""}
         onValueChange={(value) => {
           const environment = environments.find((item) => item.id === value)
           if (environment) actions.onSelect(environment)
@@ -107,10 +106,10 @@ export function EnvironmentTabs({
               <div
                 key={environment.id}
                 className={cn(
-                  "flex shrink-0 items-center rounded-lg border text-sm transition-colors",
+                  "flex shrink-0 items-center rounded-md border text-sm transition-colors motion-reduce:transition-none",
                   active
                     ? "border-border bg-secondary text-secondary-foreground"
-                    : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+                    : "border-transparent text-muted-foreground",
                 )}
               >
                 <TabsTrigger
@@ -119,11 +118,13 @@ export function EnvironmentTabs({
                   id={`environment-tab-${environment.id}`}
                   className="flex-none gap-1.5 rounded-l-lg py-1.5 pr-1 pl-2.5"
                 >
-                  {environment.isDefault ? <Star className="size-3 fill-current" aria-label="Default" /> : null}
+                  {environment.isDefault ? (
+                    <Star
+                      className="size-3 shrink-0 fill-current text-muted-foreground"
+                      aria-label="Default environment"
+                    />
+                  ) : null}
                   <span className="max-w-40 truncate">{environment.name}</span>
-                  <Badge variant="outline" className="ml-0.5 px-1 text-xs">
-                    {environment.variableCount}
-                  </Badge>
                 </TabsTrigger>
                 {menu(environment)}
               </div>
@@ -169,7 +170,7 @@ export function EnvironmentTabs({
           </PopoverContent>
         </Popover>
       ) : null}
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={actions.onCreate}>
+      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={actions.onCreate}>
         <Plus /> Environment
       </Button>
     </div>

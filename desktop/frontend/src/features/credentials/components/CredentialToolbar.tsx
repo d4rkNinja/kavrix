@@ -1,133 +1,185 @@
-import { Plus, RefreshCw, Search } from "lucide-react"
+import {
+  ArrowUpDown,
+  Check,
+  ListChecks,
+  ListFilter,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  Search,
+} from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type {
   CredentialSortDirection,
   CredentialSortKey,
   CredentialTemplateMetadata,
-  VaultSummary,
 } from "../contracts"
 
+const SORT_OPTIONS: ReadonlyArray<{
+  label: string
+  sort: CredentialSortKey
+  direction: CredentialSortDirection
+}> = [
+  { label: "Name A–Z", sort: "name", direction: "ascending" },
+  { label: "Name Z–A", sort: "name", direction: "descending" },
+  { label: "Type", sort: "template", direction: "ascending" },
+  { label: "Recently updated", sort: "updatedAt", direction: "descending" },
+  { label: "Recently created", sort: "createdAt", direction: "descending" },
+]
+
+/**
+ * Compact credentials toolbar: one primary action, a wide search field, and
+ * filter/sort/overflow controls. Vault identity lives in the application
+ * sidebar because it is a security boundary, not a list filter.
+ */
 export function CredentialToolbar({
+  title,
   query,
-  activeVaultId,
   templateId,
   sort,
   direction,
-  vaults,
   templates,
   refreshing,
+  selectionMode,
   onQueryChange,
-  onVaultSwitch,
   onTemplateChange,
   onSortChange,
   onRefresh,
   onCreate,
+  onToggleSelectionMode,
 }: {
+  title: string
   query: string
-  activeVaultId?: string
   templateId?: string
   sort: CredentialSortKey
   direction: CredentialSortDirection
-  vaults: VaultSummary[]
   templates: CredentialTemplateMetadata[]
   refreshing: boolean
+  selectionMode: boolean
   onQueryChange: (value: string) => void
-  onVaultSwitch: (vaultId: string) => void
   onTemplateChange: (value: string | undefined) => void
   onSortChange: (sort: CredentialSortKey, direction: CredentialSortDirection) => void
   onRefresh: () => void
   onCreate: () => void
+  onToggleSelectionMode: () => void
 }) {
-  // Credential operations are scoped to the one vault selected at unlock.
-  // Other vaults are listed for awareness only: picking one starts an
-  // explicit re-unlock flow rather than silently producing cross-vault
-  // operations that the engine must reject.
-  const otherVaults = vaults.filter((vault) => vault.id !== activeVaultId)
+  const activeTemplate = templates.find((template) => template.id === templateId)
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-      <div className="relative min-w-48 flex-1">
-        <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+    <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2">
+      <h2 className="mr-1 truncate text-sm font-semibold">{title}</h2>
+      <div className="relative min-w-48 flex-1 sm:max-w-64">
+        <Search
+          className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden="true"
+        />
         <Input
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           placeholder="Search credentials"
           aria-label="Search credentials"
-          className="pl-8"
+          className="h-8 pl-8 text-sm"
         />
       </div>
-      <NativeSelect
-        value={activeVaultId ?? ""}
-        onChange={(event) => {
-          const chosen = event.target.value
-          if (chosen.length > 0 && chosen !== activeVaultId) {
-            onVaultSwitch(chosen)
-          }
-        }}
-        aria-label="Active vault"
-        title="Credential operations are scoped to the vault selected at unlock"
-      >
-        {activeVaultId ? (
-          <NativeSelectOption value={activeVaultId}>
-            {activeVaultId} (active)
-          </NativeSelectOption>
-        ) : (
-          <NativeSelectOption value="">Active vault</NativeSelectOption>
-        )}
-        {otherVaults.map((vault) => (
-          <NativeSelectOption key={vault.id} value={vault.id}>
-            {vault.id} — re-unlock to switch
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-      <NativeSelect
-        value={templateId ?? ""}
-        onChange={(event) =>
-          onTemplateChange(event.target.value || undefined)
-        }
-        aria-label="Type filter"
-      >
-        <NativeSelectOption value="">All types</NativeSelectOption>
-        {templates.map((template) => (
-          <NativeSelectOption key={template.id} value={template.id}>
-            {template.displayName}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-      <NativeSelect
-        value={`${sort}:${direction}`}
-        onChange={(event) => {
-          const [nextSort, nextDirection] = event.target.value.split(":")
-          onSortChange(
-            nextSort as CredentialSortKey,
-            nextDirection as CredentialSortDirection,
-          )
-        }}
-        aria-label="Sort order"
-      >
-        <NativeSelectOption value="name:ascending">Name A–Z</NativeSelectOption>
-        <NativeSelectOption value="template:ascending">Type</NativeSelectOption>
-        <NativeSelectOption value="name:descending">Name Z–A</NativeSelectOption>
-        <NativeSelectOption value="updatedAt:descending">Recently updated</NativeSelectOption>
-        <NativeSelectOption value="createdAt:descending">Recently created</NativeSelectOption>
-      </NativeSelect>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={onRefresh}
-        disabled={refreshing}
-        title="Refresh"
-      >
-        <RefreshCw className={refreshing ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"} />
-        <span className="sr-only">Refresh</span>
-      </Button>
-      <Button type="button" size="sm" onClick={onCreate}>
-        <Plus className="size-4" />
-        New credential
-      </Button>
+      <div className="flex items-center gap-2">
+        <Popover>
+          <PopoverTrigger
+            render={
+              <Button type="button" variant="outline" size="sm" aria-label="Filter by credential type" />
+            }
+          >
+            <ListFilter className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">
+              {activeTemplate?.displayName ?? "Filter"}
+            </span>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-60 p-2">
+            <div className="grid gap-0.5">
+              <Button
+                type="button"
+                variant={templateId ? "ghost" : "secondary"}
+                size="sm"
+                className="justify-start"
+                onClick={() => onTemplateChange(undefined)}
+              >
+                All types
+                {!templateId ? <Check className="ml-auto size-4" aria-hidden="true" /> : null}
+              </Button>
+              {templates.map((template) => (
+                <Button
+                  key={template.id}
+                  type="button"
+                  variant={templateId === template.id ? "secondary" : "ghost"}
+                  size="sm"
+                  className="justify-start gap-2"
+                  onClick={() => onTemplateChange(template.id)}
+                >
+                  <span className="truncate">{template.displayName}</span>
+                  {templateId === template.id ? (
+                    <Check className="ml-auto size-4" aria-hidden="true" />
+                  ) : null}
+                </Button>
+              ))}
+            </div>
+          </PopoverContent>
+        </Popover>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button type="button" variant="outline" size="sm" aria-label="Sort credentials" />}
+          >
+            <ArrowUpDown className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Sort</span>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            {SORT_OPTIONS.map((option) => {
+              const active = option.sort === sort && option.direction === direction
+              return (
+                <DropdownMenuItem
+                  key={`${option.sort}:${option.direction}`}
+                  onClick={() => onSortChange(option.sort, option.direction)}
+                >
+                  {option.label}
+                  {active ? <Check className="ml-auto size-4" aria-hidden="true" /> : null}
+                </DropdownMenuItem>
+              )
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button type="button" variant="outline" size="icon-sm" aria-label="More credential actions" />}
+          >
+            <MoreHorizontal aria-hidden="true" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuItem onClick={onRefresh} disabled={refreshing}>
+              <RefreshCw
+                className={refreshing ? "animate-spin motion-reduce:animate-none" : undefined}
+                aria-hidden="true"
+              />
+              Refresh
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onToggleSelectionMode}>
+              <ListChecks aria-hidden="true" />
+              {selectionMode ? "Exit selection" : "Select multiple"}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button type="button" size="sm" onClick={onCreate}>
+          <Plus className="size-4" aria-hidden="true" />
+          New credential
+        </Button>
+      </div>
     </div>
   )
 }

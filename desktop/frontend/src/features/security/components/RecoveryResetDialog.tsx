@@ -83,10 +83,10 @@ function ContextFields({
 }) {
   const [open, setOpen] = useState(false)
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg border p-3">
+    <Collapsible open={open} onOpenChange={setOpen} className="border-t pt-3">
       <CollapsibleTrigger
         type="button"
-        className="flex w-full items-center justify-between text-left text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="cursor-pointer flex w-full items-center justify-between text-left text-sm font-medium transition-colors outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
       >
         Advanced: profile, storage, or key-file location
         <ChevronDownIcon

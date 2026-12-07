@@ -6,8 +6,22 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    /* Three typography layers. The provider sets data-* attributes on
+       <html>; these mappings resolve them to real families. "standard"
+       display falls back to the interface font (no decorative type). */
+    --font-heading: var(--font-display);
+    --font-sans: var(--font-interface);
+    --font-mono: var(--font-technical);
+    --font-display: "Doto", "Geist Variable", sans-serif;
+    --font-interface: "Geist Variable", sans-serif;
+    --font-technical: "JetBrains Mono", ui-monospace, monospace;
+    /* Shared 4px-based layout rhythm. Screens consume these tokens through
+       the layout primitives in src/components/layout rather than picking
+       arbitrary gutters per page. */
+    --spacing-page-x: 1.25rem;
+    --spacing-page-x-lg: 1.5rem;
+    --spacing-section: 1.5rem;
+    --spacing-section-lg: 2rem;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -25,10 +39,15 @@
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-elevated: var(--elevated);
+    --color-elevated-foreground: var(--elevated-foreground);
+    --color-overlay: var(--overlay);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);
     --color-muted: var(--muted);
+    --color-hover: var(--hover);
     --color-secondary-foreground: var(--secondary-foreground);
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
@@ -39,6 +58,14 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
+    /* Semantic security statuses as utilities (text-status-denied, etc.). */
+    --color-status-allowed: var(--status-allowed);
+    --color-status-denied: var(--status-denied);
+    --color-status-warning: var(--status-warning);
+    --color-status-error: var(--status-error);
+    --color-status-locked: var(--status-locked);
+    --color-status-expired: var(--status-expired);
+    --color-status-active: var(--status-active);
     --radius-sm: calc(var(--radius) * 0.6);
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -48,73 +75,428 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Constant tokens: micro type size and the fixed swatch previews used by
+   Settings > Appearance to preview each theme/accent regardless of the
+   currently active theme. */
+@theme {
+    --text-micro: 0.6875rem;
+    --text-micro--line-height: 1rem;
+    --color-paper-bg: #F7F7F5;
+    --color-paper-fg: #171717;
+    --color-paper-border: #DADAD7;
+    --color-carbon-bg: #090909;
+    --color-carbon-fg: #F0F0F0;
+    --color-carbon-border: #292929;
+    --color-swatch-red: #E5484D;
+    --color-swatch-green: #3FB950;
+    --color-swatch-amber: #D29922;
+    --color-swatch-blue: #58A6FF;
+}
+
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    /* Paper (light) — default. Values are the spec hex tokens. */
+    --background: #F7F7F5;
+    --foreground: #171717;
+    --card: #FFFFFF;
+    --card-foreground: #171717;
+    --popover: #FAFAF9;
+    --popover-foreground: #171717;
+    --elevated: #FAFAF9;
+    --elevated-foreground: #171717;
+    --overlay: rgb(23 23 23 / 0.12);
+    --primary: #171717;
+    --primary-foreground: #F7F7F5;
+    --secondary: #EFEFED;
+    --secondary-foreground: #171717;
+    --muted: #EFEFED;
+    --hover: rgb(23 23 23 / 0.06);
+    --muted-foreground: #575757;
+    --accent: #EFEFED;
+    --accent-foreground: #171717;
+    --destructive: #B3261E;
+    --destructive-foreground: #FFFFFF;
+    --border: #DADAD7;
+    --input: #DADAD7;
+    --ring: #575757;
+    --chart-1: #737373;
+    --chart-2: #575757;
+    --chart-3: #404040;
+    --chart-4: #2B2B2B;
+    --chart-5: #171717;
+    --radius: 0.375rem;
+    --sidebar: #EFEFED;
+    --sidebar-foreground: #171717;
+    --sidebar-primary: #171717;
+    --sidebar-primary-foreground: #F7F7F5;
+    --sidebar-accent: #EFEFED;
+    --sidebar-accent-foreground: #171717;
+    --sidebar-border: #DADAD7;
+    --sidebar-ring: #575757;
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    /* Carbon (dark) — default dark. Values are the spec hex tokens. */
+    --background: #090909;
+    --foreground: #F0F0F0;
+    --card: #151515;
+    --card-foreground: #F0F0F0;
+    --popover: #1C1C1C;
+    --popover-foreground: #F0F0F0;
+    --elevated: #1C1C1C;
+    --elevated-foreground: #F0F0F0;
+    --overlay: rgb(0 0 0 / 0.48);
+    --primary: #F0F0F0;
+    --primary-foreground: #090909;
+    --secondary: #1C1C1C;
+    --secondary-foreground: #F0F0F0;
+    --muted: #1C1C1C;
+    --hover: rgb(240 240 240 / 0.08);
+    --muted-foreground: #A3A3A3;
+    --accent: #1C1C1C;
+    --accent-foreground: #F0F0F0;
+    --destructive: #E5484D;
+    --destructive-foreground: #090909;
+    --border: #292929;
+    --input: #292929;
+    --ring: #A3A3A3;
+    --chart-1: #A3A3A3;
+    --chart-2: #737373;
+    --chart-3: #525252;
+    --chart-4: #404040;
+    --chart-5: #E8E8E8;
+    --sidebar: #101010;
+    --sidebar-foreground: #F0F0F0;
+    --sidebar-primary: #F0F0F0;
+    --sidebar-primary-foreground: #090909;
+    --sidebar-accent: #1C1C1C;
+    --sidebar-accent-foreground: #F0F0F0;
+    --sidebar-border: #292929;
+    --sidebar-ring: #A3A3A3;
+}
+
+/*
+ * Accent variants. Accent affects selection, focus, and primary actions
+ * only — never semantic security statuses (allowed/denied/warning/error/
+ * locked/expired/active keep their own tokens below).
+ */
+:root[data-accent="signal-red"] {
+    --primary: #C81E1E;
+    --primary-foreground: #FFFFFF;
+    --ring: #C81E1E;
+    --sidebar-primary: #C81E1E;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #C81E1E;
+}
+.dark[data-accent="signal-red"] {
+    --primary: #E5484D;
+    --primary-foreground: #090909;
+    --ring: #E5484D;
+    --sidebar-primary: #E5484D;
+    --sidebar-primary-foreground: #090909;
+    --sidebar-ring: #E5484D;
+}
+:root[data-accent="phosphor-green"] {
+    --primary: #1A7F37;
+    --primary-foreground: #FFFFFF;
+    --ring: #1A7F37;
+    --sidebar-primary: #1A7F37;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #1A7F37;
+}
+.dark[data-accent="phosphor-green"] {
+    --primary: #3FB950;
+    --primary-foreground: #090909;
+    --ring: #3FB950;
+    --sidebar-primary: #3FB950;
+    --sidebar-primary-foreground: #090909;
+    --sidebar-ring: #3FB950;
+}
+:root[data-accent="amber"] {
+    --primary: #9A6700;
+    --primary-foreground: #FFFFFF;
+    --ring: #9A6700;
+    --sidebar-primary: #9A6700;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #9A6700;
+}
+.dark[data-accent="amber"] {
+    --primary: #D29922;
+    --primary-foreground: #090909;
+    --ring: #D29922;
+    --sidebar-primary: #D29922;
+    --sidebar-primary-foreground: #090909;
+    --sidebar-ring: #D29922;
+}
+:root[data-accent="electric-blue"] {
+    --primary: #0969DA;
+    --primary-foreground: #FFFFFF;
+    --ring: #0969DA;
+    --sidebar-primary: #0969DA;
+    --sidebar-primary-foreground: #FFFFFF;
+    --sidebar-ring: #0969DA;
+}
+.dark[data-accent="electric-blue"] {
+    --primary: #58A6FF;
+    --primary-foreground: #090909;
+    --ring: #58A6FF;
+    --sidebar-primary: #58A6FF;
+    --sidebar-primary-foreground: #090909;
+    --sidebar-ring: #58A6FF;
+}
+
+/*
+ * Semantic security statuses. Independent of accent by design: changing the
+ * accent never changes the meaning of allowed/denied/warning/error states.
+ * Statuses always pair with text or an icon, never color alone.
+ */
+:root {
+    --status-allowed: #1A7F37;
+    --status-denied: #B3261E;
+    /* Darkened from the display amber so warning text keeps AA contrast on Paper. */
+    --status-warning: #8A5A00;
+    --status-error: #B3261E;
+    --status-locked: #575757;
+    --status-expired: #6E56CF;
+    --status-active: #1A7F37;
+}
+.dark {
+    --status-allowed: #3FB950;
+    --status-denied: #E5484D;
+    --status-warning: #D29922;
+    --status-error: #E5484D;
+    --status-locked: #A3A3A3;
+    --status-expired: #9E8CFC;
+    --status-active: #3FB950;
+}
+
+/* Font-family resolution from the provider's data attributes. */
+:root[data-interface-font="inter"] {
+    --font-interface: "Inter", sans-serif;
+}
+:root[data-interface-font="ibm-plex-sans"] {
+    --font-interface: "IBM Plex Sans", sans-serif;
+}
+:root[data-display-font="pixelify-sans"] {
+    --font-display: "Pixelify Sans", "Geist Variable", sans-serif;
+}
+:root[data-display-font="standard"] {
+    --font-display: var(--font-interface);
+}
+:root[data-technical-font="geist-mono"] {
+    --font-technical: "Geist Mono", ui-monospace, monospace;
+}
+:root[data-technical-font="ibm-plex-mono"] {
+    --font-technical: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+/* Centralized type scale: small 14px base, default 16px, large 18px. */
+:root[data-font-size="small"] {
+    font-size: 87.5%;
+}
+:root[data-font-size="large"] {
+    font-size: 112.5%;
+}
+
+/*
+ * Interface density: shared tokens for row heights, nav items, form gaps.
+ * Layout structure never changes — only spacing and control dimensions.
+ */
+:root {
+    --density-row: 2.5rem;
+    --density-nav: 2rem;
+    --density-gap: 1rem;
+    --density-pad: 0.75rem;
+    --density-control: 2rem;
+    --density-form-gap: 0.5rem;
+    /* Dot-matrix geometry is tokenized so each visual preset adjusts the
+       same components instead of forking them. */
+    --matrix-cell-height: 5px;
+    --matrix-cell-width: 7px;
+    --matrix-gap: 4px;
+    --matrix-column: 10px;
+    --matrix-dot: 5px;
+    --matrix-segment-height: 0.75rem;
+    --matrix-segment-width: 0.5rem;
+}
+:root[data-density="compact"] {
+    --density-row: 2rem;
+    --density-nav: 1.75rem;
+    --density-gap: 0.5rem;
+    --density-pad: 0.5rem;
+    --density-control: 1.75rem;
+    --density-form-gap: 0.25rem;
+}
+:root[data-density="spacious"] {
+    --density-row: 3rem;
+    --density-nav: 2.5rem;
+    --density-gap: 1.5rem;
+    --density-pad: 1rem;
+    --density-control: 2.25rem;
+    --density-form-gap: 0.75rem;
+}
+
+/*
+ * Density consumption: nav rows, table cells, and row containers read the
+ * shared density tokens. Layout structure never changes between densities —
+ * only control dimensions and cell padding.
+ */
+[data-slot="sidebar-menu-button"] {
+    min-height: var(--density-nav);
+}
+[data-slot="table-cell"],
+[data-slot="table-head"] {
+    padding-block: var(--density-pad);
+}
+[data-slot="input"],
+[data-slot="select-trigger"][data-size="default"] {
+    height: var(--density-control);
+}
+[data-slot="textarea"] {
+    min-height: var(--density-control);
+}
+[data-slot="field"],
+[data-slot="field-content"] {
+    gap: var(--density-form-gap);
+}
+[data-slot="field-group"],
+[data-slot="field-set"] {
+    gap: var(--density-form-gap);
+}
+
+/*
+ * Visual presets. All presets share layout, tokens, and functionality —
+ * they adjust decorative geometry and type emphasis only.
+ *
+ * dot-matrix (default): signature experience — dot-matrix display type for
+ * metrics/brand, pixel-inspired visualizations, industrial hairlines.
+ * minimal: decorative dot-matrix elements step back; display type resolves
+ * to the interface font and visualizations render as plain segments.
+ * terminal: sharper geometry (square corners), technical monospace emphasis,
+ * terminal-inspired flat surfaces.
+ */
+:root[data-preset="minimal"] {
+    --font-display: var(--font-interface);
+    --radius: 0.5rem;
+    /* Decorative dot geometry recedes; data-bearing visuals still render. */
+    --matrix-cell-height: 3px;
+    --matrix-cell-width: 5px;
+    --matrix-gap: 5px;
+    --matrix-column: 8px;
+    --matrix-dot: 3px;
+    --matrix-segment-height: 0.5rem;
+    --matrix-segment-width: 0.25rem;
+}
+:root[data-preset="terminal"] {
+    --font-display: var(--font-technical);
+    --radius: 0.125rem;
+    --matrix-cell-height: 4px;
+    --matrix-cell-width: 8px;
+    --matrix-gap: 2px;
+    --matrix-column: 10px;
+    --matrix-dot: 4px;
+    --matrix-segment-height: 0.75rem;
+    --matrix-segment-width: 0.25rem;
+}
+
+/*
+ * Matrix visualization primitives. Declared as utilities so pixel-art dot
+ * geometry stays tokenized instead of leaking arbitrary sizes into screens.
+ * `font-display` and `font-technical` come from the @theme font tokens.
+ */
+@utility matrix-cell {
+    height: var(--matrix-cell-height);
+    width: var(--matrix-cell-width);
+}
+@utility matrix-chart-cell {
+    height: var(--matrix-cell-height);
+    width: 100%;
+    min-width: var(--matrix-cell-width);
+}
+@utility health-matrix {
+    display: grid;
+    gap: var(--matrix-gap);
+    grid-template-columns: repeat(var(--columns, 8), var(--matrix-column));
+}
+@utility matrix-segment {
+    height: var(--matrix-segment-height);
+    width: var(--matrix-segment-width);
+}
+@utility matrix-health-cell {
+    height: var(--matrix-column);
+    width: var(--matrix-column);
+}
+@utility matrix-pixel {
+    height: var(--matrix-dot);
+    width: var(--matrix-dot);
+}
+@utility gradient-ascii-container {
+    position: relative;
+    overflow: hidden;
+    width: 100%;
+    height: 100%;
+}
+@utility gradient-ascii-canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+@utility outcome-segment {
+    width: var(--share);
+}
+@utility min-h-density-row {
+    min-height: var(--density-row);
+}
+@utility density-cell {
+    padding-block: var(--density-pad);
+}
+
+/* Dot-grid loader: one short stepping pass, no ambient animation. */
+@utility matrix-loader {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 3px;
+}
+@utility matrix-loader-dot {
+    height: var(--matrix-dot);
+    width: var(--matrix-dot);
+    border-radius: 9999px;
+    opacity: 0.25;
+    animation: matrix-step 900ms steps(2, end) infinite;
+    animation-delay: var(--delay, 0ms);
+}
+@keyframes matrix-step {
+    50% {
+        opacity: 1;
+    }
+}
+
+/* One-shot dot assembly for the vault lock mark: identity, not data. */
+.matrix-lock-dot {
+    opacity: 0.16;
+    animation: matrix-lock-in 360ms steps(1, end) both;
+    animation-delay: var(--delay, 0ms);
+}
+@keyframes matrix-lock-in {
+    to {
+        opacity: 1;
+    }
+}
+:root[data-motion="off"] .matrix-lock-dot {
+    animation: none;
+    opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+    .matrix-lock-dot {
+        animation: none;
+        opacity: 1;
+    }
+}
+:root[data-motion="reduced"] .matrix-loader-dot,
+:root[data-motion="off"] .matrix-loader-dot {
+    animation: none;
+    opacity: 0.6;
 }
 
 @layer base {
@@ -133,6 +515,161 @@
   .dark {
     color-scheme: dark;
     }
+}
+
+/*
+ * Themed scrollbars: replace the native square WebView chrome and arrow
+ * buttons with a slim rounded thumb driven by the same tokens as the rest of
+ * the UI. Chromium/WebView2 uses the ::-webkit- pseudo-elements; Firefox gets
+ * the standard properties, which are scoped to browsers without those
+ * pseudo-elements because setting them in Chromium disables this styling.
+ */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
+  }
+}
+
+/*
+ * Full-screen Credentials/Projects swap. On a committed mode change the
+ * browser snapshots the workspace panel, so the outgoing workspace leaves
+ * quickly while the incoming one settles in behind it; the tab bar stays put.
+ * The direction attribute is set by withViewTransition for the swap's
+ * duration. Only the panel animates: crossfading the root would double-expose
+ * the sidebar and tab bar along with it.
+ */
+.vault-mode-panel {
+  view-transition-name: vault-mode-panel;
+}
+
+/* The snapshots slide, so keep them inside the panel instead of over the chrome. */
+::view-transition-group(vault-mode-panel) {
+  overflow: clip;
+}
+
+/* The chrome is identical in both snapshots; a short root crossfade keeps the
+ * tab selection from freezing for the duration of the panel animation. */
+::view-transition-old(root) {
+  animation-duration: 120ms;
+}
+
+::view-transition-new(root) {
+  animation-duration: 160ms;
+}
+
+::view-transition-old(vault-mode-panel) {
+  animation: vault-mode-out-left 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+::view-transition-new(vault-mode-panel) {
+  animation: vault-mode-in-right 200ms cubic-bezier(0.16, 1, 0.3, 1) 40ms both;
+}
+
+:root[data-view-transition-direction="back"]::view-transition-old(vault-mode-panel) {
+  animation-name: vault-mode-out-right;
+}
+
+:root[data-view-transition-direction="back"]::view-transition-new(vault-mode-panel) {
+  animation-name: vault-mode-in-left;
+}
+
+@keyframes vault-mode-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(-2.5rem);
+  }
+}
+
+@keyframes vault-mode-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(2.5rem);
+  }
+}
+
+@keyframes vault-mode-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(2.5rem);
+  }
+}
+
+@keyframes vault-mode-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-2.5rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(vault-mode-panel),
+  ::view-transition-new(vault-mode-panel) {
+    animation: none;
+  }
+}
+
+/* Lightweight workspace atmosphere: a static SVG dot field plus one bounded
+   hairline scan. It exists only while the transition component is mounted. */
+.matrix-atmosphere-scan {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 1px;
+  background: var(--foreground);
+  opacity: 0.32;
+  transform: translateX(-1rem);
+  animation: matrix-atmosphere-scan 460ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes matrix-atmosphere-scan {
+  to {
+    transform: translateX(calc(100vw + 1rem));
+  }
+}
+
+:root[data-motion="off"] .matrix-atmosphere-scan,
+:root[data-motion="reduced"] .matrix-atmosphere-scan {
+  animation: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .matrix-atmosphere-scan {
+    animation: none;
+    opacity: 0;
+  }
 }
 
 /* AS-013: one bounded scroll body for dialogs and sheets instead of magic viewport heights. */
@@ -155,7 +692,22 @@
   overflow-y: auto;
 }
 
-/* AS-017: motion is feedback only. Users who ask for less motion get none. */
+/* AS-017: motion is feedback only. Users who ask for less motion get none.
+   The in-app motion setting (data-motion) is honored first; the OS
+   preference always wins. Security operations never depend on animation. */
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] ::before,
+:root[data-motion="reduced"] ::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+:root[data-motion="off"] *,
+:root[data-motion="off"] ::before,
+:root[data-motion="off"] ::after {
+  animation: none !important;
+  transition: none !important;
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
@@ -164,5 +716,101 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/*
+ * Workspace transition: a short, controlled digital scan.
+ *
+ * The overlay is a single quiet wipe and one hairline scanline, never a grid,
+ * glow, text, DOM copy, or captured pixels. The full pass is under 400 ms and
+ * the commit runs independently of animation (see workspace-transition.tsx).
+ */
+.kavrix-transition {
+  background: color-mix(in oklab, var(--background) 88%, transparent);
+}
+
+.kavrix-transition[data-stage="scan"],
+.kavrix-transition[data-stage="reconstruction"] {
+  background: var(--background);
+}
+
+.kavrix-transition-wipe {
+  background: var(--background);
+  opacity: 0;
+  transform: translateX(-100%);
+}
+
+.kavrix-transition[data-stage="scan"] .kavrix-transition-wipe {
+  opacity: 1;
+  animation: kavrix-wipe-in 120ms ease-out forwards;
+}
+
+.kavrix-transition[data-stage="reconstruction"] .kavrix-transition-wipe {
+  opacity: 1;
+  transform: translateX(0);
+  animation: kavrix-wipe-out 140ms ease-in forwards;
+}
+
+.kavrix-transition-scanline {
+  top: 0;
+  height: 1px;
+  background: var(--foreground);
+  opacity: 0;
+  animation: kavrix-scanline 220ms linear forwards;
+}
+
+@keyframes kavrix-scanline {
+  from {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.35;
+  }
+  to {
+    transform: translateY(70vh);
+    opacity: 0;
+  }
+}
+
+@keyframes kavrix-wipe-in {
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes kavrix-wipe-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Content stays still; only the outgoing/incoming panels crossfade. */
+[data-workspace-stage="disengagement"] {
+  opacity: 0.55;
+  transition: opacity 80ms ease;
+}
+
+[data-workspace-stage="scan"] {
+  opacity: 0;
+}
+
+[data-workspace-stage="reconstruction"] > * {
+  animation: kavrix-reconstruct 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes kavrix-reconstruct {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kavrix-transition {
+    display: none;
   }
 }

@@ -81,8 +81,9 @@ pub(crate) fn window_start(total: usize, selected: usize, height: usize) -> usiz
 
 /// Standard bordered pane with a sanitized title and focus-aware border.
 pub(crate) fn pane_block<'a>(title: &str, theme: Theme, focused: bool) -> Block<'a> {
+    let marker = if focused { "> " } else { "  " };
     Block::default()
-        .title(cell(title))
+        .title(cell(&format!("{marker}{}", title.trim_start())))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
         .border_style(theme.border(focused))

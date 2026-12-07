@@ -1,0 +1,2 @@
+# Compatibility fixtures are byte-exact evidence; never apply EOL conversion.
+compat/fixtures/** -text

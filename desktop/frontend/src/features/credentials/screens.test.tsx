@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -107,7 +107,7 @@ function makeService(overrides: Partial<CredentialService> = {}): CredentialServ
 
 describe("credentials screens", () => {
   it("renders the master list and details pane", async () => {
-    render(<CredentialsScreen service={makeService()} />)
+    render(<CredentialsScreen service={makeService()} organizationSelection={{ kind: "all" }} />)
     await waitFor(() => expect(screen.getByText("Router admin")).toBeInTheDocument())
     expect(screen.getByLabelText("Search credentials")).toBeInTheDocument()
   })
@@ -141,9 +141,31 @@ describe("credentials screens", () => {
         onCreate={onCreate}
       />,
     )
-    expect(screen.getByText("No credentials")).toBeInTheDocument()
+    expect(screen.getByText("No credentials yet")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "New credential" }))
     expect(onCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it("offers to clear filters instead of creating when filters match nothing", async () => {
+    const user = userEvent.setup()
+    const onClearFilters = vi.fn()
+    const onCreate = vi.fn()
+    render(
+      <CredentialList
+        items={[]}
+        loading={false}
+        filtered
+        onClearFilters={onClearFilters}
+        onSelect={() => {}}
+        onCreate={onCreate}
+      />,
+    )
+    expect(screen.getByText("No credentials match")).toBeInTheDocument()
+    expect(screen.queryByText("No credentials yet")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "New credential" })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Clear filters" }))
+    expect(onClearFilters).toHaveBeenCalledTimes(1)
+    expect(onCreate).not.toHaveBeenCalled()
   })
 
   it("SensitiveValue renders masked value with reveal and copy actions", () => {
@@ -156,8 +178,8 @@ describe("credentials screens", () => {
       />,
     )
     expect(screen.getByText("••••••••")).toBeInTheDocument()
-    expect(screen.getByTitle("Reveal value")).toBeInTheDocument()
-    expect(screen.getByTitle(/Copy to clipboard/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Reveal value" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Copy value" })).toBeInTheDocument()
   })
 
   it("SensitiveValue renders an explicit empty reveal truthfully without browser persistence", async () => {
@@ -171,8 +193,8 @@ describe("credentials screens", () => {
         autoClearSeconds={30}
       />,
     )
-    await user.click(screen.getByTitle("Reveal value"))
     await user.click(screen.getByRole("button", { name: "Reveal value" }))
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Reveal value" }))
     await waitFor(() => expect(screen.getByText("(empty)")).toBeInTheDocument())
     expect(screen.queryByText("undefined")).not.toBeInTheDocument()
     expect(revealField).toHaveBeenCalledWith({
@@ -202,8 +224,8 @@ describe("credentials screens", () => {
         autoClearSeconds={30}
       />,
     )
-    await user.click(screen.getByTitle(/Copy to clipboard/))
     await user.click(screen.getByRole("button", { name: "Copy value" }))
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Copy value" }))
     await waitFor(() =>
       expect(screen.getByText("Empty fields cannot be copied.")).toBeInTheDocument(),
     )
@@ -607,7 +629,7 @@ describe("credentials screens", () => {
     expect(screen.getByRole("button", { name: "Save label" })).toBeInTheDocument()
   })
 
-  it("CredentialDetailsPane protects template field labels with a disabled explained control", () => {
+  it("CredentialDetailsPane does not expose label editing for template-owned fields", () => {
     render(
       <CredentialDetailsPane
         credential={{ ...details, fields: [field] }}
@@ -618,15 +640,15 @@ describe("credentials screens", () => {
         onCredentialAction={() => {}}
       />,
     )
-    const control = screen.getByRole("button", { name: /Edit label/ })
-    expect(control).toBeDisabled()
-    expect(control).toHaveAttribute(
-      "title",
-      expect.stringContaining("fixed by the built-in template schema"),
-    )
+    expect(screen.queryByRole("button", { name: /Edit label/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Remove field/ })).not.toBeInTheDocument()
+    expect(
+      document.querySelector("[title*='fixed by the built-in template schema']"),
+    ).not.toBeNull()
   })
 
   it("CustomFieldBuilder forces inherently sensitive types to sensitive with an explanation", async () => {
+    const user = userEvent.setup()
     function Harness() {
       const [fields, setFields] = useState<CustomFieldDraft[]>([createCustomFieldDraft()])
       return <CustomFieldBuilder fields={fields} existingKeys={[]} onChange={setFields} />
@@ -635,12 +657,14 @@ describe("credentials screens", () => {
     const sensitiveControl = () => screen.getByRole("checkbox", { name: "Sensitive" })
     expect(sensitiveControl()).not.toBeChecked()
     expect(sensitiveControl()).not.toBeDisabled()
-    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "password" } })
+    await user.click(screen.getByLabelText("Type"))
+    await user.click(await screen.findByRole("option", { name: "Password" }))
     await waitFor(() => expect(sensitiveControl()).toBeChecked())
     expect(sensitiveControl()).toHaveAttribute("aria-disabled", "true")
     expect(screen.getByText(/inherently sensitive/)).toBeInTheDocument()
     // Switching back to a non-inherent type re-enables the control.
-    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "text" } })
+    await user.click(screen.getByLabelText("Type"))
+    await user.click(await screen.findByRole("option", { name: "Text" }))
     await waitFor(() => expect(sensitiveControl()).not.toHaveAttribute("aria-disabled", "true"))
     expect(screen.queryByText(/inherently sensitive/)).not.toBeInTheDocument()
   })
@@ -655,7 +679,8 @@ describe("credentials screens", () => {
     const valueInput = screen.getByLabelText("Custom field value")
     await user.type(valueInput, "stale-typed-value")
     expect(valueInput).toHaveValue("stale-typed-value")
-    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "environment-map" } })
+    await user.click(screen.getByLabelText("Type"))
+    await user.click(await screen.findByRole("option", { name: "Environment map" }))
     await waitFor(() => {
       const remounted = screen.getByLabelText("Custom field value")
       expect(remounted).toHaveValue("")
@@ -680,9 +705,7 @@ describe("credentials screens", () => {
     expect(screen.getByLabelText("Second value")).toHaveValue("beta")
   })
 
-  it("CredentialsScreen never offers other vaults as directly usable and routes switching through re-unlock confirmation", async () => {
-    const user = userEvent.setup()
-    const onVaultSwitch = vi.fn()
+  it("CredentialsScreen leaves vault identity and switching to the application shell", async () => {
     const list = vi.fn(async () => ({ items: [summary], total: 1, offset: 0, limit: 100 }))
     const vaults = vi.fn(async () => [
       { id: "vault_1", databaseId: "db", createdAt: "2024-01-01T00:00:00.000Z" },
@@ -692,47 +715,17 @@ describe("credentials screens", () => {
       <CredentialsScreen
         service={makeService({ list, vaults })}
         activeVaultId="vault_1"
-        onVaultSwitch={onVaultSwitch}
+        organizationSelection={{ kind: "all" }}
       />,
     )
     await waitFor(() => expect(screen.getByText("Router admin")).toBeInTheDocument())
     // The list request never carries a user-chosen vault filter.
     expect(list).toHaveBeenCalledWith(expect.not.objectContaining({ vaultId: expect.anything() }))
-    const selector = screen.getByLabelText("Active vault")
-    expect(selector).toHaveValue("vault_1")
-    await waitFor(() =>
-      expect(screen.getByText(/vault_2 — re-unlock to switch/)).toBeInTheDocument(),
-    )
-    fireEvent.change(selector, { target: { value: "vault_2" } })
-    // No switch happens before explicit confirmation.
-    expect(onVaultSwitch).not.toHaveBeenCalled()
-    expect(await screen.findByText("Switch vault?")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Lock and switch vault" }))
-    expect(onVaultSwitch).toHaveBeenCalledWith("vault_2")
-  })
-
-  it("CredentialsScreen canceling the vault switch keeps the current vault without locking", async () => {
-    const user = userEvent.setup()
-    const onVaultSwitch = vi.fn()
-    const vaults = vi.fn(async () => [
-      { id: "vault_1", databaseId: "db", createdAt: "2024-01-01T00:00:00.000Z" },
-      { id: "vault_2", databaseId: "db", createdAt: "2024-01-01T00:00:00.000Z" },
-    ])
-    render(
-      <CredentialsScreen
-        service={makeService({ vaults })}
-        activeVaultId="vault_1"
-        onVaultSwitch={onVaultSwitch}
-      />,
-    )
-    await waitFor(() =>
-      expect(screen.getByText(/vault_2 — re-unlock to switch/)).toBeInTheDocument(),
-    )
-    fireEvent.change(screen.getByLabelText("Active vault"), { target: { value: "vault_2" } })
-    expect(await screen.findByText("Switch vault?")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Stay in this vault" }))
-    expect(onVaultSwitch).not.toHaveBeenCalled()
-    await waitFor(() => expect(screen.queryByText("Switch vault?")).not.toBeInTheDocument())
+    // Vault inventory and switching belong to the application sidebar, not the
+    // credentials toolbar.
+    expect(vaults).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText("Active vault")).not.toBeInTheDocument()
+    expect(screen.queryByText("Switch vault?")).not.toBeInTheDocument()
   })
 
   it("CredentialEditor edits expiration and rotation metadata through masked update fields", async () => {

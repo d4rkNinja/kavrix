@@ -12,6 +12,7 @@ Status vocabulary: **fixed** (changed and covered by the listed check),
 | Screen / component | Problems found | Changes | Verification |
 | --- | --- | --- | --- |
 | App shell (`App.tsx`) | Top button bar wrapped at narrow widths; backend failure was rendered as onboarding | shadcn `Sidebar` shell with icon collapse, tooltips, mobile sheet, vault identity, single Lock action; explicit error phase with Retry | typecheck, lint, frontend suite |
+| Shell titlebar + interactive surfaces | No persistent light/dark control; several custom rows/cards/disclosures had invisible, inconsistent, or text-only hover feedback | Titlebar theme toggle through the centralized appearance hook; `bg-hover` plus reduced-motion guards on window controls, sidebar rows/chips, appearance cards/swatches, tabs, storage cards, dashboard drilldowns, and advanced disclosures | `app-titlebar.test.tsx`; typecheck, lint, frontend suite |
 | Vault workspace + `ModeSwitcher` | None | Kept tablist semantics, roving focus, 60/68px segments, dirty-switch confirmation | `mode-switcher.test.tsx` |
 | Credentials list | Arrow keys moved selection without moving focus; no roving tab stop | Selection moves focus and uses one tabbable row | frontend suite |
 | Credentials paging | Bulk selection survived page changes invisibly | Selections are pruned to the visible page | frontend suite |
@@ -51,6 +52,38 @@ Status vocabulary: **fixed** (changed and covered by the listed check),
 | Event loop | Full redraw every 500 ms while idle | Redraw only after input or resize | TUI suite; no timing benchmark |
 | Note editor | None | Verified: grapheme-safe editing, word movement, undo/redo, wrap, preview | `note_editor` tests |
 | Security / help / palette overlays | None beyond short-terminal clipping | Clipping at heights below the documented 80x24 minimum recorded as a limitation | TUI suite |
+
+## Follow-up audit pass
+
+A second full pass re-reviewed every desktop screen and TUI view against the
+quality references (Linear, Raycast, 1Password, GitHub Desktop) while keeping
+the Kavrix identity. Entries below record this pass; earlier rows are kept as
+history.
+
+### Desktop
+
+| Screen / component | Source | Problem | Correction | Verification |
+| --- | --- | --- | --- | --- |
+| Usage | `features/projects/screens/UsageScreen.tsx` | Sorting a table header reordered only the ten rows already on the page, and the table rendered its own pager inside a second external pager | The table receives the whole filtered set, sorts and pages it once, and the external pager was removed | `UsageScreen.test.tsx` (8 tests, including full-set sorting over 12 rows); typecheck |
+| Shared data table | `components/ui/advanced-data-table.tsx` | A filter or page-size change could leave the current page past the end and render an empty page | The page is clamped for slicing and for the rendered pager | frontend suite |
+| Project navigation | `features/workspace/ProjectNavigation.tsx` | Bypassed the sidebar primitives, hid all projects when collapsed, repeated count/star decoration, and used `aria-current="true"` | Rebuilt on `SidebarGroup`/`SidebarMenuButton` with tooltips and `aria-current="page"`; counts and star removed | typecheck |
+| Project details | `features/projects/screens/ProjectsScreen.tsx` | Raw project, vault, and default-environment ids were the primary content | Operator-facing facts first; ids moved behind a "Technical details" disclosure, default environment shown by name | typecheck |
+| Credential reference picker | `features/projects/components/CredentialReferencePicker.tsx` | Silently searched only the first 100 credentials | The truncation is disclosed with the returned and total counts | typecheck |
+| Credential list | `features/credentials/components/CredentialList.tsx` | A filtered-empty list claimed "No credentials yet" and offered creation | Distinguishes filtered-empty, explains it, and offers "Clear filters" | `screens.test.tsx` (28 tests) |
+| Credential usage | `features/credentials/components/CredentialUsageSection.tsx` | Nested card, count badge, and status badges | Flat section with a divider, no badges; states that usage metadata is unavailable when no reader is wired | `credential-usage.test.tsx` |
+| Donut chart | `features/dashboard/shared/DonutChart.tsx` | Unbounded slices repeated the muted fallback color | Ranks, caps at 8 slices, groups the rest as Other, and says so | typecheck |
+
+### TUI
+
+| View / component | Source | Problem | Correction | Verification |
+| --- | --- | --- | --- | --- |
+| Frame layout | `presentation/tui/screens/mod.rs` | Content, status, and hint rows indexed a stale five-row layout after the navigation row was consolidated; one index was out of bounds | Content `rows[1]`, status `rows[2]`, hint `rows[3]` | TUI suite |
+| Navigation row | `presentation/tui/screens/mod.rs` | At 80 columns the vault indicator competed with destinations and Security was truncated to `S Se...` | The session indicator moved to the status row; the narrow tier uses shorter labels and tighter separators, keeping every destination whole | `minimum_terminal_navigation_keeps_every_destination` |
+| Help overlay | `presentation/tui/screens/mod.rs`, `app.rs` | Taller than 80x24 with no scroll path, so the close hint could be clipped | Scrolls with `j/k`, `PageUp/PageDown`, `Home/End`; the close hint and position are pinned in a footer | `help_scrolls_at_the_minimum_terminal_and_keeps_close_visible` |
+| Security return key | `presentation/tui/app.rs` | Global `S` intercepted the security view's advertised return key | Security owns `S` while it is open; a focused helper preserves every other global destination | `security_view_owns_the_s_key_as_its_return_binding` |
+| Security screen | `presentation/tui/screens/security.rs` | Cryptographic identifiers and KDF bounds dominated the page | Protection status and next actions first; suite, key-file, and model details behind the `d` disclosure | `security_disclosure_hides_crypto_until_requested` |
+| Help text | `presentation/tui/keymap.rs` | Help key spellings carried macro quoting (`'R'`) and were duplicated per binding | Keys are derived from the physical key code; help groups are built from the same descriptors that route input | `keymap` tests |
+| Theme | `presentation/tui/theme/mod.rs` | Body and hint text forced white/dark-gray, unreadable on light terminals | Reset foreground preserved, hints use the dim modifier, and the unused rule glyph was removed | theme tests |
 
 ## Final independent review pass
 
@@ -94,3 +127,11 @@ theme. It supplements, and does not replace, the manual checklist.
 - No Windows or Linux UI evidence was produced on this macOS host.
 - `TagPicker` suggestions can still clip inside an overflowing dialog body.
 - Overlays can clip below the documented 80x24 TUI minimum.
+- On this Windows host the Python documentation, module-boundary, and
+  anti-slop scripts could not run because no working Python interpreter is
+  installed.
+- `cargo test --locked` on this Windows host has 70 failures, all in
+  `infrastructure::onboarding_integration_test`. Owner-only initialization
+  locking is implemented only for Unix, so onboarding initialization fails
+  closed on Windows. This is a platform limitation unrelated to presentation
+  work and was not worked around.

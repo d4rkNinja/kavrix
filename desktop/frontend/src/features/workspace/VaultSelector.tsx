@@ -1,0 +1,95 @@
+import { useState } from "react"
+import { Check, ChevronsUpDown, ShieldCheck, Vault } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import type { VaultSummary } from "@/features/credentials/contracts"
+
+/**
+ * Vault identity and switcher for the application shell.
+ *
+ * The vault is the parent security boundary of both workspaces, so this
+ * control never acts as a list filter. Switching is a deliberate re-unlock:
+ * the shell confirms, locks the session, and returns to the unlock screen for
+ * the chosen vault.
+ */
+export function VaultSelector({
+  vaults,
+  activeVaultId,
+  onRequestSwitch,
+}: {
+  vaults: VaultSummary[]
+  activeVaultId?: string
+  onRequestSwitch: (vaultId: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="outline"
+            aria-label="Active vault. Open vault switcher."
+            className="h-auto w-full justify-between gap-2 px-2 py-2"
+          />
+        }
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+            <Vault className="size-4" aria-hidden="true" />
+          </span>
+          <span className="grid min-w-0 text-left leading-tight group-data-[collapsible=icon]:hidden">
+            <span className="truncate text-xs font-medium">
+              {activeVaultId ?? "No vault selected"}
+            </span>
+            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+              <ShieldCheck className="size-3" aria-hidden="true" /> Unlocked
+            </span>
+          </span>
+        </span>
+        <ChevronsUpDown
+          className="size-3.5 shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden"
+          aria-hidden="true"
+        />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 p-0">
+        <Command>
+          <CommandInput placeholder="Search vaults…" />
+          <CommandList>
+            <CommandEmpty>No vault found.</CommandEmpty>
+            <CommandGroup heading="Vaults">
+              {vaults.map((vault) => (
+                <CommandItem
+                  key={vault.id}
+                  value={vault.id}
+                  onSelect={() => {
+                    setOpen(false)
+                    if (vault.id !== activeVaultId) onRequestSwitch(vault.id)
+                  }}
+                >
+                  <Vault className="size-4" aria-hidden="true" />
+                  <span className="truncate font-mono text-xs">{vault.id}</span>
+                  {vault.id === activeVaultId ? (
+                    <Check className="ml-auto size-4" aria-hidden="true" />
+                  ) : null}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+        <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+          Switching vault locks this session and asks for the master passphrase again.
+        </p>
+      </PopoverContent>
+    </Popover>
+  )
+}

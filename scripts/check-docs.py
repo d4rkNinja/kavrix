@@ -168,7 +168,7 @@ def require_files() -> None:
         "documentation",
         "release-validation",
     ]
-    expected += [f".devin/skills/{name}/SKILL.md" for name in skill_names]
+    expected += [f".factory/skills/{name}/SKILL.md" for name in skill_names]
     role_names = [
         "orchestrator",
         "heavy-task-agent",
@@ -184,14 +184,14 @@ def require_files() -> None:
         "documentation-agent",
         "review-agent",
     ]
-    expected += [f".devin/agents/{name}.md" for name in role_names]
-    expected += [f".devin/agents/{name}.md" for name in role_names]
+    expected += [f".factory/droids/{name}.md" for name in role_names]
+    expected += [f".factory/droids/{name}.md" for name in role_names]
     expected += [
-        ".devin/agents/pipelines/feature-development.md",
-        ".devin/agents/pipelines/incident-or-blocker.md",
-        ".devin/agents/handoffs/task-handoff.md",
-        ".devin/agents/checklists/orchestrator-completion.md",
-        ".devin/agents/checklists/independent-review.md",
+        ".factory/pipelines/feature-development.md",
+        ".factory/pipelines/incident-or-blocker.md",
+        ".factory/handoffs/task-handoff.md",
+        ".factory/checklists/orchestrator-completion.md",
+        ".factory/checklists/independent-review.md",
         "docs/adr/0006-tauri-single-package-integration.md",
         "docs/adr/README.md",
     ]
@@ -318,24 +318,24 @@ def check_skills_and_agents() -> None:
         "## Failure handling",
         "## Completion criteria",
     ]
-    for path in sorted((ROOT / ".devin/skills").glob("*/SKILL.md")):
+    for path in sorted((ROOT / ".factory/skills").glob("*/SKILL.md")):
         text = path.read_text(encoding="utf-8")
         for section in required_sections:
             if section not in text:
                 error(f"{path.relative_to(ROOT)} missing section {section}")
         if not re.search(r"^1\. ", text, re.MULTILINE):
             error(f"{path.relative_to(ROOT)} does not contain a numbered step workflow")
-    for path in sorted((ROOT / ".devin/agents").glob("*.md")):
+    for path in sorted((ROOT / ".factory/droids").glob("*.md")):
         text = path.read_text(encoding="utf-8")
         if not text.startswith("---") or "name:" not in text.split("---", 2)[1]:
-            error(f"Devin agent role {path.name} is missing harness frontmatter")
+            error(f"Factory droid role {path.name} is missing harness frontmatter")
 
 
 def check_links() -> None:
     documents = [
         *list((ROOT / "docs").rglob("*.md")),
         *list((ROOT / "rules").glob("*.md")),
-        *list((ROOT / ".devin").rglob("*.md")),
+        *list((ROOT / ".factory").rglob("*.md")),
         ROOT / "AGENTS.md",
         ROOT / "README.md",
         ROOT / "CONTRIBUTING.md",

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react"
 import { Activity, RefreshCw } from "lucide-react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { recordedOutcomeVariant } from "@/lib/execution-status"
 import { formatTimestamp } from "@/lib/format"
 import type { CredentialUsageEvent, CredentialUsageReader } from "../usage"
 
@@ -43,12 +45,11 @@ export function CredentialUsageSection({
   }, [refresh])
 
   return (
-    <section aria-label="Credential usage" className="rounded-xl border bg-muted/20 p-3">
+    <section aria-label="Credential usage" className="border-t pt-4">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Activity className="size-4 text-muted-foreground" aria-hidden="true" />
           <h3 className="text-sm font-medium">Usage</h3>
-          {events.length > 0 ? <Badge variant="outline">{events.length} recent</Badge> : null}
         </div>
         {reader ? (
           <Button
@@ -65,7 +66,7 @@ export function CredentialUsageSection({
       </div>
       {!reader ? (
         <p className="mt-2 text-xs text-muted-foreground">
-          Usage metadata is available in the desktop app.
+          Usage metadata is unavailable in this window.
         </p>
       ) : loading && events.length === 0 ? (
         <div className="mt-2 grid gap-1.5" aria-busy="true">
@@ -73,7 +74,9 @@ export function CredentialUsageSection({
           <Skeleton className="h-4 w-1/2" />
         </div>
       ) : error ? (
-        <p className="mt-2 text-xs text-destructive">{error}</p>
+        <Alert variant="destructive" className="mt-2">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       ) : events.length === 0 ? (
         <p className="mt-2 text-xs text-muted-foreground">
           No recorded usage references this credential.
@@ -82,12 +85,14 @@ export function CredentialUsageSection({
         <ul className="mt-2 grid gap-1.5">
           {events.map((event) => (
             <li key={event.id} className="flex min-w-0 items-center justify-between gap-2 text-xs">
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span className="flex min-w-0 items-baseline gap-1.5">
                 <span className="truncate font-medium">{event.eventType}</span>
-                <Badge variant="secondary" className="shrink-0">{event.status}</Badge>
+                <Badge variant={recordedOutcomeVariant(event.status)} className="shrink-0">
+                  {event.status}
+                </Badge>
               </span>
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {formatTimestamp(event.timestamp)}
+                <span className="font-technical">{formatTimestamp(event.timestamp)}</span>
               </span>
             </li>
           ))}

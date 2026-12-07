@@ -1,6 +1,5 @@
-import { Vault } from "lucide-react"
+import { FolderKanban, KeyRound } from "lucide-react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { FieldDescription, FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -10,8 +9,24 @@ import type {
 } from "../contracts"
 import { firstIssueForField, unmappedIssues } from "../contracts/validation"
 import { describedBy } from "@/lib/utils"
+import { StepValidationFeedback } from "../components/StepValidationFeedback"
 
 const VAULT_FIELDS = ["vault.name"]
+
+const workspaces = [
+  {
+    icon: KeyRound,
+    title: "Credentials",
+    description:
+      "Store passwords, API keys, and individual secrets with their own fields and tags.",
+  },
+  {
+    icon: FolderKanban,
+    title: "Projects",
+    description:
+      "Manage dynamic environments and securely run applications with injected secrets.",
+  },
+]
 
 export function VaultStep({
   draft,
@@ -29,71 +44,60 @@ export function VaultStep({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-secondary-foreground">
-          <Vault className="size-5" aria-hidden="true" />
-        </div>
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold tracking-tight">Create the first vault</h2>
-          <p className="text-sm leading-6 text-muted-foreground">
-            The default vault is named Personal. Vaults are isolated spaces
-            inside the encrypted database; this step creates the first one.
-          </p>
-        </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="vault-name">Vault name</Label>
+        <Input
+          id="vault-name"
+          value={draft.vaultName}
+          onChange={(event) => onDraftChange({ vaultName: event.target.value })}
+          placeholder="Personal"
+          disabled={disabled}
+          aria-invalid={nameIssue ? true : undefined}
+          aria-describedby={describedBy(
+            "vault-name-help",
+            nameIssue ? "vault-name-error" : null,
+          )}
+          autoComplete="off"
+        />
+        <FieldDescription id="vault-name-help">
+          Personal is the recommended default. The engine validates the name
+          when you continue.
+        </FieldDescription>
+        {nameIssue ? (
+          <FieldError id="vault-name-error">{nameIssue.message}</FieldError>
+        ) : null}
       </div>
 
-      <div className="grid gap-4">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="vault-name">Vault name</Label>
-          <Input
-            id="vault-name"
-            value={draft.vaultName}
-            onChange={(event) => onDraftChange({ vaultName: event.target.value })}
-            placeholder="Personal"
-            disabled={disabled}
-            aria-invalid={nameIssue ? true : undefined}
-            aria-describedby={describedBy(
-              "vault-name-help",
-              nameIssue ? "vault-name-error" : null,
-            )}
-            autoComplete="off"
-          />
-          <FieldDescription id="vault-name-help">
-            Personal is the recommended default. Kavrix validates the name when
-            you continue; this window does not decide acceptance.
-          </FieldDescription>
-          {nameIssue ? (
-            <FieldError id="vault-name-error">{nameIssue.message}</FieldError>
-          ) : null}
-        </div>
-
-      </div>
-
-      <Alert>
-        <Vault aria-hidden="true" />
-        <AlertTitle>Isolation starts with the first vault</AlertTitle>
-        <AlertDescription>
-          Initialization creates the vault as independently encrypted storage
-          and verifies it before setup can complete.
-        </AlertDescription>
-      </Alert>
-
-      {validation.message ? (
-        <Alert variant={validation.status === "invalid" ? "destructive" : "default"}>
-          <Vault aria-hidden="true" />
-          <AlertTitle>
-            {validation.authoritative ? "Validation feedback" : "Preliminary form feedback"}
-          </AlertTitle>
-          <AlertDescription>{validation.message}</AlertDescription>
-        </Alert>
-      ) : null}
-      {remainingIssues.length > 0 ? (
-        <ul className="list-inside list-disc text-sm text-destructive" role="alert">
-          {remainingIssues.map((issue) => (
-            <li key={`${issue.field}:${issue.code}`}>{issue.message}</li>
+      <section className="flex flex-col gap-3 border-t pt-5">
+        <h2 className="text-base font-semibold">What lives in this vault</h2>
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {workspaces.map((workspace) => (
+            <li key={workspace.title} className="flex min-w-0 items-start gap-2.5">
+              <workspace.icon
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold">{workspace.title}</h3>
+                <p className="mt-0.5 text-sm leading-5 text-muted-foreground">
+                  {workspace.description}
+                </p>
+              </div>
+            </li>
           ))}
         </ul>
-      ) : null}
+        <p className="text-xs leading-5 text-muted-foreground">
+          Both workspaces use the same encrypted vault. Setup does not create a
+          project, and the vault is verified before setup can complete.
+        </p>
+      </section>
+
+      <StepValidationFeedback
+        message={validation.message}
+        authoritative={validation.authoritative}
+        status={validation.status}
+        issues={remainingIssues}
+      />
     </div>
   )
 }

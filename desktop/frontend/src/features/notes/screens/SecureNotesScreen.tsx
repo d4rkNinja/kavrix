@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Copy, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react"
+import { Copy, MoreHorizontal, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react"
 
 import { formatTimestamp } from "@/lib/format"
 import {
@@ -30,6 +30,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -198,12 +205,13 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-        <div className="relative min-w-48 flex-1">
-          <Search className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search note titles" aria-label="Search note titles" className="pl-8" />
+      <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2">
+        <h2 className="mr-1 text-sm font-semibold">Secure notes</h2>
+        <div className="relative min-w-48 flex-1 sm:max-w-64">
+          <Search className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search note titles" aria-label="Search note titles" className="h-8 pl-8 text-sm" />
         </div>
-        <Button type="button" variant={pinnedOnly ? "secondary" : "outline"} size="sm" onClick={() => setPinnedOnly((value) => !value)}>
+        <Button type="button" variant={pinnedOnly ? "secondary" : "outline"} size="sm" aria-pressed={pinnedOnly} onClick={() => setPinnedOnly((value) => !value)}>
           <Pin className="size-4" /> Pinned
         </Button>
         <div className="w-44">
@@ -226,7 +234,7 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(240px,340px)_1fr]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
         <div className="min-h-0 border-b lg:border-b-0 lg:border-r">
           <ScrollArea className="max-h-64 lg:max-h-none lg:h-full">
             {loading && notes === null ? <div className="grid gap-2 p-2" aria-busy="true" aria-label="Loading secure notes">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-12" />)}</div> : null}
@@ -297,29 +305,52 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
         </div>
         <ScrollArea className="min-h-0">
           {selected ? (
-            <div className="grid gap-4 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-lg font-semibold">{selected.title}</h2>
-                  <p className="text-xs text-muted-foreground">Updated {formatTimestamp(selected.updatedAt)} · revision {selected.revision}</p>
+            <div className="grid gap-4 p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-xl font-semibold tracking-tight">{selected.title}</h2>
+                  <p className="mt-1 text-xs text-muted-foreground">Updated {formatTimestamp(selected.updatedAt)}</p>
                 </div>
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={() => void togglePin(selected)}>{selected.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />} {selected.pinned ? "Unpin" : "Pin"}</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => edit(selected)}>Edit</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setConfirmAction({ kind: "copy", note: selected })}><Copy className="size-4" /> Copy</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setConfirmAction({ kind: "remove", note: selected })}><Trash2 className="size-4" /> Remove</Button>
+                  <Button type="button" size="sm" onClick={() => edit(selected)}>Edit</Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={<Button type="button" variant="outline" size="icon-sm" aria-label="More note actions" />}
+                    >
+                      <MoreHorizontal className="size-4" aria-hidden="true" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem onClick={() => setConfirmAction({ kind: "copy", note: selected })}>
+                        <Copy /> Copy content…
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onClick={() => setConfirmAction({ kind: "remove", note: selected })}>
+                        <Trash2 /> Remove
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </div>
               </div>
               <div className="flex flex-wrap gap-1">
-                <Badge variant={selected.sensitivity === "sensitive" ? "destructive" : "secondary"}>{selected.sensitivity}</Badge>
+                {selected.sensitivity === "sensitive" ? <Badge variant="secondary">sensitive</Badge> : null}
                 <Badge variant="outline">{selected.format}</Badge>
                 {selected.tags.map((tag) => <Badge key={tag} variant="secondary">{tag}</Badge>)}
               </div>
               {shownContent === null ? (
-                <div className="rounded-lg border border-dashed p-6 text-center">
-                  <p className="mb-3 text-sm text-muted-foreground">Sensitive note content is hidden. Reveal it only when needed.</p>
-                  <Button type="button" onClick={() => setConfirmAction({ kind: "reveal", note: selected })}>Reveal content</Button>
-                </div>
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyTitle>Content hidden</EmptyTitle>
+                    <EmptyDescription>
+                      Reveal this note only when you need its authorized content.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button type="button" variant="outline" size="sm" onClick={() => setConfirmAction({ kind: "reveal", note: selected })}>
+                      Reveal content
+                    </Button>
+                  </EmptyContent>
+                </Empty>
               ) : selected.format === "markdown" ? (
                 <div className="rounded-lg border p-4"><MarkdownPreview content={shownContent} /></div>
               ) : (
@@ -327,7 +358,14 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
               )}
             </div>
           ) : (
-            <div className="flex h-full items-center justify-center p-8 text-sm text-muted-foreground">Select a note to view its metadata and authorized content.</div>
+            <Empty className="h-full">
+              <EmptyHeader>
+                <EmptyTitle>No note selected</EmptyTitle>
+                <EmptyDescription>
+                  Select a note to view its metadata and authorized content.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           )}
         </ScrollArea>
       </div>

@@ -34,13 +34,17 @@ export function PassphraseStrength({
   return (
     <section
       aria-live="polite"
-      className="rounded-lg border border-dashed p-3 text-sm"
+      className="text-sm"
       data-testid="passphrase-strength"
     >
       <div className="flex items-center gap-2 text-sm font-medium">
         <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
         {label}
       </div>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">
+        Strength is measured by the Kavrix engine when validation runs. This
+        window never computes an estimate.
+      </p>
 
       {status === "pending" ? (
         <div className="mt-3 flex flex-col gap-2" role="status">
@@ -74,23 +78,19 @@ export function PassphraseStrength({
               ))}
             </ul>
           ) : null}
-          <p className="text-xs text-muted-foreground">
-            Measured by the Kavrix backend — no estimate is computed in this window.
-          </p>
-        </div>
+          </div>
       ) : status === "invalid" && authoritative ? (
         <p className="mt-2 text-xs leading-5 text-muted-foreground" role="status">
-          This passphrase is invalid. Strength details were not returned;
-          resolve the inline validation feedback.
+          Invalid. Resolve the inline validation feedback; strength details
+          were not returned.
         </p>
       ) : status === "invalid" ? (
         <p className="mt-2 text-xs leading-5 text-muted-foreground" role="status">
-          Preliminary form checks failed. No backend strength validation has run.
+          Preliminary form checks failed. Backend validation has not run.
         </p>
       ) : status === "unavailable" || !authoritative ? (
         <p className="mt-2 text-xs leading-5 text-muted-foreground" role="status">
-          Backend strength validation is unavailable. No estimate is computed in
-          this window; the absence of a meter is neither approval nor rejection.
+          Unavailable. The absence of a meter is neither approval nor rejection.
         </p>
       ) : status === "valid" ? (
         <p className="mt-2 text-xs leading-5 text-muted-foreground" role="status">

@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { ChevronDown, Cloud, HardDrive } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import {
   Collapsible,
   CollapsibleContent,
@@ -39,7 +38,7 @@ export function StorageSelector({
       >
         <label
           className={cn(
-            "flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3 transition-colors outline-none hover:bg-accent/50 has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-reduce:transition-none",
+            "flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3 transition-colors outline-none hover:bg-hover has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-reduce:transition-none",
             value === "local" && "border-primary/50 bg-primary/5",
           )}
         >
@@ -55,7 +54,6 @@ export function StorageSelector({
             <span className="min-w-0 flex-1">
               <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
                 Local encrypted container
-                <Badge variant="secondary">Default</Badge>
               </span>
               <span className="mt-1 block text-sm leading-5 text-muted-foreground">
                 Keeps the encrypted database on this device. Best for a first
@@ -69,7 +67,7 @@ export function StorageSelector({
           <div className="flex items-center gap-1">
             <CollapsibleTrigger
               type="button"
-              className="flex min-w-0 flex-1 items-center justify-between rounded-lg border border-dashed px-3 py-2 text-left text-sm font-medium transition-colors outline-none hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+              className="flex min-w-0 flex-1 cursor-pointer items-center justify-between rounded-lg border border-dashed px-3 py-2 text-left text-sm font-medium transition-colors outline-none hover:bg-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
             >
               <span>Advanced storage: zero-knowledge MongoDB</span>
               <ChevronDown
@@ -88,7 +86,7 @@ export function StorageSelector({
           <CollapsibleContent className="pt-3 data-open:animate-in data-open:fade-in-0 motion-reduce:animate-none">
             <label
               className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3 transition-colors outline-none hover:bg-accent/50 has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-reduce:transition-none",
+                "flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3 transition-colors outline-none hover:bg-hover has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-reduce:transition-none",
                 value === "mongodb" && "border-primary/50 bg-primary/5",
               )}
             >
@@ -104,7 +102,6 @@ export function StorageSelector({
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
                     User-managed MongoDB
-                    <Badge variant="outline">Advanced</Badge>
                   </span>
                   <span className="mt-1 block text-sm leading-5 text-muted-foreground">
                     Uses your own MongoDB deployment, which must support

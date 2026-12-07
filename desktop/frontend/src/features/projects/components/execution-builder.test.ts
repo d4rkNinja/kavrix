@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { buildCommand, quoteArgument } from "./ExecutionBuilder"
+import { buildCommand, quoteArgument } from "./command-line"
 
 describe("execution command builder", () => {
   it("quotes only arguments that need it", () => {

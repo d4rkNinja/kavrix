@@ -1,79 +1,72 @@
-import { FileKey, LockKeyhole, ShieldCheck, TriangleAlert } from "lucide-react"
+import { ChevronDown, Code2, KeyRound, LifeBuoy } from "lucide-react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import type { OnboardingBackendProbeState } from "../contracts"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 
-const commitments = [
+const capabilities = [
   {
-    icon: LockKeyhole,
-    title: "Encrypted before it is stored",
+    icon: KeyRound,
+    title: "One encrypted vault",
     description:
-      "Your vault is encrypted by the Kavrix backend before anything is written. This window never encrypts or stores your secrets.",
+      "Credentials and project environments share encrypted storage. The engine encrypts before anything is written.",
   },
   {
-    icon: FileKey,
+    icon: Code2,
+    title: "Scoped execution",
+    description:
+      "Run projects with temporary environment injection. Values never appear in command arguments.",
+  },
+  {
+    icon: LifeBuoy,
     title: "Independent recovery",
     description:
-      "The recovery kit uses an independent passphrase and is verified before setup can complete.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Verified before completion",
-    description:
-      "Setup finishes only after the owner key, database, recovery kit, and profile are read back and verified.",
+      "A separate recovery kit and passphrase restore access if the master passphrase is lost.",
   },
 ]
 
-export function WelcomeStep({
-  backendPhase,
-}: {
-  backendPhase: OnboardingBackendProbeState["phase"]
-}) {
+export function WelcomeStep() {
   return (
     <div className="flex flex-col gap-6">
-      <div className="max-w-2xl">
-        <p className="text-sm leading-6 text-muted-foreground">
-          Kavrix will guide you through storage, the owner key, a default
-          Personal vault, and an independently protected recovery kit. You can
-          move backward safely before initialization; no secret is shown in the
-          final review.
-        </p>
-      </div>
-
-      {backendPhase !== "available" ? (
-        <Alert>
-          <TriangleAlert aria-hidden="true" />
-          <AlertTitle>The backend is not connected</AlertTitle>
-          <AlertDescription>
-            The Kavrix backend is not available to this window, so validation
-            and initialization cannot run. You can look through the steps and
-            fill in the form, but nothing will be created — this window cannot
-            validate, encrypt, or complete setup on its own.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <div className="grid gap-4 md:grid-cols-3">
-        {commitments.map((item) => (
-          <section key={item.title} className="min-w-0">
-            <div className="mb-2 flex size-9 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
+      <ul className="flex flex-col gap-4">
+        {capabilities.map((item) => (
+          <li key={item.title} className="flex items-start gap-3">
+            <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border bg-card text-muted-foreground">
               <item.icon className="size-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-medium">{item.title}</h2>
+              <p className="mt-0.5 text-sm leading-5 text-muted-foreground">
+                {item.description}
+              </p>
             </div>
-            <h3 className="text-sm font-medium">{item.title}</h3>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              {item.description}
-            </p>
-          </section>
+          </li>
         ))}
-      </div>
+      </ul>
 
-      <div className="rounded-lg border border-dashed p-4 text-sm leading-6 text-muted-foreground">
-        <strong className="font-medium text-foreground">Honest memory boundary:</strong>{" "}
-        passphrases exist in this window&rsquo;s memory while you type them. The
-        form clears them as soon as initialization finishes or fails, but no
-        application can guarantee erasure of every copy made by the operating
-        system or the window runtime. They are never written to browser storage.
-      </div>
+      <Collapsible>
+        <CollapsibleTrigger
+          type="button"
+          className="group flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+        >
+          <ChevronDown
+            className="size-3.5 transition-transform group-data-[panel-open]:rotate-180 motion-reduce:transition-none"
+            aria-hidden="true"
+          />
+          How passphrases are handled in this window
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-2">
+          <p className="max-w-2xl text-xs leading-5 text-muted-foreground">
+            Passphrases exist in this window&rsquo;s memory while you type them.
+            The form clears them as soon as initialization finishes or fails,
+            but no application can guarantee erasure of every copy made by the
+            operating system or the window runtime. They are never written to
+            browser storage, logs, or progress events.
+          </p>
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   )
 }

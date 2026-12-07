@@ -101,6 +101,8 @@ const DESKTOP_COMMANDS: &[&str] = &[
     "usage_stats",
     "usage_get_execution",
     "usage_trace",
+    "analytics_credentials_dashboard",
+    "analytics_projects_dashboard",
     "execution_run",
 ];
 

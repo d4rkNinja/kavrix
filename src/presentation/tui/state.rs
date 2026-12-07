@@ -19,6 +19,7 @@ use crate::modules::security::{SecurityInspection, SecurityVerification};
 use crate::security::secrets::SecretString;
 
 use super::note_editor::NoteTextEditor;
+use super::transition::Transition;
 
 /// Hard input bound matching the credential-domain name limit.
 pub(crate) const MAX_NAME_CHARS: usize = 256;
@@ -415,6 +416,8 @@ pub(crate) enum TuiAction {
     CloseSecurityView,
     /// Reload the read-only security inspection.
     RefreshSecurity,
+    /// Show or hide technical cryptographic details on the security view.
+    ToggleSecurityDetails,
     /// Verify the protected key file and database binding with a passphrase.
     VerifyKeyFile,
     /// Run the full authenticated security/integrity verification.
@@ -429,10 +432,16 @@ pub(crate) enum TuiAction {
     SwitchToCredentialsMode,
     /// Switch to the projects top-level mode.
     SwitchToProjectsMode,
+    /// Open the dashboard belonging to the active workspace.
+    OpenDashboard,
     /// Switch to the secure notes view.
     SwitchToNotesMode,
     /// Open the shared usage/observability view.
     OpenUsageView,
+    /// Focus the folder tree inside the credentials workspace.
+    SwitchToFolders,
+    /// Open the reusable tag inventory inside the credentials workspace.
+    SwitchToTags,
 }
 
 /// One static command-palette row. Titles and keywords are trusted static
@@ -462,6 +471,12 @@ pub(crate) const PALETTE_ENTRIES: &[PaletteEntry] = &[
         title: "Switch to projects mode",
         keywords: "mode workspace projects environments",
         key_hint: "2",
+    },
+    PaletteEntry {
+        action: TuiAction::OpenDashboard,
+        title: "Open workspace dashboard",
+        keywords: "dashboard metrics analytics activity overview",
+        key_hint: "7",
     },
     PaletteEntry {
         action: TuiAction::SwitchToNotesMode,
@@ -510,6 +525,12 @@ pub(crate) const PALETTE_ENTRIES: &[PaletteEntry] = &[
         title: "Refresh security status",
         keywords: "security reload inspect status",
         key_hint: "R",
+    },
+    PaletteEntry {
+        action: TuiAction::ToggleSecurityDetails,
+        title: "Toggle technical security details",
+        keywords: "security crypto kdf identifiers advanced disclosure",
+        key_hint: "d",
     },
     PaletteEntry {
         action: TuiAction::VerifyIntegrity,
@@ -887,17 +908,26 @@ pub(crate) fn prev_page_offset(offset: usize, limit: usize) -> Option<usize> {
 /// Whether an action can run in the current presentation context. This is
 /// interface convenience only; the shared service remains the authority for
 /// every business, validation, and authorization decision.
+#[allow(clippy::too_many_lines)] // One flat context table; every action needs an explicit gate.
 #[must_use]
 pub(crate) fn action_available(state: &AppState, action: TuiAction) -> bool {
     let details_focused = state.effective_mode() == Mode::Details;
     match action {
-        TuiAction::Quit | TuiAction::LockAndExit | TuiAction::ShowHelp => true,
-        TuiAction::SwitchToCredentialsMode => state.org.view != View::Credentials,
+        TuiAction::Quit
+        | TuiAction::LockAndExit
+        | TuiAction::ShowHelp
+        | TuiAction::OpenDashboard => true,
+        TuiAction::SwitchToCredentialsMode => state.needs_credentials_reset(),
         TuiAction::SwitchToProjectsMode => state.org.view != View::Projects,
         TuiAction::SwitchToNotesMode => state.org.view != View::Notes,
+        TuiAction::SwitchToFolders => {
+            state.org.view != View::Credentials || state.org.pane != Pane::Tree
+        }
+        TuiAction::SwitchToTags => state.org.view != View::Tags,
         TuiAction::OpenUsageView => state.org.view != View::Usage,
         TuiAction::CloseSecurityView
         | TuiAction::RefreshSecurity
+        | TuiAction::ToggleSecurityDetails
         | TuiAction::VerifyIntegrity
         | TuiAction::VerifyKeyFile
         | TuiAction::ChangeKeyPassphrase
@@ -939,10 +969,10 @@ pub(crate) fn action_available(state: &AppState, action: TuiAction) -> bool {
         TuiAction::FilterByFolder
         | TuiAction::ClearOrgFilter
         | TuiAction::FilterUnfiled
-        | TuiAction::CreateFolder
-        | TuiAction::CreateTag
-        | TuiAction::AddTagFilter
-        | TuiAction::ToggleTagMatch => state.org.view == View::Credentials,
+        | TuiAction::CreateFolder => state.org.view == View::Credentials,
+        TuiAction::CreateTag | TuiAction::AddTagFilter | TuiAction::ToggleTagMatch => {
+            state.org.view.is_tag_surface()
+        }
         TuiAction::ToggleMark
         | TuiAction::ClearMarks
         | TuiAction::AssignTag
@@ -962,7 +992,7 @@ pub(crate) fn action_available(state: &AppState, action: TuiAction) -> bool {
                 && (state.selected_summary().is_some() || !state.org.marks.is_empty())
         }
         TuiAction::RenameTag | TuiAction::RemoveTag | TuiAction::MergeTags => {
-            state.org.view == View::Credentials && !state.org.tags.is_empty()
+            state.org.view.is_tag_surface() && !state.org.tags.is_empty()
         }
         TuiAction::ClearNoteFilter => {
             state.org.view == View::Notes && state.org.note_credential_filter.is_some()
@@ -1123,13 +1153,47 @@ pub(crate) enum View {
     Credentials,
     /// Secure-note list and details.
     Notes,
+    /// Reusable tag inventory inside the credentials workspace.
+    Tags,
     /// Project and dynamic-environment workspace.
     Projects,
+    /// Credentials dashboard: aggregated, secret-free credential activity.
+    CredentialsDashboard,
+    /// Projects dashboard: aggregated, secret-free execution activity.
+    ProjectsDashboard,
     /// Security inspection and key-management workflows.
     Security,
     /// Usage and execution observability. This view is reachable from both
     /// top-level modes; `UsagePanel::return_view` remembers where to go back.
     Usage,
+}
+
+impl View {
+    /// Whether this view belongs to the credentials workspace.
+    #[must_use]
+    pub(crate) const fn in_credentials_workspace(self) -> bool {
+        matches!(
+            self,
+            Self::Credentials | Self::Notes | Self::Tags | Self::CredentialsDashboard
+        )
+    }
+
+    /// Whether tag management is meaningful in this view.
+    #[must_use]
+    pub(crate) const fn is_tag_surface(self) -> bool {
+        matches!(self, Self::Credentials | Self::Tags)
+    }
+}
+
+/// Top-level workspace of the two-workspace navigation model. Shared
+/// management pages (Usage, Security) do not define a third workspace; they
+/// keep the workspace they were opened from highlighted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Workspace {
+    /// Credentials, secure notes, folders, and tags.
+    Credentials,
+    /// Projects, environments, variables, and managed runs.
+    Projects,
 }
 
 /// Which pane holds focus in the credentials view.
@@ -1200,6 +1264,8 @@ pub(crate) struct OrgState {
     pub(crate) tag_filter: Vec<String>,
     pub(crate) tag_match_all: bool,
     pub(crate) tags: Vec<TagDetails>,
+    /// Selected row in the tags inventory.
+    pub(crate) tag_selected: usize,
     pub(crate) notes: Vec<NoteMetadata>,
     pub(crate) view: View,
     pub(crate) note_selected: usize,
@@ -1273,6 +1339,21 @@ impl OrgState {
     #[must_use]
     pub(crate) fn selected_note(&self) -> Option<&NoteMetadata> {
         self.notes.get(self.note_selected)
+    }
+
+    /// Currently highlighted tag.
+    #[must_use]
+    pub(crate) fn selected_tag(&self) -> Option<&TagDetails> {
+        self.tags.get(self.tag_selected)
+    }
+
+    /// Keeps the tag selection inside the refreshed tag inventory.
+    pub(crate) fn clamp_tag_selection(&mut self) {
+        if self.tags.is_empty() {
+            self.tag_selected = 0;
+        } else if self.tag_selected >= self.tags.len() {
+            self.tag_selected = self.tags.len() - 1;
+        }
     }
 }
 
@@ -1660,6 +1741,8 @@ pub(crate) struct SecurityUiState {
     pub(crate) operation_receipt: Option<KeyOperationReceipt>,
     /// Active masked-input workflow.
     pub(crate) flow: Option<KeyFlow>,
+    /// Whether cryptographic parameters and identifier details are expanded.
+    pub(crate) details_expanded: bool,
     /// Vertical scroll offset for the security overview.
     pub(crate) scroll: Cell<usize>,
     /// Maximum scroll offset computed by the last render pass.
@@ -1752,6 +1835,17 @@ pub(crate) struct AppState {
     pub(crate) projects: super::projects::Workspace,
     /// Usage/observability view state, shared by both top-level modes.
     pub(crate) usage: super::usage::Panel,
+    /// Aggregated dashboard documents and their scroll position.
+    pub(crate) dashboard: super::dashboard::Dashboard,
+    /// Active workspace transition, when animation is enabled.
+    pub(crate) transition: Option<Transition>,
+    /// First visible help-overlay row.
+    pub(crate) help_scroll: Cell<usize>,
+    /// Maximum useful help offset, updated by the renderer for the current
+    /// terminal size and contextual group.
+    pub(crate) help_scroll_max: Cell<usize>,
+    /// Whether workspace transitions may animate in this session.
+    pub(crate) transitions: bool,
 }
 
 impl AppState {
@@ -1784,7 +1878,18 @@ impl AppState {
             security: SecurityUiState::default(),
             projects: super::projects::Workspace::default(),
             usage: super::usage::Panel::default(),
+            dashboard: super::dashboard::Dashboard::default(),
+            transition: None,
+            help_scroll: Cell::new(0),
+            help_scroll_max: Cell::new(0),
+            transitions: false,
         }
+    }
+
+    /// Starts the bounded workspace transition when animation is enabled.
+    /// Reduced-motion sessions keep `None`, so no frame is ever driven.
+    pub(crate) fn begin_transition(&mut self) {
+        self.transition = self.transitions.then(Transition::start);
     }
 
     /// Moves the credential selection down, clamped to the list.
@@ -1845,6 +1950,39 @@ impl AppState {
             .and_then(|details| details.fields.get(self.field_index))
     }
 
+    /// View the shared Usage/Security pages return to, or the current view.
+    #[must_use]
+    pub(crate) fn home_view(&self) -> View {
+        match self.org.view {
+            View::Usage => self.usage.return_view,
+            View::Security => self.security.return_view,
+            view => view,
+        }
+    }
+
+    /// Whether any credentials-workspace filter is restricting the list.
+    #[must_use]
+    pub(crate) fn has_org_filters(&self) -> bool {
+        self.org.folder_filter.is_some() || self.org.unfiled_only || !self.org.tag_filter.is_empty()
+    }
+
+    /// Whether activating All Credentials changes anything: a different view,
+    /// a different pane, or an active organization filter.
+    #[must_use]
+    pub(crate) fn needs_credentials_reset(&self) -> bool {
+        self.org.view != View::Credentials || self.org.pane != Pane::List || self.has_org_filters()
+    }
+
+    /// Active top-level workspace for the mode switcher and contextual nav.
+    #[must_use]
+    pub(crate) fn workspace(&self) -> Workspace {
+        if self.home_view().in_credentials_workspace() {
+            Workspace::Credentials
+        } else {
+            Workspace::Projects
+        }
+    }
+
     /// Mode the operator effectively sits in for action availability. While
     /// the palette overlay is open this is the mode it was opened from, since
     /// the overlay itself is modal and transient.
@@ -1887,6 +2025,9 @@ impl AppState {
     /// with unsaved content is the one exception: silently discarding the
     /// operator's edit would be worse than re-centering it on the next frame.
     pub(crate) fn handle_resize(&mut self) {
+        // A transition is anchored to the old geometry; drop it rather than
+        // masking a mismatched region.
+        self.transition = None;
         let dirty_note_editor = matches!(
             &self.dialog,
             Some(Dialog::NoteEditor(editor)) if editor.has_unsaved_changes()
@@ -1950,9 +2091,9 @@ pub(crate) fn push_bounded(buffer: &mut String, ch: char, bound: usize) {
 mod tests {
     use super::{
         AppState, CreateForm, FieldValueState, Mode, PAGE_SIZE, PaletteState, Pane, RevealState,
-        TuiAction, action_available, clamp_offset, display_buffer, filter_palette, move_to_edge,
-        next_page_offset, palette_entries, prev_page_offset, push_bounded, relabel_supported,
-        value_state_text,
+        TuiAction, View, Workspace, action_available, clamp_offset, display_buffer, filter_palette,
+        move_to_edge, next_page_offset, palette_entries, prev_page_offset, push_bounded,
+        relabel_supported, value_state_text,
     };
     use crate::modules::credential::domain::{
         CopyPolicy, CredentialField, CredentialFieldType, CredentialId, CredentialSummary,
@@ -2457,6 +2598,40 @@ mod tests {
             assert_eq!(pane.next().previous(), pane);
             assert_eq!(pane.previous().next(), pane);
         }
+    }
+
+    #[test]
+    fn workspace_model_groups_views_under_two_modes() {
+        let mut state = AppState::new(None);
+        assert_eq!(state.workspace(), Workspace::Credentials);
+        for view in [View::Credentials, View::Notes, View::Tags, View::Security] {
+            state.org.view = view;
+            assert_eq!(
+                state.workspace(),
+                Workspace::Credentials,
+                "{view:?} belongs to the credentials workspace"
+            );
+        }
+        state.org.view = View::Projects;
+        assert_eq!(state.workspace(), Workspace::Projects);
+        // Shared pages keep the workspace they were opened from highlighted.
+        state.usage.return_view = View::Projects;
+        state.org.view = View::Usage;
+        assert_eq!(state.home_view(), View::Projects);
+        assert_eq!(state.workspace(), Workspace::Projects);
+        state.security.return_view = View::Tags;
+        state.org.view = View::Security;
+        assert_eq!(state.home_view(), View::Tags);
+        assert_eq!(state.workspace(), Workspace::Credentials);
+    }
+
+    #[test]
+    fn tag_selection_clamps_after_refresh() {
+        let mut state = AppState::new(None);
+        state.org.tag_selected = 7;
+        state.org.clamp_tag_selection();
+        assert_eq!(state.org.tag_selected, 0, "empty inventory clamps to zero");
+        assert!(state.org.selected_tag().is_none());
     }
 
     #[test]

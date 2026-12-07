@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react"
 import { Activity, RefreshCw, Search } from "lucide-react"
 
+import { MetricSummary } from "@/components/layout/metric-summary"
 import { formatTimestamp } from "@/lib/format"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
-import { Pagination, PaginationContent, PaginationItem } from "@/components/ui/pagination"
 import {
   Select,
   SelectContent,
@@ -17,31 +17,17 @@ import {
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+  DataTable,
+  DataTableContent,
+  DataTablePagination,
+  type ColumnDef,
+} from "@/components/ui/advanced-data-table"
 import type { EnvironmentSummary, ProjectSummary, UsageExecution, UsageStats } from "../service"
 import type { ProjectsService } from "../service"
 import { ExecutionDetailSheet } from "../components/ExecutionDetailSheet"
-import { executionStatusVariant } from "../components/execution-status"
+import { executionStatusVariant } from "@/lib/execution-status"
 
 const PAGE_SIZE = 10
-
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="bg-background p-3">
-      <dt className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{label}</dt>
-      <dd className="mt-1 text-lg font-semibold tabular-nums">
-        {value}
-        {hint ? <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{hint}</span> : null}
-      </dd>
-    </div>
-  )
-}
 
 /**
  * Global usage workspace backed entirely by real usage/execution records.
@@ -49,21 +35,32 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
  * filtering apply to the fetched rows. Nothing is counted or rendered that the
  * backend did not return.
  */
-export function UsageScreen({ service }: { service: ProjectsService }) {
+export function UsageScreen({
+  service,
+  initialProjectId,
+  onOpenProject,
+}: {
+  service: ProjectsService
+  /** Pre-filters the investigation when it is opened from a project. */
+  initialProjectId?: string
+  /** Opens the project that owns a selected execution. */
+  onOpenProject?: (projectName: string) => void
+}) {
   const [stats, setStats] = useState<UsageStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(true)
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [environments, setEnvironments] = useState<EnvironmentSummary[]>([])
-  const [projectId, setProjectId] = useState("")
+  const [projectId, setProjectId] = useState(initialProjectId ?? "")
   const [environmentId, setEnvironmentId] = useState("")
   const [status, setStatus] = useState("")
   const [agentInput, setAgentInput] = useState("")
   const [agentId, setAgentId] = useState("")
   const [search, setSearch] = useState("")
+  // Relative window in hours; "any" keeps every recorded execution.
+  const [timeRange, setTimeRange] = useState("any")
   const [executions, setExecutions] = useState<UsageExecution[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [page, setPage] = useState(0)
   const [selectedExecution, setSelectedExecution] = useState<string | null>(null)
   const [refreshNonce, setRefreshNonce] = useState(0)
 
@@ -139,26 +136,96 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()
+    const cutoff = timeRange === "any" ? 0 : Date.now() - Number(timeRange) * 60 * 60 * 1000
     return executions.filter((execution) => {
       if (status && execution.status !== status) return false
+      if (cutoff > 0 && Date.parse(execution.requestedAt) < cutoff) return false
       if (!needle) return true
       return [execution.executable, execution.projectName, ...execution.environmentNames]
         .join(" ")
         .toLowerCase()
         .includes(needle)
     })
-  }, [executions, status, search])
+  }, [executions, status, search, timeRange])
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const safePage = Math.min(page, pageCount - 1)
-  const pageRows = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
   const statusOptions = useMemo(() => {
     if (stats) return stats.byStatus.map((item) => item.id)
     return [...new Set(executions.map((item) => item.status))].sort()
   }, [stats, executions])
-  const activeFilters = Boolean(projectId || environmentId || status || agentId || search.trim())
-  const rangeStart = safePage * PAGE_SIZE + 1
-  const rangeEnd = Math.min((safePage + 1) * PAGE_SIZE, filtered.length)
+  const activeFilters = Boolean(projectId || environmentId || status || agentId || search.trim() || timeRange !== "any")
+  const columns = useMemo<ColumnDef<UsageExecution>[]>(
+    () => [
+      {
+        id: "requested",
+        header: "Requested",
+        accessorKey: "requestedAt",
+        sortable: true,
+        cell: ({ value }) => (
+          <span className="text-xs whitespace-nowrap text-muted-foreground">{formatTimestamp(String(value))}</span>
+        ),
+      },
+      {
+        id: "resource",
+        header: "Resource",
+        accessorFn: (execution) => `${execution.projectName} ${execution.environmentNames.join(", ")}`,
+        sortable: true,
+        cell: ({ row }) => (
+          <div className="max-w-48">
+            <div className="truncate text-xs font-medium">{row.projectName}</div>
+            <div className="truncate text-xs text-muted-foreground">
+              {row.environmentNames.join(", ") || "no environment"}
+            </div>
+          </div>
+        ),
+      },
+      {
+        id: "operation",
+        header: "Operation",
+        accessorKey: "executable",
+        sortable: true,
+        cell: ({ row }) => (
+          <div className="max-w-64">
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto max-w-full min-w-0 justify-start truncate p-0 text-left font-mono text-xs"
+              aria-label={`Open execution details for ${row.executable}`}
+              onClick={() => setSelectedExecution(row.id)}
+            >
+              {row.executable}
+            </Button>
+          </div>
+        ),
+      },
+      {
+        id: "status",
+        header: "Status",
+        accessorKey: "status",
+        sortable: true,
+        cell: ({ value }) => <Badge variant={executionStatusVariant(String(value))}>{String(value)}</Badge>,
+      },
+      {
+        id: "duration",
+        header: "Duration",
+        accessorKey: "durationMs",
+        sortable: true,
+        align: "right",
+        cell: ({ value }) => (
+          <span className="text-xs tabular-nums">{typeof value === "number" ? `${value} ms` : "—"}</span>
+        ),
+      },
+      {
+        id: "exit",
+        header: "Exit",
+        accessorKey: "exitCode",
+        sortable: true,
+        align: "right",
+        cell: ({ value }) => <span className="text-xs tabular-nums">{value ?? "—"}</span>,
+      },
+    ],
+    [],
+  )
 
   function clearFilters() {
     setProjectId("")
@@ -166,59 +233,73 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
     setStatus("")
     setAgentInput("")
     setSearch("")
-    setPage(0)
+    setTimeRange("any")
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex flex-wrap items-center gap-2 px-4 lg:px-6 py-3">
-        <p className="text-xs text-muted-foreground">
-          Authenticated, secret-free execution evidence from this vault.
-        </p>
+      <header className="flex flex-wrap items-start gap-3 border-b px-5 py-4 lg:px-6">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-semibold tracking-tight">Usage</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Authenticated, secret-free execution evidence from this vault.
+          </p>
+        </div>
         <div className="flex-1" />
         <Button type="button" variant="outline" size="sm" onClick={() => setRefreshNonce((value) => value + 1)}>
           <RefreshCw /> Refresh
         </Button>
-      </div>
+      </header>
 
-      <div className="px-4 lg:px-6">
+      <div className="px-5 lg:px-6">
         {statsLoading ? (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-busy="true">
             {Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-16 w-full" />)}
           </div>
         ) : (
-          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
-            <Stat
-              label="Executions"
-              value={stats ? String(stats.totalExecutions) : "unavailable"}
-              hint={stats ? "managed runs recorded" : "statistics failed to load"}
-            />
-            <Stat
-              label="Events"
-              value={stats ? String(stats.totalEvents) : "unavailable"}
-              hint={stats ? "bounded timeline events" : undefined}
-            />
-            <Stat
-              label="Tracked projects"
-              value={stats ? String(stats.byProject.length) : "unavailable"}
-              hint={stats ? "projects with recorded usage" : undefined}
-            />
-            <Stat
-              label="Last event"
-              value={stats ? (stats.lastEventAt ? formatTimestamp(stats.lastEventAt) : "none") : "unavailable"}
-              hint={stats?.firstEventAt ? `first ${formatTimestamp(stats.firstEventAt)}` : undefined}
-            />
-          </dl>
+          <MetricSummary
+            columns={4}
+            metrics={[
+              {
+                id: "executions",
+                label: "Executions",
+                value: stats ? String(stats.totalExecutions) : "unavailable",
+                hint: stats ? "managed runs recorded" : "statistics failed to load",
+                tone: stats ? "default" : "attention",
+              },
+              {
+                id: "events",
+                label: "Events",
+                value: stats ? String(stats.totalEvents) : "unavailable",
+                hint: stats ? "events in the timeline" : undefined,
+                tone: stats ? "default" : "attention",
+              },
+              {
+                id: "tracked-projects",
+                label: "Tracked projects",
+                value: stats ? String(stats.byProject.length) : "unavailable",
+                hint: stats ? "projects with recorded usage" : undefined,
+                tone: stats ? "default" : "attention",
+              },
+              {
+                id: "last-event",
+                label: "Last event",
+                value: stats ? (stats.lastEventAt ? formatTimestamp(stats.lastEventAt) : "none") : "unavailable",
+                hint: stats?.firstEventAt ? `first ${formatTimestamp(stats.firstEventAt)}` : undefined,
+                compact: true,
+                tone: stats ? "default" : "attention",
+              },
+            ]}
+          />
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-4 lg:px-6 py-3">
+      <div className="flex flex-wrap items-start gap-2 px-5 py-3 lg:px-6">
         <Select
           value={projectId || "all"}
           onValueChange={(value) => {
             setProjectId(!value || value === "all" ? "" : value)
             setEnvironmentId("")
-            setPage(0)
           }}
         >
           <SelectTrigger size="sm" className="w-44" aria-label="Filter by project">
@@ -240,7 +321,6 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
             value={environmentId || "all"}
             onValueChange={(value) => {
               setEnvironmentId(!value || value === "all" ? "" : value)
-              setPage(0)
             }}
             disabled={!projectId || environments.length === 0}
           >
@@ -268,7 +348,6 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
           value={status || "all"}
           onValueChange={(value) => {
             setStatus(!value || value === "all" ? "" : value)
-            setPage(0)
           }}
         >
           <SelectTrigger size="sm" className="w-40" aria-label="Filter by status">
@@ -276,19 +355,47 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Any status</SelectItem>
-            {statusOptions.map((statusOption) => (
-              <SelectItem key={statusOption} value={statusOption}>{statusOption}</SelectItem>
-            ))}
+            {statusOptions.map((statusOption) => {
+              const count = stats?.byStatus.find((item) => item.id === statusOption)?.count
+              return (
+                <SelectItem key={statusOption} value={statusOption}>
+                  {count !== undefined ? `${statusOption} · ${count}` : statusOption}
+                </SelectItem>
+              )
+            })}
+          </SelectContent>
+        </Select>
+        <Select
+          value={timeRange}
+          onValueChange={(value) => {
+            setTimeRange(value || "any")
+          }}
+        >
+          <SelectTrigger size="sm" className="w-36" aria-label="Filter by time range">
+            <SelectValue>
+              {timeRange === "any"
+                ? "Any time"
+                : timeRange === "24"
+                  ? "Last 24 hours"
+                  : timeRange === "168"
+                    ? "Last 7 days"
+                    : "Last 30 days"}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">Any time</SelectItem>
+            <SelectItem value="24">Last 24 hours</SelectItem>
+            <SelectItem value="168">Last 7 days</SelectItem>
+            <SelectItem value="720">Last 30 days</SelectItem>
           </SelectContent>
         </Select>
         <Input
           aria-label="Filter by agent id"
           placeholder="Agent id"
-          className="h-7 w-36 text-xs"
+          className="h-8 w-36 text-xs"
           value={agentInput}
           onChange={(event) => {
             setAgentInput(event.target.value)
-            setPage(0)
           }}
         />
         <div className="relative min-w-40 flex-1 sm:max-w-64">
@@ -296,11 +403,10 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
           <Input
             aria-label="Search executions"
             placeholder="Search executable, project, environment…"
-            className="h-7 pl-7 text-xs"
+            className="h-8 pl-7 text-xs"
             value={search}
             onChange={(event) => {
               setSearch(event.target.value)
-              setPage(0)
             }}
           />
         </div>
@@ -312,7 +418,7 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
       </div>
 
       {error ? (
-        <Alert variant="destructive" className="mx-4 mb-2">
+        <Alert variant="destructive" className="mx-5 mb-2">
           <AlertTitle>Usage could not be loaded</AlertTitle>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>{error}</span>
@@ -323,7 +429,7 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
         </Alert>
       ) : null}
 
-      <div className="min-h-0 flex-1 px-4 lg:px-6 pb-4">
+      <div className="min-h-0 flex-1 px-5 pb-4 lg:px-6">
         {loading ? (
           <div className="grid gap-2" aria-busy="true">
             {Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-9 w-full" />)}
@@ -360,80 +466,24 @@ export function UsageScreen({ service }: { service: ProjectsService }) {
             </Button>
           </Empty>
         ) : (
-          <div className="overflow-hidden rounded-xl border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Executable</TableHead>
-                  <TableHead className="hidden md:table-cell">Project</TableHead>
-                  <TableHead className="hidden md:table-cell">Environments</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Requested</TableHead>
-                  <TableHead className="hidden text-right md:table-cell">Duration</TableHead>
-                  <TableHead className="hidden text-right md:table-cell">Exit</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pageRows.map((execution) => (
-                  <TableRow key={execution.id}>
-                    <TableCell className="max-w-64">
-                      <Button
-                        type="button"
-                        variant="link"
-                        size="sm"
-                        className="h-auto max-w-full min-w-0 justify-start truncate p-0 text-left font-mono text-xs"
-                        aria-label={`Open execution details for ${execution.executable}`}
-                        onClick={() => setSelectedExecution(execution.id)}
-                      >
-                        {execution.executable}
-                      </Button>
-                    </TableCell>
-                    <TableCell className="hidden max-w-40 truncate text-xs md:table-cell">{execution.projectName}</TableCell>
-                    <TableCell className="hidden max-w-40 truncate text-xs text-muted-foreground md:table-cell">
-                      {execution.environmentNames.join(", ")}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={executionStatusVariant(execution.status)}>{execution.status}</Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{formatTimestamp(execution.requestedAt)}</TableCell>
-                    <TableCell className="hidden text-right text-xs tabular-nums md:table-cell">
-                      {execution.durationMs !== undefined ? `${execution.durationMs} ms` : "—"}
-                    </TableCell>
-                    <TableCell className="hidden text-right text-xs tabular-nums md:table-cell">{execution.exitCode ?? "—"}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <DataTable
+            data={filtered}
+            columns={columns}
+            getRowId={(execution) => execution.id}
+            defaultPageSize={PAGE_SIZE}
+            selectableRows={false}
+          >
+            <DataTableContent />
+            <DataTablePagination />
+          </DataTable>
         )}
       </div>
-
-      {filtered.length > PAGE_SIZE ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 lg:px-6 py-2">
-          <span className="text-xs text-muted-foreground">
-            {rangeStart}–{rangeEnd} of {filtered.length} · page {safePage + 1} of {pageCount}
-          </span>
-          <Pagination className="mx-0 w-auto justify-end">
-            <PaginationContent>
-              <PaginationItem>
-                <Button type="button" variant="outline" size="sm" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
-                  Previous
-                </Button>
-              </PaginationItem>
-              <PaginationItem>
-                <Button type="button" variant="outline" size="sm" disabled={safePage >= pageCount - 1} onClick={() => setPage(safePage + 1)}>
-                  Next
-                </Button>
-              </PaginationItem>
-            </PaginationContent>
-          </Pagination>
-        </div>
-      ) : null}
 
       <ExecutionDetailSheet
         executionId={selectedExecution}
         service={service}
         onOpenChange={(open) => !open && setSelectedExecution(null)}
+        onOpenProject={onOpenProject}
       />
     </div>
   )

@@ -1,0 +1,90 @@
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeAll, describe, expect, it, vi } from "vitest"
+
+import type { FolderDetails, FolderTreeNode, OrganizationService } from "../contracts"
+import { FolderPicker } from "./FolderPicker"
+
+beforeAll(() => {
+  if (!("getAnimations" in Element.prototype)) {
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      configurable: true,
+      writable: true,
+      value: () => [],
+    })
+  }
+})
+
+function folder(id: string, name: string, path: string): FolderDetails {
+  return {
+    id,
+    name,
+    path,
+    sortOrder: 0,
+    credentialCount: 0,
+    childCount: 0,
+    revision: 0,
+    createdAt: "2024-01-01T00:00:00.000Z",
+    updatedAt: "2024-01-01T00:00:00.000Z",
+  }
+}
+
+const infra = folder("folder_1", "Infrastructure", "/Infrastructure")
+const routers = folder("folder_2", "Routers", "/Infrastructure/Routers")
+
+function fakeService(tree: FolderTreeNode[]): OrganizationService {
+  return {
+    isBackendAvailable: () => true,
+    folderTree: vi.fn(async () => tree),
+  } as unknown as OrganizationService
+}
+
+const tree: FolderTreeNode[] = [
+  { folder: infra, children: [{ folder: routers, children: [] }] },
+]
+
+describe("FolderPicker", () => {
+  it("selecting a folder option passes its engine folder id to onChange", async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(<FolderPicker service={fakeService(tree)} value="" onChange={onChange} />)
+    await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("Vault root"))
+    await user.click(screen.getByRole("combobox"))
+    await user.click(await screen.findByRole("option", { name: "/Infrastructure" }))
+    expect(onChange).toHaveBeenCalledWith("folder_1")
+  })
+
+  it("selecting the vault root maps the internal sentinel back to the empty string", async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(<FolderPicker service={fakeService(tree)} value="folder_1" onChange={onChange} />)
+    await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("/Infrastructure"))
+    await user.click(screen.getByRole("combobox"))
+    await user.click(await screen.findByRole("option", { name: "Vault root" }))
+    expect(onChange).toHaveBeenCalledWith("")
+  })
+
+  it("renders the current folder path before the popup is ever opened", async () => {
+    render(<FolderPicker service={fakeService(tree)} value="folder_2" onChange={() => {}} />)
+    // Nested paths keep their indentation hierarchy in both the trigger and
+    // the popup, and the trigger never falls back to the raw folder id.
+    await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("/Infrastructure/Routers"))
+    expect(screen.getByRole("combobox")).not.toHaveTextContent("folder_2")
+  })
+
+  it("excludes the moving folder itself but keeps the vault root available", async () => {
+    const user = userEvent.setup()
+    render(<FolderPicker service={fakeService(tree)} value="" onChange={() => {}} excludeFolderId="folder_1" />)
+    await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("Vault root"))
+    await user.click(screen.getByRole("combobox"))
+    await screen.findByRole("option", { name: "Vault root" })
+    expect(screen.queryByRole("option", { name: "/Infrastructure" })).toBeNull()
+    expect(screen.getByRole("option", { name: /Routers/ })).toBeInTheDocument()
+  })
+
+  it("honours the disabled state on the trigger", async () => {
+    render(<FolderPicker service={fakeService(tree)} value="" onChange={() => {}} disabled />)
+    await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("Vault root"))
+    expect(screen.getByRole("combobox")).toBeDisabled()
+  })
+})

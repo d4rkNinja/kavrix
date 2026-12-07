@@ -38,6 +38,7 @@ mod tests {
             .join("kavrix-test-tmp")
             .join(unique);
         std::fs::create_dir_all(&dir).expect("create test dir");
+        crate::infrastructure::windows_acl::harden_test_dir_for_windows(&dir);
         dir
     }
 
@@ -69,6 +70,7 @@ mod tests {
                 std::fs::set_permissions(&config_dir, std::fs::Permissions::from_mode(0o700))
                     .expect("chmod config");
             }
+            crate::infrastructure::windows_acl::harden_test_dir_for_windows(&config_dir);
             let request = InitializationRequest {
                 profile_id: None,
                 storage: StorageSelection::File {
@@ -579,8 +581,13 @@ mod tests {
         let registry_path = fixture.dir.join("config").join("profiles.json");
         let registry = std::fs::read_to_string(&registry_path).expect("registry");
         let owner_path = fixture.path("kavrix.key");
-        std::fs::write(&registry_path, registry.replace(&owner_path, &destination))
-            .expect("repoint registry");
+        // The registry is JSON: on Windows the stored path carries escaped
+        // backslashes, so match the escaped form there.
+        let owner_pattern = owner_path.replace('\\', "\\\\");
+        let destination_pattern = destination.replace('\\', "\\\\");
+        let repointed = registry.replace(&owner_pattern, &destination_pattern);
+        assert_ne!(repointed, registry, "registry must reference the owner key");
+        std::fs::write(&registry_path, repointed).expect("repoint registry");
 
         let crypto = Arc::new(RustCryptoPrimitives::new());
         let fs = Arc::new(LocalProtectedFileSystem::new());
@@ -607,11 +614,12 @@ mod tests {
             fixture.dir.join("kavrix.vault.transition.lock"),
         )
         .expect("transition lock path");
+        let transition_lock_metadata = format!(
+            "{{\"ownerPid\":{},\"purpose\":\"test\"}}",
+            std::process::id()
+        );
         let held_transition_lock = LocalLocking::new()
-            .try_acquire(
-                &transition_lock_path,
-                b"{\"ownerPid\":1,\"purpose\":\"test\"}",
-            )
+            .try_acquire(&transition_lock_path, transition_lock_metadata.as_bytes())
             .expect("test transition lock acquisition");
         let locked_bootstrap =
             unlock().expect_err("share bootstrap must not bypass a held transition lock");

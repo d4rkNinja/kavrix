@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -139,7 +140,11 @@ export function CredentialActionDialog({
               onChange={(event) => setName(event.target.value)}
               autoComplete="off"
             />
-            {error ? <p className="text-xs text-destructive">{error}</p> : null}
+            {error ? (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            ) : null}
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -177,7 +182,11 @@ export function CredentialActionDialog({
             onChange={(event) => setName(event.target.value)}
             autoComplete="off"
           />
-          {error ? <p className="text-xs text-destructive">{error}</p> : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>

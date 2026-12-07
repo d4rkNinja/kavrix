@@ -83,7 +83,7 @@ export function ArtifactPathField({
       <Collapsible open={open} onOpenChange={setAdvancedOpen}>
         <CollapsibleTrigger
           type="button"
-          className="flex items-center gap-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+          className="flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
         >
           <ChevronDown
             className={

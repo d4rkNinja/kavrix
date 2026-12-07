@@ -76,6 +76,8 @@ async function renderSidebar(service = makeService(), selection: OrganizationSel
     <OrganizationSidebar
       service={service}
       selection={selection}
+      section="credentials"
+      onSectionChange={() => {}}
       onSelect={onSelect}
       onChanged={onChanged}
     />,
@@ -135,11 +137,44 @@ describe("folder context menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "New subfolder" }))
     // The exact dialog the toolbar create-folder button opens.
     expect(await screen.findByText("Create folder")).toBeInTheDocument()
-    expect(screen.getByLabelText("Parent folder")).toHaveValue("folder_1")
+    // The styled select trigger displays the prefilled parent's path.
+    expect(screen.getByLabelText("Parent folder")).toHaveTextContent("/Infrastructure")
     await user.type(screen.getByLabelText("Name"), "Routers")
     await user.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() =>
       expect(service.folderCreate).toHaveBeenCalledWith({ name: "Routers", parent: "folder_1" }),
+    )
+  })
+
+  it("choosing vault root in the parent dropdown submits no parent", async () => {
+    const user = userEvent.setup()
+    const { service } = await renderSidebar()
+    fireEvent.contextMenu(folderRow("Infrastructure"))
+    await user.click(await screen.findByRole("menuitem", { name: "New subfolder" }))
+    expect(await screen.findByText("Create folder")).toBeInTheDocument()
+    expect(screen.getByLabelText("Parent folder")).toHaveTextContent("/Infrastructure")
+    // Selecting the root maps back to the engine's empty parent vocabulary.
+    await user.click(screen.getByLabelText("Parent folder"))
+    await user.click(await screen.findByRole("option", { name: "Vault root" }))
+    expect(screen.getByLabelText("Parent folder")).toHaveTextContent("Vault root")
+    await user.type(screen.getByLabelText("Name"), "Top level")
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(service.folderCreate).toHaveBeenCalledWith({ name: "Top level" }))
+  })
+
+  it("choosing a folder in the parent dropdown submits its folder id", async () => {
+    const user = userEvent.setup()
+    const { service } = await renderSidebar()
+    await user.click(screen.getByRole("button", { name: "Create folder" }))
+    expect(await screen.findByText("Create folder")).toBeInTheDocument()
+    // The default parent is the vault root.
+    expect(screen.getByLabelText("Parent folder")).toHaveTextContent("Vault root")
+    await user.click(screen.getByLabelText("Parent folder"))
+    await user.click(await screen.findByRole("option", { name: "/Infrastructure" }))
+    await user.type(screen.getByLabelText("Name"), "Nested")
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() =>
+      expect(service.folderCreate).toHaveBeenCalledWith({ name: "Nested", parent: "folder_1" }),
     )
   })
 
@@ -178,7 +213,8 @@ describe("folder context menu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Remove folder…" }))
     expect(await screen.findByText("Remove folder?")).toBeInTheDocument()
     expect(service.folderRemove).not.toHaveBeenCalled()
-    await user.selectOptions(screen.getByLabelText("Content handling"), "empty")
+    await user.click(screen.getByLabelText("Content handling"))
+    await user.click(await screen.findByRole("option", { name: "Only if empty" }))
     await user.click(screen.getByRole("button", { name: "Remove folder" }))
     await waitFor(() =>
       expect(service.folderRemove).toHaveBeenCalledWith({
@@ -195,7 +231,8 @@ describe("folder context menu", () => {
     const { service } = await renderSidebar()
     fireEvent.contextMenu(folderRow("Infrastructure"))
     await user.click(await screen.findByRole("menuitem", { name: "Remove folder…" }))
-    await user.selectOptions(await screen.findByLabelText("Content handling"), "recursive")
+    await user.click(await screen.findByLabelText("Content handling"))
+    await user.click(await screen.findByRole("option", { name: "Recursively archive contents" }))
     await user.click(screen.getByRole("button", { name: "Remove folder" }))
     await waitFor(() =>
       expect(service.folderRemove).toHaveBeenCalledWith({
@@ -298,7 +335,8 @@ describe("tag context menu", () => {
     expect(await screen.findByText("Manage tags")).toBeInTheDocument()
     expect(await screen.findByText("Merge tag")).toBeInTheDocument()
     expect(service.tagMerge).not.toHaveBeenCalled()
-    await user.selectOptions(screen.getByLabelText("Merge into"), "tag_2")
+    await user.click(screen.getByLabelText("Merge into"))
+    await user.click(await screen.findByRole("option", { name: "legacy" }))
     await user.click(screen.getByRole("button", { name: "Merge tags" }))
     await waitFor(() =>
       expect(service.tagMerge).toHaveBeenCalledWith({

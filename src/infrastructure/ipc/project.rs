@@ -859,6 +859,85 @@ pub(crate) async fn usage_trace(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AnalyticsTransport {
+    vault_id: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    bucket: Option<String>,
+    project_id: Option<String>,
+    environment_id: Option<String>,
+    agent_id: Option<String>,
+    forecast_metric: Option<String>,
+    forecast_threshold: Option<u64>,
+}
+
+impl AnalyticsTransport {
+    fn validate(&self) -> Result<(), IpcError> {
+        bounded_optional(self.vault_id.as_ref(), 256, "vault id")?;
+        bounded_optional(self.since.as_ref(), 64, "since")?;
+        bounded_optional(self.until.as_ref(), 64, "until")?;
+        bounded_optional(self.bucket.as_ref(), 16, "bucket")?;
+        bounded_optional(self.project_id.as_ref(), 256, "project id")?;
+        bounded_optional(self.environment_id.as_ref(), 256, "environment id")?;
+        bounded_optional(self.agent_id.as_ref(), 256, "agent id")?;
+        bounded_optional(self.forecast_metric.as_ref(), 32, "forecast metric")?;
+        Ok(())
+    }
+
+    fn into_request(self) -> crate::modules::activity::AnalyticsRequest {
+        crate::modules::activity::AnalyticsRequest {
+            since: self.since,
+            until: self.until,
+            bucket: self.bucket,
+            project_id: self.project_id,
+            environment_id: self.environment_id,
+            agent_id: self.agent_id,
+            forecast_metric: self.forecast_metric,
+            forecast_threshold: self.forecast_threshold,
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn analytics_credentials_dashboard(
+    state: State<'_, DesktopProjectState>,
+    request: AnalyticsTransport,
+) -> Result<Value, IpcError> {
+    request.validate()?;
+    let service = state.usage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault_id = request.vault_id.clone();
+        let analytics = request.into_request();
+        let dashboard = service
+            .credentials_dashboard(vault_id.as_deref(), &analytics)
+            .map_err(credential_error)?;
+        serde_json::to_value(dashboard).map_err(|_| internal("analytics serialization failed"))
+    })
+    .await
+    .map_err(|_| internal("analytics task failed"))?
+}
+
+#[tauri::command]
+pub(crate) async fn analytics_projects_dashboard(
+    state: State<'_, DesktopProjectState>,
+    request: AnalyticsTransport,
+) -> Result<Value, IpcError> {
+    request.validate()?;
+    let service = state.usage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault_id = request.vault_id.clone();
+        let analytics = request.into_request();
+        let dashboard = service
+            .projects_dashboard(vault_id.as_deref(), &analytics)
+            .map_err(credential_error)?;
+        serde_json::to_value(dashboard).map_err(|_| internal("analytics serialization failed"))
+    })
+    .await
+    .map_err(|_| internal("analytics task failed"))?
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ExecutionTransport {
     vault_id: Option<String>,
     project: String,

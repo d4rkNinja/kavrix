@@ -62,14 +62,8 @@ pub(crate) struct Glyphs {
     pub(crate) selected: &'static str,
     /// Unselected row marker (same width as `selected`).
     pub(crate) idle: &'static str,
-    /// Active Usage indicator.
-    pub(crate) usage_active: &'static str,
-    /// Inactive Usage indicator.
-    pub(crate) usage_idle: &'static str,
     /// Blockquote marker in the Markdown preview.
     pub(crate) quote: &'static str,
-    /// Horizontal rule glyph.
-    pub(crate) rule: &'static str,
     /// Pinned-note marker.
     pub(crate) pin: &'static str,
     /// Sensitive-note marker.
@@ -86,10 +80,7 @@ impl Glyphs {
         collapsed: "> ",
         selected: "> ",
         idle: "  ",
-        usage_active: "*",
-        usage_idle: "-",
         quote: "> ",
-        rule: "-",
         pin: "P ",
         sensitive: "! ",
         linked: "@ ",
@@ -101,10 +92,7 @@ impl Glyphs {
         collapsed: "▸ ",
         selected: "▸ ",
         idle: "  ",
-        usage_active: "●",
-        usage_idle: "·",
         quote: "▌ ",
-        rule: "─",
         pin: "P ",
         sensitive: "! ",
         linked: "@ ",
@@ -117,9 +105,11 @@ impl Glyphs {
 pub(crate) struct Theme {
     /// Accent color for titles, selections, and highlights.
     pub(crate) accent: Color,
-    /// Primary text color.
+    /// Primary text color. `Reset` preserves the operator's terminal foreground
+    /// instead of forcing white on light terminal backgrounds.
     pub(crate) text: Color,
-    /// Dimmed secondary text color.
+    /// Dimmed secondary text color. `Reset` plus [`Modifier::DIM`] keeps
+    /// secondary text readable on both light and dark terminals.
     pub(crate) dim: Color,
     /// Error/destructive indicator color.
     pub(crate) danger: Color,
@@ -155,8 +145,8 @@ impl Theme {
         };
         Self {
             accent,
-            text: Color::White,
-            dim: Color::DarkGray,
+            text: Color::Reset,
+            dim: Color::Reset,
             danger: Color::Red,
             success: Color::Green,
             ascii,
@@ -194,15 +184,11 @@ impl Theme {
         Style::default().fg(self.text)
     }
 
-    /// Secondary hints and metadata. Without color, dim intensity is the
-    /// only available distinction, so it is applied as a modifier.
+    /// Secondary hints and metadata. Dim intensity, not a fixed gray, keeps
+    /// secondary text readable on both light and dark terminal backgrounds.
     #[must_use]
     pub(crate) fn hint(self) -> Style {
-        if self.color {
-            Style::default().fg(self.dim)
-        } else {
-            Style::default().add_modifier(Modifier::DIM)
-        }
+        Style::default().fg(self.dim).add_modifier(Modifier::DIM)
     }
 
     /// Selected row: accent plus bold, and reverse video when color is off so
@@ -308,10 +294,7 @@ mod tests {
             ascii.collapsed,
             ascii.selected,
             ascii.idle,
-            ascii.usage_active,
-            ascii.usage_idle,
             ascii.quote,
-            ascii.rule,
             ascii.pin,
             ascii.sensitive,
             ascii.linked,
@@ -360,7 +343,16 @@ mod tests {
         assert_eq!(selection.fg, Some(Color::Green));
         assert!(!selection.add_modifier.contains(Modifier::REVERSED));
         assert_eq!(theme.border(true).fg, Some(Color::Green));
-        assert_eq!(theme.border(false).fg, Some(Color::DarkGray));
-        assert_eq!(theme.hint().fg, Some(Color::DarkGray));
+        assert_eq!(theme.border(false).fg, Some(Color::Reset));
+        assert_eq!(theme.hint().fg, Some(Color::Reset));
+        assert!(
+            theme.hint().add_modifier.contains(Modifier::DIM),
+            "secondary text must stay distinguishable without forcing a dark-terminal gray"
+        );
+        assert_eq!(
+            theme.body().fg,
+            Some(Color::Reset),
+            "body text must preserve the terminal's own foreground"
+        );
     }
 }

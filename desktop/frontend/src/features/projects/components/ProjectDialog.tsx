@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -146,7 +147,11 @@ export function ProjectDialog({
               when recorded usage still references the project. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
@@ -203,7 +208,7 @@ export function ProjectDialog({
               onValueChange={(value) => setDefaultEnvironment(!value || value === "none" ? "" : value)}
             >
               <SelectTrigger id="project-default-environment" className="w-full">
-                <SelectValue placeholder="No default" />
+                <SelectValue placeholder="No default">{defaultEnvironment ? (request.kind === "default-environment" ? availableEnvironments : environments).find((environment) => environment.id === defaultEnvironment)?.name : "No default"}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="none">No default</SelectItem>
@@ -262,7 +267,11 @@ export function ProjectDialog({
             ) : null}
           </div>
         )}
-        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {error ? (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
             Cancel

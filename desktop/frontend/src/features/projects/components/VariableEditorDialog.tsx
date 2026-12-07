@@ -320,7 +320,11 @@ export function VariableEditorDialog({
               </AlertDescription>
             </Alert>
           ) : null}
-          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={requestClose}>

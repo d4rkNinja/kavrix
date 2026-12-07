@@ -17,6 +17,23 @@ the mode switcher segments.
 | Dialog padding | 24px |
 | Table row height | 40px comfortable / 32px dense |
 
+## Density tokens
+
+Interface density changes control dimensions and rhythm, never layout
+structure. Every value is consumed from shared tokens in `index.css`:
+
+| Token | Compact | Comfortable | Spacious | Consumed by |
+| --- | --- | --- | --- | --- |
+| `--density-nav` | 28px | 32px | 40px | Sidebar navigation rows |
+| `--density-pad` | 8px | 12px | 16px | Standard and advanced table cells |
+| `--density-control` | 28px | 32px | 36px | Inputs and default select triggers |
+| `--density-form-gap` | 4px | 8px | 12px | Field and field-group spacing |
+| `--density-row` | 32px | 40px | 48px | Minimum row height utility |
+| `--density-gap` | 8px | 16px | 24px | Related control groups |
+
+Density is a user preference in Settings → Appearance. It must not reorder
+navigation, hide content, or change which actions exist.
+
 ## Controls
 
 - Button/input/select height: 36px default, 32px small, 40px large.

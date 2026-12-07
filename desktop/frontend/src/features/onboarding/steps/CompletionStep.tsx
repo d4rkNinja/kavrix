@@ -1,8 +1,14 @@
 import { useState } from "react"
-import { CircleCheck, LoaderCircle, ShieldCheck, TriangleAlert } from "lucide-react"
+import {
+  CircleCheck,
+  FolderKanban,
+  KeyRound,
+  LoaderCircle,
+  TriangleAlert,
+} from "lucide-react"
 
+import { DetailItem, DetailList } from "@/components/layout/section"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IncompleteInspectionAction } from "../components/IncompleteInspectionAction"
 import type { OnboardingInitializationResult } from "../contracts"
@@ -17,10 +23,12 @@ export function CompletionStep({
   result,
   draft,
   service,
+  onOpenWorkspace,
 }: {
   result: OnboardingInitializationResult | null
   draft: OnboardingDraft
   service: OnboardingService
+  onOpenWorkspace: (destination: "credentials" | "projects") => void
 }) {
   const [actionPending, setActionPending] = useState<"status" | null>(null)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
@@ -40,107 +48,112 @@ export function CompletionStep({
     }
   }
 
+  const verifications = result
+    ? [
+        ["Owner key authenticated", result.verification.keyFileAuthenticated],
+        ["Datastore readback authenticated", result.verification.datastoreReadbackAuthenticated],
+        ["Recovery kit authenticated", result.verification.recoveryKitAuthenticated],
+        ["Profile selected", result.verification.profileSelected],
+      ] as const
+    : []
+
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-          <CircleCheck className="size-5" aria-hidden="true" />
-        </div>
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold tracking-tight">Setup result</h2>
-          <p className="text-sm leading-6 text-muted-foreground">
-            Setup is complete only when the backend verifies the owner key,
-            encrypted database, recovery kit, and profile selection. Nothing
-            beyond that evidence is claimed.
-          </p>
-        </div>
-      </div>
-
       {result === null ? (
         <Alert>
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>No verified setup result</AlertTitle>
           <AlertDescription>
-            The backend did not return a verified initialization result, so
-            setup is not complete. This window never fabricates completion —
-            repeat the steps with the backend connected to finish setup.
+            The engine did not return a verified initialization result, so setup
+            is not complete. This window never fabricates completion. Repeat the
+            steps with the engine connected to finish setup.
           </AlertDescription>
         </Alert>
       ) : (
-        <section className="rounded-lg border border-dashed p-4" aria-label="Verified initialization result">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">Verified initialization</Badge>
-            <Badge variant="outline">{result.storageType}</Badge>
+        <section aria-label="Verified initialization result" className="flex flex-col gap-4 border-b pb-5">
+          <div className="flex items-start gap-3">
+            <CircleCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold tracking-tight">
+                Vault initialized
+              </h2>
+              <p className="mt-1 text-sm leading-5 text-muted-foreground">
+                The engine verified every protected artifact before reporting
+                this {result.storageType === "local" ? "local" : "MongoDB"} result.
+              </p>
+            </div>
           </div>
-          <dl className="mt-4 grid gap-3 text-sm md:grid-cols-2">
-            <div>
-              <dt className="text-muted-foreground">Profile</dt>
-              <dd className="font-medium break-words">{sanitizeDisplayText(result.profileId)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">Vault ID</dt>
-              <dd className="font-medium break-words">{sanitizeDisplayText(result.vaultId)}</dd>
-            </div>
-            <div className="md:col-span-2">
-              <dt className="text-muted-foreground">Storage location</dt>
-              <dd className="font-medium break-words">{sanitizeDisplayText(result.storageLocation)}</dd>
-            </div>
-            <div className="md:col-span-2">
-              <dt className="text-muted-foreground">Recovery kit</dt>
-              <dd className="font-medium break-words">{sanitizeDisplayText(result.recoveryFile)}</dd>
-            </div>
-          </dl>
-          <ul className="mt-4 grid gap-2 text-sm md:grid-cols-2">
-            {[
-              ["Owner key authenticated", result.verification.keyFileAuthenticated],
-              ["Datastore readback authenticated", result.verification.datastoreReadbackAuthenticated],
-              ["Recovery kit authenticated", result.verification.recoveryKitAuthenticated],
-              ["Profile selected", result.verification.profileSelected],
-            ].map(([label, verified]) => (
-              <li key={String(label)} className="flex items-center gap-2">
+
+          <ul className="grid gap-2 border-y py-4 sm:grid-cols-2">
+            {verifications.map(([label, verified]) => (
+              <li key={label} className="flex items-center gap-2 text-sm">
                 {verified ? (
-                  <CircleCheck className="size-4 text-primary" aria-hidden="true" />
+                  <CircleCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
                 ) : (
-                  <TriangleAlert className="size-4 text-muted-foreground" aria-hidden="true" />
+                  <TriangleAlert className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 )}
-                {label}: {verified ? "verified" : "not verified"}
+                <span className={verified ? undefined : "text-muted-foreground"}>
+                  {label}: {verified ? "verified" : "not verified"}
+                </span>
               </li>
             ))}
           </ul>
+
+          <DetailList columns={2}>
+            <DetailItem mono label="Profile" value={sanitizeDisplayText(result.profileId)} />
+            <DetailItem mono label="Vault ID" value={sanitizeDisplayText(result.vaultId)} />
+            <DetailItem mono className="md:col-span-2" label="Storage location" value={sanitizeDisplayText(result.storageLocation)} />
+            <DetailItem mono className="md:col-span-2" label="Recovery kit" value={sanitizeDisplayText(result.recoveryFile)} />
+          </DetailList>
         </section>
       )}
 
-      <section className="rounded-lg border border-dashed p-4" aria-label="Finishing up">
-        <h3 className="flex items-center gap-2 text-sm font-medium">
-          <ShieldCheck className="size-4" aria-hidden="true" />
-          Finishing up
-        </h3>
+      {result !== null ? (
+        <section className="flex flex-col gap-3" aria-label="Open a workspace">
+          <p className="text-sm leading-5 text-muted-foreground">
+            Unlock the vault once, then land in the workspace you choose.
+            Both options open the same initialized vault.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button type="button" onClick={() => onOpenWorkspace("credentials")}>
+              <KeyRound aria-hidden="true" />
+              Open Credentials
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenWorkspace("projects")}
+            >
+              <FolderKanban aria-hidden="true" />
+              Open Projects
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      <section className="flex flex-col gap-3 border-t pt-5" aria-label="Finishing up">
+        <h2 className="text-base font-semibold">Finishing up</h2>
         {result !== null ? (
-          <ul className="mt-3 list-inside list-disc space-y-2 text-sm leading-6 text-muted-foreground">
+          <ul className="list-inside list-disc space-y-2 text-sm leading-6 text-muted-foreground">
             <li>
               Move the recovery kit to separate secure storage and keep its
               passphrase independent. Together they are the only way back into
               your data if the master passphrase is lost.
             </li>
             <li>
-              You can close this window when you are done — your passphrases
-              were cleared from the form after initialization, and the encrypted
+              You can close this window when you are done. Your passphrases were
+              cleared from the form after initialization, and the encrypted
               files do not depend on this window staying open.
-            </li>
-            <li>
-              Continue in the vault workspace: unlock with your master
-              passphrase to manage credentials, projects, and secure notes. The
-              verified installation above is the complete setup result.
             </li>
           </ul>
         ) : (
-          <p className="mt-3 text-sm leading-6 text-muted-foreground">
-            There is nothing to finish because the backend did not verify an
+          <p className="text-sm leading-6 text-muted-foreground">
+            There is nothing to finish because the engine did not verify an
             initialization. No completion, encryption, or storage success is
             implied by reaching this screen.
           </p>
         )}
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <Button
             type="button"
             variant="outline"
@@ -155,15 +168,13 @@ export function CompletionStep({
             Re-check installation status
           </Button>
           <p className="text-xs leading-5 text-muted-foreground">
-            Asks the backend to report the current installation state again; it
+            Asks the engine to report the current installation state again; it
             does not change anything.
           </p>
         </div>
-        <div className="mt-4">
-          <IncompleteInspectionAction draft={draft} service={service} />
-        </div>
+        <IncompleteInspectionAction draft={draft} service={service} />
         {actionMessage ? (
-          <p className="mt-3 text-sm text-muted-foreground" role="status">
+          <p className="text-sm text-muted-foreground" role="status">
             {actionMessage}
           </p>
         ) : null}

@@ -1275,6 +1275,8 @@ pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
         super::project::usage_stats,
         super::project::usage_get_execution,
         super::project::usage_trace,
+        super::project::analytics_credentials_dashboard,
+        super::project::analytics_projects_dashboard,
         super::project::execution_run,
     ]
 }

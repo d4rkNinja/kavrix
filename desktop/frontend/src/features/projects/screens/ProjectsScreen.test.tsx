@@ -85,9 +85,22 @@ function makeService(overrides: Partial<ProjectsService> = {}): ProjectsService 
 
 const credentialService = {} as CredentialService
 
+function renderProjects(service: ProjectsService, projects: ProjectSummary[] = [project]) {
+  return render(
+    <ProjectsScreen
+      service={service}
+      credentialService={credentialService}
+      projects={projects}
+      onProjectsChanged={vi.fn()}
+      selectedProject="Backend"
+      onSelectProject={vi.fn()}
+    />,
+  )
+}
+
 describe("projects workspace screen", () => {
   it("loads the selected project, default environment, variables and broken-reference status", async () => {
-    render(<ProjectsScreen service={makeService()} credentialService={credentialService} />)
+    renderProjects(makeService())
     expect(await screen.findByText("API_TOKEN")).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "Backend" })).toBeInTheDocument()
     expect(screen.getByRole("tab", { name: /dev/ })).toHaveAttribute("aria-selected", "true")
@@ -97,28 +110,26 @@ describe("projects workspace screen", () => {
     expect(screen.queryByText(/secret-canary/)).not.toBeInTheDocument()
   })
 
-  it("renders the saved project icon and color beside the name in the sidebar and header", async () => {
+  it("renders the saved project icon and color beside the project name", async () => {
     const marked: ProjectSummary = { ...project, icon: "server", color: "#2563eb" }
-    render(
-      <ProjectsScreen
-        service={makeService({
-          listProjects: vi.fn(async () => [marked]),
-          getProject: vi.fn(async () => ({ project: marked, environments: [dev, prod] })),
-        })}
-        credentialService={credentialService}
-      />,
+    renderProjects(
+      makeService({
+        getProject: vi.fn(async () => ({ project: marked, environments: [dev, prod] })),
+      }),
+      [marked],
     )
     await screen.findByText("API_TOKEN")
 
-    // One mark in the sidebar row, one in the selected project header.
-    expect(screen.getAllByText("server")).toHaveLength(2)
-    expect(screen.getAllByTitle("#2563eb")).toHaveLength(2)
+    // The duplicate project sidebar is gone: one identity mark remains in the
+    // selected project header.
+    expect(screen.getAllByText("server")).toHaveLength(1)
+    expect(screen.getAllByTitle("#2563eb")).toHaveLength(1)
   })
 
   it("switches environments from the backend tab list", async () => {
     const service = makeService()
     const user = userEvent.setup()
-    render(<ProjectsScreen service={service} credentialService={credentialService} />)
+    renderProjects(service)
     await screen.findByText("API_TOKEN")
     await user.click(screen.getByRole("tab", { name: /prod/ }))
     await waitFor(() => expect(service.getEnvironment).toHaveBeenCalledWith("Backend", "prod"))
@@ -127,7 +138,7 @@ describe("projects workspace screen", () => {
 
   it("filters the variable table by search and clears an empty result", async () => {
     const user = userEvent.setup()
-    render(<ProjectsScreen service={makeService()} credentialService={credentialService} />)
+    renderProjects(makeService())
     await screen.findByText("API_TOKEN")
     await user.type(screen.getByRole("textbox", { name: "Search variables" }), "missing")
     expect(screen.queryByText("API_TOKEN")).not.toBeInTheDocument()
@@ -138,7 +149,7 @@ describe("projects workspace screen", () => {
 
   it("asks before discarding a dirty variable editor", async () => {
     const user = userEvent.setup()
-    render(<ProjectsScreen service={makeService()} credentialService={credentialService} />)
+    renderProjects(makeService())
     await screen.findByText("API_TOKEN")
     await user.click(screen.getByRole("button", { name: "Variable" }))
     const dialog = await screen.findByRole("dialog", { name: "Add environment variable" })
@@ -151,7 +162,7 @@ describe("projects workspace screen", () => {
 
   it("opens the reusable variable editor from the table", async () => {
     const user = userEvent.setup()
-    render(<ProjectsScreen service={makeService()} credentialService={credentialService} />)
+    renderProjects(makeService())
     await screen.findByText("API_TOKEN")
     await user.click(screen.getByRole("button", { name: "Variable" }))
     expect(await screen.findByRole("dialog", { name: "Add environment variable" })).toBeInTheDocument()
@@ -160,11 +171,8 @@ describe("projects workspace screen", () => {
   })
 
   it("reports backend failures instead of showing fabricated rows", async () => {
-    render(
-      <ProjectsScreen
-        service={makeService({ listProjects: vi.fn(async () => { throw new Error("backend offline") }) })}
-        credentialService={credentialService}
-      />,
+    renderProjects(
+      makeService({ getProject: vi.fn(async () => { throw new Error("backend offline") }) }),
     )
     expect(await screen.findByText("backend offline")).toBeInTheDocument()
     expect(screen.queryByText("API_TOKEN")).not.toBeInTheDocument()

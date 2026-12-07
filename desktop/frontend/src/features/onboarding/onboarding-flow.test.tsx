@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { OnboardingScreen } from "./screens/OnboardingScreen"
 import type { OnboardingInitializationResult } from "./contracts"
+import { AppearanceProvider } from "@/features/appearance/provider"
 import {
   completedInitializationResult,
   createMockOnboardingService,
@@ -15,7 +16,11 @@ const RECOVERY_SECRET = "recovery-secret-sentinel-b41c"
 
 function renderOnboarding(service: MockOnboardingService) {
   const user = userEvent.setup()
-  render(<OnboardingScreen service={service} />)
+  render(
+    <AppearanceProvider>
+      <OnboardingScreen service={service} />
+    </AppearanceProvider>,
+  )
   return { user }
 }
 
@@ -84,8 +89,8 @@ async function completeRecoveryStep(user: ReturnType<typeof userEvent.setup>) {
       name: /I understand that recovery material/i,
     }),
   )
-  await user.click(screen.getByRole("button", { name: "Continue" }))
-  await screen.findByText("Review the sanitized plan")
+  await user.click(screen.getByRole("button", { name: "Configure recovery" }))
+  await screen.findByText("Review your configuration")
 }
 
 async function reachReview(
@@ -107,24 +112,26 @@ describe("onboarding flow", () => {
 
     await begin(user)
     const completionStep = screen.getByRole("button", { name: /^Completion/ })
-    expect(completionStep).toBeDisabled()
+    expect(completionStep).toHaveAttribute("aria-disabled", "true")
     await user.click(completionStep)
     expect((await pathInput(user, "Encrypted container file"))).toBeInTheDocument()
 
     const storageStep = screen.getByRole("button", { name: /^Storage/ })
-    storageStep.focus()
+    const welcomeStep = screen.getByRole("button", { name: /^Welcome/ })
+    welcomeStep.focus()
     await user.keyboard("{ArrowRight}")
-    expect(screen.getByRole("button", { name: /^Welcome/ })).toHaveFocus()
+    expect(storageStep).toHaveFocus()
     expect(screen.getByRole("button", { name: /^Security/ })).not.toHaveFocus()
+    // The current step is the last reachable one, so the edge clamps instead of wrapping.
     await user.keyboard("{ArrowRight}")
-    expect(screen.getByRole("button", { name: /^Storage/ })).toHaveFocus()
+    expect(storageStep).toHaveFocus()
     await user.keyboard("{Home}")
-    expect(screen.getByRole("button", { name: /^Welcome/ })).toHaveFocus()
+    expect(welcomeStep).toHaveFocus()
     await user.keyboard("{End}")
-    expect(screen.getByRole("button", { name: /^Storage/ })).toHaveFocus()
+    expect(storageStep).toHaveFocus()
 
     await completeStorageStep(user)
-    expect(screen.getByRole("button", { name: /^Vault/ })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Vault/ })).toHaveAttribute("aria-disabled", "true")
 
     await completeSecurityStep(user)
     await user.click(screen.getByRole("button", { name: "Back" }))
@@ -137,10 +144,10 @@ describe("onboarding flow", () => {
     await user.clear(storageInput)
     await user.type(storageInput, "/tmp/kavrix/changed-container.kvx")
 
-    expect(screen.getByRole("button", { name: /^Security/ })).toBeDisabled()
-    expect(screen.getByRole("button", { name: /^Vault/ })).toBeDisabled()
-    expect(screen.getByRole("button", { name: /^Recovery/ })).toBeDisabled()
-    expect(screen.getByRole("button", { name: /^Review/ })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Security/ })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("button", { name: /^Vault/ })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("button", { name: /^Recovery/ })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("button", { name: /^Review/ })).toHaveAttribute("aria-disabled", "true")
   })
 
   it("maps authoritative validation feedback to the owning field and blocks advancement", async () => {
@@ -224,7 +231,7 @@ describe("onboarding flow", () => {
     await screen.findByText("Backend validated the setup plan")
 
     const initializeButton = screen.getByRole("button", {
-      name: "Initialize encrypted vault",
+      name: "Create vault",
     })
     await user.click(initializeButton)
     await waitFor(() => expect(service.initialize).toHaveBeenCalledTimes(1))
@@ -235,7 +242,7 @@ describe("onboarding flow", () => {
       await screen.findByTestId("initialization-overlay"),
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole("button", { name: "Initialize encrypted vault" }),
+      screen.queryByRole("button", { name: "Create vault" }),
     ).not.toBeInTheDocument()
 
     const operationId = service.initializeRequests[0]?.operationId
@@ -258,7 +265,7 @@ describe("onboarding flow", () => {
     expect(await screen.findByText("Creating vault")).toBeInTheDocument()
 
     resolution.current?.(completedInitializationResult)
-    expect(await screen.findByText("Verified initialization")).toBeInTheDocument()
+    expect(await screen.findByText("Vault initialized")).toBeInTheDocument()
     expect(screen.getByText("Owner key authenticated: verified")).toBeInTheDocument()
 
     expect(service.initializeRequests).toHaveLength(1)
@@ -309,13 +316,12 @@ describe("onboarding flow", () => {
 
     const reviewStep = screen.getByRole("button", { name: /^Review/ })
     expect(reviewStep).toHaveAttribute("aria-current", "step")
-    expect(reviewStep.className).toContain("motion-reduce:transition-none")
     expect(
       document.querySelector('[class*="motion-reduce:animate-none"]'),
     ).not.toBeNull()
 
     await user.click(
-      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+      screen.getByRole("button", { name: "Create vault" }),
     )
     await waitFor(() => expect(service.initialize).toHaveBeenCalledTimes(1))
 
@@ -323,17 +329,23 @@ describe("onboarding flow", () => {
       name: "Onboarding progress",
     })
     for (const button of stepper.querySelectorAll("button")) {
-      expect(button).toBeDisabled()
+      expect(button).toHaveAttribute("aria-disabled", "true")
     }
 
     resolution.current?.(completedInitializationResult)
-    expect(await screen.findByText("Verified initialization")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: /^Completion/ })).toBeEnabled()
+    expect(await screen.findByText("Vault initialized")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^Completion/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
     expect(screen.getByRole("button", { name: /^Completion/ })).toHaveAttribute(
       "aria-current",
       "step",
     )
-    expect(screen.getByRole("button", { name: /^Welcome/ })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Welcome/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
   })
 
   it("requests backend cancellation without assuming cancellation until the authoritative initialization outcome", async () => {
@@ -354,7 +366,7 @@ describe("onboarding flow", () => {
     await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
     await screen.findByText("Backend validated the setup plan")
     await user.click(
-      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+      screen.getByRole("button", { name: "Create vault" }),
     )
 
     const cancelButton = await screen.findByRole("button", {
@@ -384,7 +396,7 @@ describe("onboarding flow", () => {
     expect(
       screen.getByText(/final confirmed outcome/i),
     ).toBeInTheDocument()
-    expect(screen.queryByText("Verified initialization")).not.toBeInTheDocument()
+    expect(screen.queryByText("Vault initialized")).not.toBeInTheDocument()
     expect(document.body.innerHTML).not.toContain(MASTER_SECRET)
     expect(document.body.innerHTML).not.toContain(RECOVERY_SECRET)
     expect(window.localStorage.length).toBe(0)
@@ -444,10 +456,12 @@ describe("onboarding flow", () => {
     expect(
       await screen.findByText(/backend cannot check the setup plan right now/i),
     ).toBeInTheDocument()
+    // Without an authoritative backend validation there is no initialization
+    // action at all, so browser-only setup cannot be started.
     expect(
-      screen.getByRole("button", { name: "Initialize encrypted vault" }),
-    ).toBeDisabled()
-    expect(screen.queryByText("Verified initialization")).not.toBeInTheDocument()
+      screen.queryByRole("button", { name: "Create vault" }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText("Vault initialized")).not.toBeInTheDocument()
   })
 
   it("reflects the current step outcome in the stepper instead of masking it", async () => {
@@ -465,23 +479,30 @@ describe("onboarding flow", () => {
     }))
     const { user } = renderOnboarding(service)
 
-    const welcomeStep = screen.getByTestId("onboarding-step-welcome")
-    expect(welcomeStep).toHaveAttribute("aria-current", "step")
-    expect(welcomeStep).toHaveAttribute("data-status", "in-progress")
+    function stepItem(id: string): HTMLElement {
+      const item = document.querySelector<HTMLElement>(`[data-step-id="${id}"]`)
+      expect(item, `missing stepper item #${id}`).not.toBeNull()
+      return item as HTMLElement
+    }
+
+    expect(screen.getByRole("button", { name: /^Welcome/ })).toHaveAttribute(
+      "aria-current",
+      "step",
+    )
+    expect(stepItem("welcome")).toHaveAttribute("data-status", "in-progress")
 
     await begin(user)
-    const storageStep = screen.getByTestId("onboarding-step-storage")
-    expect(storageStep).toHaveAttribute("aria-current", "step")
-    expect(storageStep).toHaveAttribute("data-status", "in-progress")
-    expect(screen.getByTestId("onboarding-step-welcome")).not.toHaveAttribute(
+    expect(screen.getByRole("button", { name: /^Storage/ })).toHaveAttribute(
       "aria-current",
+      "step",
     )
+    expect(stepItem("storage")).toHaveAttribute("data-status", "in-progress")
+    expect(
+      screen.getByRole("button", { name: /^Welcome/ }),
+    ).not.toHaveAttribute("aria-current")
 
     await completeStorageStep(user)
-    expect(screen.getByTestId("onboarding-step-storage")).toHaveAttribute(
-      "data-status",
-      "complete",
-    )
+    expect(stepItem("storage")).toHaveAttribute("data-status", "complete")
 
     const keyFile = await pathInput(user, "Owner key file")
     await user.clear(keyFile)
@@ -496,38 +517,35 @@ describe("onboarding flow", () => {
       await screen.findByText("Master passphrase is too short."),
     ).toBeInTheDocument()
 
-    const securityStep = screen.getByTestId("onboarding-step-security")
-    expect(securityStep).toHaveAttribute("aria-current", "step")
-    expect(securityStep).toHaveAttribute("data-status", "invalid")
-    expect(securityStep).toHaveTextContent(/needs attention/i)
-    expect(securityStep).not.toHaveTextContent(/current/i)
-
-    await user.click(screen.getByRole("button", { name: "Back" }))
-    await pathInput(user, "Encrypted container file")
-    expect(screen.getByTestId("onboarding-step-security")).toHaveAttribute(
-      "data-status",
-      "invalid",
-    )
-    expect(screen.getByTestId("onboarding-step-security")).not.toHaveAttribute(
-      "aria-current",
-    )
-    expect(screen.getByTestId("onboarding-step-storage")).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /^Security/ })).toHaveAttribute(
       "aria-current",
       "step",
     )
-    expect(screen.getByTestId("onboarding-step-storage")).toHaveAttribute(
-      "data-status",
-      "complete",
+    expect(stepItem("security")).toHaveAttribute("data-status", "error")
+    expect(stepItem("security")).toHaveTextContent(/needs attention/i)
+    expect(stepItem("security")).not.toHaveTextContent(/current/i)
+
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    await pathInput(user, "Encrypted container file")
+    expect(stepItem("security")).toHaveAttribute("data-status", "error")
+    expect(
+      screen.getByRole("button", { name: /^Security/ }),
+    ).not.toHaveAttribute("aria-current")
+    expect(screen.getByRole("button", { name: /^Storage/ })).toHaveAttribute(
+      "aria-current",
+      "step",
     )
+    expect(stepItem("storage")).toHaveAttribute("data-status", "complete")
   })
 
   it("resolves every aria-describedby reference to a rendered element across all steps", async () => {
     const service = createMockOnboardingService()
     const { user } = renderOnboarding(service)
 
+    let resolvedReferences = 0
+
     function expectReferencesToResolve(): void {
       const described = document.querySelectorAll("[aria-describedby]")
-      expect(described.length).toBeGreaterThan(0)
       for (const element of described) {
         const tokens = (element.getAttribute("aria-describedby") ?? "")
           .split(/\s+/)
@@ -541,11 +559,12 @@ describe("onboarding flow", () => {
             document.getElementById(id),
             `#${element.id || element.tagName} references missing element #${id}`,
           ).not.toBeNull()
+          resolvedReferences += 1
         }
       }
     }
 
-    expectReferencesToResolve()
+    // The welcome step has no described controls; the sweep starts with the first form step.
     await begin(user)
     expectReferencesToResolve()
 
@@ -571,6 +590,8 @@ describe("onboarding flow", () => {
     expectReferencesToResolve()
     await completeRecoveryStep(user)
     expectReferencesToResolve()
+    // Not every step has described controls, but the sweep must have checked real references overall.
+    expect(resolvedReferences).toBeGreaterThan(0)
   })
 
   it("associates validation errors with their owning fields through stable conditional ids", async () => {
@@ -710,7 +731,7 @@ describe("onboarding flow", () => {
         name: /I understand that recovery material/i,
       }),
     )
-    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await user.click(screen.getByRole("button", { name: "Configure recovery" }))
 
     expect(
       await screen.findByText("The recovery kit destination is not safe."),
@@ -732,16 +753,16 @@ describe("onboarding flow", () => {
     await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
     await screen.findByText("Backend validated the setup plan")
     await user.click(
-      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+      screen.getByRole("button", { name: "Create vault" }),
     )
 
-    expect(await screen.findByText("Verified initialization")).toBeInTheDocument()
+    expect(await screen.findByText("Vault initialized")).toBeInTheDocument()
 
     expect(
       screen.queryByRole("button", { name: /continue to vault/i }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByText(/continue in the vault workspace/i),
+      screen.getByText(/unlock the vault once, then land in the workspace/i),
     ).toBeInTheDocument()
     expect(
       screen.getByText(/move the recovery kit to separate secure storage/i),
@@ -823,9 +844,9 @@ describe("onboarding flow", () => {
     await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
     await screen.findByText("Backend validated the setup plan")
     await user.click(
-      screen.getByRole("button", { name: "Initialize encrypted vault" }),
+      screen.getByRole("button", { name: "Create vault" }),
     )
-    await screen.findByText("Verified initialization")
+    await screen.findByText("Vault initialized")
     expect(document.body.textContent ?? "").not.toMatch(
       /KAV-ONB|KAV-CRED|ADR 0006|ADR 0007|Tauri|React\b|webview|\bIPC\b/,
     )

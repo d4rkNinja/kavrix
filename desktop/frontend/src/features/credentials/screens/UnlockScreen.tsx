@@ -1,15 +1,8 @@
 import { useState, type FormEvent } from "react"
-import { ChevronDown, Lock } from "lucide-react"
+import { ChevronDown } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import {
   Collapsible,
   CollapsibleContent,
@@ -18,6 +11,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
+import { LockMatrix } from "@/components/matrix/matrix"
 import type { CredentialAccessStatus } from "../contracts"
 import { CredentialServiceError, type CredentialService } from "../service"
 
@@ -67,22 +61,28 @@ export function UnlockScreen({
   }
 
   return (
-    <div className="flex min-h-svh items-center justify-center p-6">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Lock className="size-4" /> Unlock vault
-          </CardTitle>
-          <CardDescription>
-            {vaultId
-              ? "Enter the master passphrase to unlock the selected vault. Credential operations stay scoped to this vault until you lock or switch again."
-              : "Enter the master passphrase to unlock credential access for this session."}
-          </CardDescription>
-          {vaultId ? (
-            <p className="font-mono text-xs text-muted-foreground">vault: {vaultId}</p>
-          ) : null}
-        </CardHeader>
-        <CardContent>
+    <div className="h-full overflow-y-auto">
+      <div className="flex min-h-full items-center justify-center px-6 py-10">
+        <div className="w-full max-w-sm">
+          <header className="mb-6 space-y-2">
+            <div className="flex items-center gap-4" aria-hidden="true">
+              <LockMatrix />
+              <p className="font-display text-4xl leading-none font-medium tracking-wide uppercase">
+                Kavrix
+              </p>
+            </div>
+            <h1 className="text-xl font-semibold tracking-tight">Unlock vault</h1>
+            <p className="text-sm leading-5 text-muted-foreground">
+              {vaultId
+                ? "Enter the master passphrase for the selected vault. Access stays scoped to it until you lock or switch."
+                : "Enter the master passphrase to unlock credential access for this session."}
+            </p>
+            {vaultId ? (
+              <p className="font-technical pt-1 text-xs break-all text-muted-foreground">
+                {vaultId}
+              </p>
+            ) : null}
+          </header>
           <form onSubmit={submit} className="grid gap-4">
             <div className="grid gap-1.5">
               <Label htmlFor="unlock-passphrase">Master passphrase</Label>
@@ -100,7 +100,7 @@ export function UnlockScreen({
             <Collapsible open={showConnection} onOpenChange={setShowConnection}>
               <CollapsibleTrigger
                 type="button"
-                className="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+                className="flex w-full cursor-pointer items-center justify-between border-t py-3 text-left text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
               >
                 <span>Advanced: remote database connection</span>
                 <ChevronDown
@@ -161,8 +161,8 @@ export function UnlockScreen({
               </div>
             ) : null}
           </form>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   )
 }

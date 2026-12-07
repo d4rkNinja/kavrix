@@ -179,10 +179,10 @@ This root guide is the entry point, not the complete operating system. Before mo
 2. The applicable feature specification in `docs/features/`.
 3. The relevant contracts in `docs/contracts/`.
 4. The relevant migration/security/ADR documents.
-5. The applicable canonical skill in `.devin/skills/<skill-name>/SKILL.md`.
-6. The assigned canonical role and pipeline in `.devin/agents/`.
+5. The applicable canonical skill in `.factory/skills/<skill-name>/SKILL.md`.
+6. The assigned canonical role and pipeline in `.factory/droids/`.
 
-Feature implementation follows `.devin/agents/pipelines/feature-development.md`. Use the feature identifiers in `docs/product/feature-catalog.md` in tasks, tests, implementation notes, and documentation updates. Do not invent alternate architecture patterns, duplicate application services, bypass authorization to make tests pass, expose incomplete security functionality as working, or mark a feature verified without evidence.
+Feature implementation follows `.factory/pipelines/feature-development.md`. Use the feature identifiers in `docs/product/feature-catalog.md` in tasks, tests, implementation notes, and documentation updates. Do not invent alternate architecture patterns, duplicate application services, bypass authorization to make tests pass, expose incomplete security functionality as working, or mark a feature verified without evidence.
 
 ### Subagent delegation policy
 
@@ -206,6 +206,32 @@ color-only state. Review every touched screen against
 `docs/engineering/ui-review-checklist.md` and keep the audit inventory in
 `docs/engineering/ui-component-consolidation.md` current.
 
+Permanent presentation rules:
+
+- One primary heading per page. Headers state place and purpose, not
+  marketing; breadcrumbs and location text are not additional headings.
+- One surface level per region. Never nest cards inside cards or wrap every
+  field in its own bordered box; use spacing, dividers, and metadata lists.
+- No decorative gradients, glows, blur, pulsing dots, or emoji. Motion is
+  limited to a short, reduced-motion-aware transition that conveys a real
+  state change, and it never masks sensitive content.
+- No badge spam, fake metrics, sample charts, or placeholder values. Every
+  number, chart, and status traces to a service response.
+- No permanent execution or build panel. Command construction opens on intent
+  in a sheet or dialog, and exactly one editor is authoritative for a command.
+- Use the 4px spacing scale and centralized typography/color tokens. No raw
+  palette utilities, arbitrary pixel font sizes, or per-screen literal colors.
+- Controls are real: no dead buttons, fake counts, or interactions that only
+  appear to work.
+- Every list has honest loading, empty, filtered-empty, and error states. A
+  filtered-empty state offers to clear filters instead of claiming the vault
+  is empty.
+- Compact and collapsed navigation keeps every destination reachable (icons
+  with tooltips at minimum) and marks the current item with
+  `aria-current="page"`.
+- Technical identifiers and cryptographic detail are disclosed on request,
+  never in the primary view.
+
 ### Completion criteria additions
 
-A task is not complete until the relevant feature specification, operation/interface contract, compatibility matrix, feature status, validation evidence, and unresolved-decision register are updated where applicable. Use `.devin/agents/handoffs/task-handoff.md` for substantive handoffs.
+A task is not complete until the relevant feature specification, operation/interface contract, compatibility matrix, feature status, validation evidence, and unresolved-decision register are updated where applicable. Use `.factory/handoffs/task-handoff.md` for substantive handoffs.

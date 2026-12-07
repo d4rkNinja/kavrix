@@ -8,6 +8,11 @@
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
     "allow-onboarding-status",
     "allow-onboarding-defaults",
     "allow-onboarding-validate-storage",
@@ -110,6 +115,8 @@
     "allow-usage-stats",
     "allow-usage-get-execution",
     "allow-usage-trace",
+    "allow-analytics-credentials-dashboard",
+    "allow-analytics-projects-dashboard",
     "allow-execution-run"
   ]
 }

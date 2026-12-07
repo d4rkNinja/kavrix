@@ -11,6 +11,31 @@ Users need guided setup, diagnostics, safe repair, preferences, versioning, nati
 
 Legacy ships onboarding, storage setup, default-vault behavior, doctor/diagnostics/connectivity/permission/config checks, safe repair/dry-run previews, TUI theme/reduced-motion preferences, version, npm-only self-update, and partial shutdown cleanup. Rust has version output and scaffolding only for this family; the guided onboarding/default-vault capability itself is implemented under the dedicated `KAV-ONB-001` family (`docs/features/onboarding.md`) rather than under `KAV-SYS-001`, which remains a compatibility/index entry.
 
+## Desktop appearance preferences (KAV-SYS-004)
+
+Implemented in `desktop/frontend/src/features/appearance/`:
+
+- one versioned appearance configuration (theme, visual preset, accent, three
+  font layers, font size, density, motion) persisted in vault-independent
+  local storage; a corrupt record recovers field by field and an unversioned
+  record migrates forward;
+- an `AppearanceProvider` that applies the resolved theme, preset, accent,
+  fonts, size, density, and motion as `data-*` attributes, follows OS
+  light/dark changes, and defers to the OS reduced-motion preference;
+- a pre-paint script in `index.html` so a saved theme or font never flashes
+  the default on startup;
+- a persistent desktop titlebar light/dark toggle that reads the resolved
+  theme and writes an explicit light or dark preference through the same
+  versioned configuration; System remains available in Settings → Appearance;
+- Settings → Appearance with visual theme cards, preset and accent choices,
+  font selectors with a live preview, size/density/motion controls, a compact
+  demonstration preview, and a reset that leaves vault data untouched;
+- locally bundled Fontsource families (Doto, Pixelify Sans, Geist Sans,
+  Inter, IBM Plex Sans, JetBrains Mono, Geist Mono, IBM Plex Mono); no CDN.
+
+Deferred: TUI preference parity, user-defined themes, and OS high-contrast
+mode beyond the existing system theme and reduced-motion signals.
+
 ## Proposed improvements
 
 - Native distribution/update design replacing npm assumptions.

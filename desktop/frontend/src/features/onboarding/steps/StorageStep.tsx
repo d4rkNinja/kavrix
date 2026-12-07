@@ -21,6 +21,7 @@ import { describedBy } from "@/lib/utils"
 import { ArtifactPathField } from "../components/ArtifactPathField"
 import { SecretInput } from "../components/SecretInput"
 import { StorageSelector } from "../components/StorageSelector"
+import { StepValidationFeedback } from "../components/StepValidationFeedback"
 
 const STORAGE_FIELDS = [
   "storage.dataFile",
@@ -77,15 +78,6 @@ export function StorageStep({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="space-y-2">
-        <h2 className="text-xl font-semibold tracking-tight">Choose encrypted storage</h2>
-        <p className="text-sm leading-6 text-muted-foreground">
-          Local storage on this device is the recommended default. MongoDB is
-          available as advanced zero-knowledge storage and never receives
-          readable vault data.
-        </p>
-      </div>
-
       <StorageSelector
         value={draft.storageType}
         disabled={disabled}
@@ -107,18 +99,16 @@ export function StorageStep({
         />
       ) : (
         <div className="flex flex-col gap-5 border-t pt-5">
-          <div className="flex items-start gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
-              <Database className="size-4" aria-hidden="true" />
-            </div>
-            <div>
-              <h3 className="text-sm font-medium">MongoDB zero-knowledge settings</h3>
-              <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                Database and collection names are non-secret configuration. The
-                connection URI is a secret used only to validate, test, and
-                initialize your storage — it is never saved.
-              </p>
-            </div>
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-semibold">
+              <Database className="size-4 text-muted-foreground" aria-hidden="true" />
+              MongoDB settings
+            </h3>
+            <p className="mt-1 text-sm leading-5 text-muted-foreground">
+              Database and collection names are non-secret configuration. The
+              connection URI is used only to validate, test, and initialize
+              storage; it is never saved.
+            </p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">
@@ -200,7 +190,7 @@ export function StorageStep({
             description="Never written to the profile configuration, browser storage, logs, progress events, or the review summary."
           />
 
-          <div className="flex items-start gap-3 rounded-lg border border-dashed p-3">
+          <div className="flex items-start gap-3 border-t pt-4">
             <Checkbox
               id="mongo-allow-insecure"
               checked={draft.mongoAllowInsecureTransport}
@@ -259,7 +249,7 @@ export function StorageStep({
                     ? "text-sm text-destructive"
                     : "text-sm text-muted-foreground"
                 }
-                role="status"
+                role={connectionCheck.status === "failed" ? "alert" : "status"}
               >
                 {connectionCheck.message}
               </p>
@@ -273,22 +263,12 @@ export function StorageStep({
         </div>
       )}
 
-      {validation.message ? (
-        <Alert variant={validation.status === "invalid" ? "destructive" : "default"}>
-          <TriangleAlert aria-hidden="true" />
-          <AlertTitle>
-            {validation.authoritative ? "Validation feedback" : "Preliminary form feedback"}
-          </AlertTitle>
-          <AlertDescription>{validation.message}</AlertDescription>
-        </Alert>
-      ) : null}
-      {remainingIssues.length > 0 ? (
-        <ul className="list-inside list-disc text-sm text-destructive" role="alert">
-          {remainingIssues.map((issue) => (
-            <li key={`${issue.field}:${issue.code}`}>{issue.message}</li>
-          ))}
-        </ul>
-      ) : null}
+      <StepValidationFeedback
+        message={validation.message}
+        authoritative={validation.authoritative}
+        status={validation.status}
+        issues={remainingIssues}
+      />
     </div>
   )
 }

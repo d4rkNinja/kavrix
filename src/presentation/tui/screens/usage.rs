@@ -60,10 +60,6 @@ fn render_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
     let mut lines = vec![
         Line::from(tabs),
         Line::from(Span::styled(usage.filter_line(), dim)),
-        Line::from(Span::styled(
-            theme.glyphs().rule.repeat(usize::from(inner.width)),
-            dim,
-        )),
     ];
 
     let height = usize::from(inner.height).saturating_sub(lines.len());
@@ -199,10 +195,6 @@ fn render_detail(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) 
         )));
         lines.push(Line::from(""));
     }
-    lines.push(Line::from(Span::styled(
-        "Enter opens the selected record · p/e/s filter · c clear · R refresh · 4 or Esc leaves this view.",
-        theme.hint(),
-    )));
     lines.push(Line::from(Span::styled(
         "Usage metadata is secret-free: no captured output, variable values, or credentials are stored here.",
         theme.hint(),
