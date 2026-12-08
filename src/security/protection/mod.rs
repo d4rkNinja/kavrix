@@ -109,11 +109,18 @@ impl PathOccupant {
 /// errors, never silent passes.
 pub trait ProtectedFileSystemPort: Send + Sync {
     /// Validates that `path` is a safe destination for creating a new
-    /// protected file: the parent directory chain resolves to a real
-    /// directory the owner can write exclusively (no group/other write on
-    /// POSIX), and the basename is valid on this platform. Does not require
-    /// the target itself to be vacant; use [`ProtectedFileSystemPort::inspect_path`]
-    /// for occupancy decisions.
+    /// protected file: the parent directory chain resolves to a real,
+    /// non-link directory and the basename is valid on this platform.
+    ///
+    /// The parent directory is deliberately NOT required to be owner-only.
+    /// Secrecy is enforced at the file object: the created file always
+    /// carries its own owner-only DACL/mode, is published through a
+    /// create-new staging object, and is revalidated after publication, so
+    /// broad parent permissions cannot expose protected plaintext. Write
+    /// access is proven by the publication itself.
+    ///
+    /// Does not require the target itself to be vacant; use
+    /// [`ProtectedFileSystemPort::inspect_path`] for occupancy decisions.
     ///
     /// # Errors
     /// Returns [`ProtectionError`] with kind `InvalidPath` or `Unsafe`.
@@ -167,9 +174,15 @@ pub trait ProtectedFileSystemPort: Send + Sync {
         maximum_bytes: u64,
     ) -> Result<Vec<u8>, ProtectionError>;
 
-    /// Ensures a directory exists with owner-only permissions, creating and
-    /// hardening it when necessary. Existing directories are verified, not
-    /// silently trusted: foreign ownership or group/other write access fails.
+    /// Ensures a directory exists, creating it with owner-only permissions
+    /// (0700 on POSIX, hardened DACL on Windows) when absent.
+    ///
+    /// A pre-existing directory is accepted as-is when it is a real,
+    /// non-link directory; it is NOT required to be owner-only itself,
+    /// because protected files created inside carry their own owner-only
+    /// DACL/mode and are independently validated on every read. This keeps
+    /// user-chosen folders (home subdirectories, shared drives, arbitrary
+    /// drive roots) usable while preserving file-level secrecy.
     ///
     /// # Errors
     /// Returns [`ProtectionError`] when the directory cannot be safely used.

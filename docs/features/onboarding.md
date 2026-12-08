@@ -55,6 +55,16 @@ Validation covers profile IDs, vault names, passphrases and confirmations, indep
 
 Initialization requires permission to create owner-only protected files/directories and to write the non-secret profile registry. It does not require broad shell or unrestricted filesystem access.
 
+Parent/destination directory permissions are intentionally not a gate: a
+user-chosen folder may be a drive root (`D:\kavrix`), a home subdirectory, or
+a shared/writable directory. The engine creates every protected file
+(vault container, owner key, recovery kit, anchors, registry) with its own
+owner-only DACL (Windows) or mode 0600 (macOS/Linux), publishes it through a
+create-new staging object, and revalidates it after publication, so the file
+objects themselves — not the parent directory — are the secrecy boundary.
+Existing directories are accepted as real non-link directories; only
+directories Kavrix itself creates are owner-only from creation.
+
 ## CLI, TUI, and desktop interactions
 
 - **CLI** — `kavrix init` owns guided terminal onboarding and explicit non-interactive JSON/stdin-frame onboarding. It maps arguments/frames into typed service requests and renders sanitized human or JSON output only.

@@ -68,15 +68,35 @@ fn run_icacls(args: &[&str]) -> Result<Vec<u8>, String> {
 /// Reads the raw SDDL of `path` through `icacls <path> /save <temp>`, then
 /// deletes the temp file. The save file is UTF-16 with a short header; only
 /// the `D:...` DACL line is returned.
+///
+/// The export target is a unique sibling derived from the path's *file name*
+/// (not `with_extension`, which would collide for sibling files sharing a
+/// stem) and is removed unconditionally afterwards.
 fn read_dacl_sddl(path: &Path) -> Result<String, String> {
     let path_str = path.to_str().ok_or("path is not valid Unicode")?;
-    let staging = path.with_extension("kavrix-acl-tmp");
+    let parent = path.parent().ok_or("ACL path has no parent directory")?;
+    let name = path
+        .file_name()
+        .ok_or("ACL path has no file name")?
+        .to_string_lossy();
+    let unique = format!(
+        ".{name}.kavrix-acl-{}-{}.tmp",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    );
+    let staging = parent.join(unique);
     let staging_str = staging
         .to_str()
         .ok_or("staging path is not valid Unicode")?;
-    run_icacls(&[path_str, "/save", staging_str])?;
-    let bytes = std::fs::read(&staging).map_err(|e| format!("reading ACL export: {}", e.kind()));
     let _ = std::fs::remove_file(&staging);
+    let result = run_icacls(&[path_str, "/save", staging_str]).map(|_| ());
+    let bytes = result.and_then(|()| {
+        let read = std::fs::read(&staging).map_err(|e| format!("reading ACL export: {}", e.kind()));
+        let _ = std::fs::remove_file(&staging);
+        read
+    });
     let bytes = bytes?;
     // `icacls /save` writes UTF-16LE. Decode manually to avoid a new
     // encoding dependency; a malformed export fails closed.
@@ -158,7 +178,16 @@ pub(crate) fn is_owner_only_dacl(dacl: &str, sid: &str) -> bool {
     if fields.len() != 6 {
         return false;
     }
-    fields[0] == "A" && fields[2].eq_ignore_ascii_case("FA") && fields[5].eq_ignore_ascii_case(sid)
+    // Reject inherited (ID/IH), object/callback, and audit ACEs: only an
+    // explicit, simple allow ACE with full access and no GUID scopes or
+    // inheritance flags is the owner-only shape. Empty flags and empty GUID
+    // fields are required so a crafted SDDL cannot smuggle rights.
+    fields[0] == "A"
+        && fields[1].is_empty()
+        && fields[2].eq_ignore_ascii_case("FA")
+        && fields[3].is_empty()
+        && fields[4].is_empty()
+        && fields[5].eq_ignore_ascii_case(sid)
 }
 
 /// Whether `path` is owner-only protected right now. Any I/O, parse, or
@@ -290,9 +319,13 @@ pub(crate) fn pid_is_alive(pid: u32) -> bool {
         return true;
     }
     let text = String::from_utf8_lossy(&output.stdout);
+    let pid_text = pid.to_string();
     text.lines().any(|line| {
         let line = line.trim();
-        !line.is_empty() && line.contains(&pid.to_string())
+        // CSV row: "Image Name","PID","Session Name","Session#","Mem Usage".
+        line.split(',')
+            .nth(1)
+            .is_some_and(|field| field.trim().trim_matches('"') == pid_text)
     })
 }
 

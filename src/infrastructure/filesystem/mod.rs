@@ -256,6 +256,20 @@ impl LocalProtectedFileSystem {
         Ok((canonical_parent.join(name), canonical_parent))
     }
 
+    /// Validates a directory that will receive protected files.
+    ///
+    /// The security boundary is the *file object*, not the parent directory:
+    /// every protected file is created with its own owner-only DACL (Windows)
+    /// or mode 0600 (POSIX), is published through a create-new staging object,
+    /// and is revalidated after publication. A parent directory that is not
+    /// itself owner-only (for example `D:\kavrix`, a home folder, or a shared
+    /// workspace) therefore still produces owner-only protected files.
+    ///
+    /// The only hard requirements here are that the directory is real
+    /// (not a symlink or reparse point) and that it is a directory. Write
+    /// access is proven by actually creating the staged file, which surfaces
+    /// a precise I/O error, and broad directory permissions cannot expose
+    /// plaintext because the published file never inherits them.
     fn validate_write_directory(directory: &Path) -> Result<(), ProtectionError> {
         #[cfg(windows)]
         {
@@ -268,9 +282,6 @@ impl LocalProtectedFileSystem {
                 || crate::infrastructure::windows_acl::is_reparse_point(&metadata)
             {
                 return Err(unsafe_err("write directory is a link"));
-            }
-            if !crate::infrastructure::windows_acl::is_owner_only(directory) {
-                return Err(unsafe_err("write directory is not owner-only protected"));
             }
             Ok(())
         }
@@ -288,22 +299,8 @@ impl LocalProtectedFileSystem {
             if !metadata.is_dir() {
                 return Err(invalid_path("parent is not a directory"));
             }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt as _;
-                if metadata.file_type().is_symlink() {
-                    return Err(unsafe_err("write directory is a symlink"));
-                }
-                // SAFETY-free FFI: geteuid is a bare syscall wrapper in libc.
-                let owner = rustix::process::geteuid().as_raw();
-                if metadata.uid() != owner {
-                    return Err(unsafe_err(
-                        "write directory is not owned by the current user",
-                    ));
-                }
-                if metadata.mode() & 0o022 != 0 {
-                    return Err(unsafe_err("write directory is writable by group or others"));
-                }
+            if metadata.file_type().is_symlink() {
+                return Err(unsafe_err("write directory is a symlink"));
             }
             Ok(())
         }
@@ -759,27 +756,14 @@ impl ProtectedFileSystemPort for LocalProtectedFileSystem {
                             "configuration directory is not a real directory",
                         ));
                     }
-                    if !crate::infrastructure::windows_acl::is_owner_only(input) {
-                        return Err(unsafe_err(
-                            "configuration directory is not owner-only protected",
-                        ));
-                    }
                 }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt as _;
-                    let owner = rustix::process::geteuid().as_raw();
-                    if metadata.uid() != owner {
-                        return Err(unsafe_err(
-                            "configuration directory is not owned by the current user",
-                        ));
-                    }
-                    if metadata.mode() & 0o022 != 0 {
-                        return Err(unsafe_err(
-                            "configuration directory is writable by group or others",
-                        ));
-                    }
-                }
+                // A pre-existing directory may be shared or broadly readable
+                // (for example `D:\kavrix`, a home folder, or a workspace).
+                // It is accepted: the protected files it receives are created
+                // with their own owner-only DACL/mode and are validated after
+                // publication, so directory ACLs never decide file secrecy.
+                // Only directories this adapter creates are owner-only from
+                // creation (0700 on POSIX, hardened DACL on Windows).
                 return Ok(());
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -986,6 +970,64 @@ mod tests {
             let error = fs.read_owner_only_file(&protected, 100).unwrap_err();
             assert_eq!(error.kind(), ProtectionErrorKind::Unsafe);
         }
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn shared_directory_is_accepted_and_files_stay_owner_only() {
+        let dir = test_dir("shared-parent");
+        // Deliberately broaden the directory so it is NOT owner-only.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+        }
+        #[cfg(windows)]
+        {
+            // Grant Everyone full control and enable inheritance so the DACL
+            // is deliberately broad (the everyday `D:\kavrix` case).
+            let status = std::process::Command::new("icacls")
+                .arg(&dir)
+                .args(["/grant", "*S-1-1-0:(OI)(CI)F", "/inheritance:e"])
+                .status()
+                .expect("icacls");
+            assert!(status.success(), "broadening test dir DACL");
+        }
+        let fs = LocalProtectedFileSystem::new();
+        let target = ProtectedPathBuf::new(dir.join("vault.key")).expect("path");
+        // Validation must accept a non-owner-only parent directory.
+        fs.validate_new_file_destination(&target)
+            .expect("shared parent accepted");
+        // An existing broadly-permissioned directory is accepted as-is.
+        let directory = ProtectedPathBuf::new(&dir).expect("directory");
+        fs.ensure_owner_only_directory(&directory)
+            .expect("existing directory accepted");
+        // The protected file created inside is still strictly owner-only.
+        fs.create_owner_only_file(&target, b"secret")
+            .expect("create");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(target.as_path())
+                .expect("meta")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        #[cfg(windows)]
+        {
+            assert!(crate::infrastructure::windows_acl::is_owner_only(
+                target.as_path()
+            ));
+            assert_eq!(
+                crate::infrastructure::windows_acl::hard_link_count(target.as_path()),
+                Some(1)
+            );
+        }
+        assert_eq!(
+            fs.read_owner_only_file(&target, 100).expect("read"),
+            b"secret"
+        );
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 

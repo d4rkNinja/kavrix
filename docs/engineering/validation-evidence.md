@@ -646,3 +646,48 @@ rollback, interactive-installer copy review, release publication, production
 vault workflow, or cross-platform evidence exists. The verified entrypoint is
 only the local unsigned Windows build script above; it is not a release
 pipeline and does not make the artifact distributable.
+
+## 2026-12-08 storage destination validation correction snapshot
+
+Host: Windows 10.0.26300 development machine. Branch `main-rust`, uncommitted
+worktree. Synthetic data only.
+
+Change: user-reported onboarding blocker `write directory is not owner-only
+protected` for `D:/kavrix/test.vault`. The destination directory itself is no
+longer required to be owner-only. `validate_write_directory` now requires only
+a real, non-link directory; `ensure_owner_only_directory` accepts a pre-existing
+directory as-is and still creates new directories owner-only. The secrecy
+boundary is the protected file object: every artifact is created with its own
+owner-only DACL (Windows) or mode 0600 (POSIX), published through a create-new
+staging file, and revalidated after publication.
+
+Evidence:
+
+- `cargo test --locked --lib`: **418 passed, 0 failed, 1 ignored** (includes new
+  `shared_directory_is_accepted_and_files_stay_owner_only`: a directory
+  deliberately broadened to Everyone-full-control on Windows / mode 0777 on
+  POSIX is accepted, while files created inside are single-ACE owner-only and
+  remain strictly readable).
+- `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D
+  warnings`, `cargo build --locked --release`: **passed** (only the
+  pre-existing unused-`rustix` manifest warning).
+- `cargo test --locked`: **418 lib tests passed**; `tests/cli_blackbox.rs`
+  **17 passed, 2 failed**. Both failures
+  (`project_environment_execution_and_usage_round_trip_redacts_and_persists`,
+  `managed_execution_injects_environments_and_propagates_outcomes`) are
+  pre-existing Windows failures that invoke `/bin/sh` and were confirmed to
+  fail identically with the change reverted (baseline worktree), so they are
+  not introduced by this change.
+- Manual end-to-end through the release binary: initialized a full vault into
+  a directory whose DACL was broadened to `Everyone:(OI)(CI)(F)` (the reported
+  `D:\kavrix` scenario). Init completed with
+  `datastoreReadbackAuthenticated`, `keyFileAuthenticated`,
+  `recoveryKitAuthenticated`, `profileSelected` all true. `icacls` confirmed
+  `vault.db`, `vault.key`, and `recovery.kit` each carry exactly one ACE
+  (`<user>:(F)`) with inheritance removed, proving the broad parent DACL does
+  not propagate to protected files. Test artifacts were removed afterwards.
+- Boundary, documentation-consistency, and anti-slop scripts remain
+  **unrun** (no Python interpreter on this host); unverified, not passed.
+- No macOS/Linux native execution evidence is produced by this Windows-host
+  change; the POSIX path was changed symmetrically but is unverified on those
+  platforms.
