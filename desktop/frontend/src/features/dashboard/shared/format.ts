@@ -47,6 +47,25 @@ export function formatDay(value: string): string {
 }
 
 /**
+ * Human label for engine enum values (kebab-case, snake_case, or camelCase).
+ * Unknown values stay verbatim rather than being hidden or invented.
+ */
+export function humanizeEnum(value: string): string {
+  const spaced = value
+    .replace(/[-_]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .trim()
+  if (spaced.length === 0) return value
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+}
+
+/** Compact middle-truncated identifier for titles and dense rows. */
+export function shortId(value: string, head = 8, tail = 4): string {
+  if (value.length <= head + tail + 1) return value
+  return `${value.slice(0, head)}…${value.slice(-tail)}`
+}
+
+/**
  * Percentage change against the previous equal-length window.
  *
  * Returns null when there is no comparable earlier window or it recorded

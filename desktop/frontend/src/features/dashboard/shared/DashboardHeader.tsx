@@ -33,7 +33,7 @@ export function DashboardHeader({
     <header className={cn("flex flex-col gap-3 border-b px-5 py-4 lg:px-6", className)}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-0.5">
-          <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+          <h1 className="text-lg font-semibold tracking-tight">{title}</h1>
           <p className="max-w-prose text-xs text-muted-foreground">{description}</p>
         </div>
         <div className="flex items-center gap-2">

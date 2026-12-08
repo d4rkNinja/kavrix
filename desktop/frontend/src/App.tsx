@@ -59,6 +59,7 @@ import {
   type OrganizationSelection,
 } from "@/features/organization"
 import { createTauriDashboardService } from "@/features/dashboard/service"
+import { shortId } from "@/features/dashboard/shared/format"
 import { CredentialsDashboardScreen } from "@/features/dashboard/credentials/CredentialsDashboardScreen"
 import { ProjectsDashboardScreen } from "@/features/dashboard/projects/ProjectsDashboardScreen"
 import { ProjectsInventory } from "@/features/dashboard/projects/ProjectsInventory"
@@ -762,7 +763,7 @@ function UnlockedWorkspace({
                     <CredentialsDashboardScreen
                       service={dashboardService}
                       vaultId={activeVaultId}
-                      vaultLabel={activeVaultId ? `Vault ${activeVaultId.slice(0, 8)}` : undefined}
+                      vaultLabel={activeVaultId ? `Vault ${shortId(activeVaultId)}` : undefined}
                       onOpenCredential={(credentialId) => {
                         credentialSelection.current = credentialId
                         setCredentialSection("credentials")
@@ -792,7 +793,7 @@ function UnlockedWorkspace({
                   <ProjectsDashboardScreen
                     service={dashboardService}
                     vaultId={activeVaultId}
-                    vaultLabel={activeVaultId ? `Vault ${activeVaultId.slice(0, 8)}` : undefined}
+                    vaultLabel={activeVaultId ? `Vault ${shortId(activeVaultId)}` : undefined}
                     projects={projectInventory.projects}
                     onOpenExecution={setSelectedExecutionId}
                     onOpenProject={selectProject}
@@ -897,7 +898,9 @@ function UnlockedWorkspace({
             <AlertDialogTitle>Switch vault?</AlertDialogTitle>
             <AlertDialogDescription>
               Credential operations are scoped to the vault selected at unlock. Switching to vault{" "}
-              <code className="font-mono text-xs">{pendingVault}</code> locks the current session; you will
+              <code className="font-mono text-xs" title={pendingVault ?? undefined}>
+                {pendingVault ? shortId(pendingVault) : ""}
+              </code> locks the current session; you will
               need the master passphrase again. Unsaved edits are discarded.
             </AlertDialogDescription>
           </AlertDialogHeader>

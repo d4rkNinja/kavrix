@@ -11,14 +11,10 @@ import {
 import { executionStatusVariant, recordedOutcomeVariant } from "@/lib/execution-status"
 import type { CredentialActivityRow, ExecutionRow } from "../contracts"
 import { EmptyAnalytics } from "./EmptyAnalytics"
-import { formatDuration, formatTimestamp } from "./format"
+import { formatDuration, formatTimestamp, humanizeEnum } from "./format"
 
 function OutcomeBadge({ outcome }: { outcome: string }) {
-  return (
-    <Badge variant={recordedOutcomeVariant(outcome)}>
-      {outcome}
-    </Badge>
-  )
+  return <Badge variant={recordedOutcomeVariant(outcome)}>{humanizeEnum(outcome)}</Badge>
 }
 
 export function CredentialActivityTable({ rows }: { rows: CredentialActivityRow[] }) {
@@ -45,8 +41,8 @@ export function CredentialActivityTable({ rows }: { rows: CredentialActivityRow[
             <TableCell className="max-w-48 truncate text-xs">
               {row.credentialName ?? row.credentialId ?? "Vault-wide"}
             </TableCell>
-            <TableCell className="text-xs capitalize">{row.operation.replaceAll("-", " ")}</TableCell>
-            <TableCell className="text-xs text-muted-foreground">{row.source}</TableCell>
+            <TableCell className="text-xs">{humanizeEnum(row.operation)}</TableCell>
+            <TableCell className="text-xs text-muted-foreground">{humanizeEnum(row.source)}</TableCell>]
             <TableCell>
               <OutcomeBadge outcome={row.result} />
             </TableCell>
@@ -92,7 +88,7 @@ export function ExecutionTable({
             </TableCell>
             <TableCell>
               <Badge variant={executionStatusVariant(row.status)}>
-                {row.status}
+                {humanizeEnum(row.status)}
               </Badge>
             </TableCell>
             <TableCell className="text-xs tabular-nums">{formatDuration(row.durationMs)}</TableCell>

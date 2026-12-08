@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { LockMatrix } from "@/components/matrix/matrix"
+import { shortId } from "@/features/dashboard/shared/format"
 import type { CredentialAccessStatus } from "../contracts"
 import { CredentialServiceError, type CredentialService } from "../service"
 
@@ -78,8 +79,11 @@ export function UnlockScreen({
                 : "Enter the master passphrase to unlock credential access for this session."}
             </p>
             {vaultId ? (
-              <p className="font-technical pt-1 text-xs break-all text-muted-foreground">
-                {vaultId}
+              <p
+                className="font-technical pt-1 text-xs break-all text-muted-foreground"
+                title={`Vault ID: ${vaultId}`}
+              >
+                Vault {shortId(vaultId)}
               </p>
             ) : null}
           </header>

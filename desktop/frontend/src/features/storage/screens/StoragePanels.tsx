@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { MetadataList, MetadataRow } from "@/components/layout/metadata"
 import { Spinner } from "@/components/ui/spinner"
+import { shortId } from "@/features/dashboard/shared/format"
 import type { DatabaseStatus, ProfileSummary, StorageService, VaultMetadata } from "../contracts"
 
 type Props = {
@@ -111,14 +112,8 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 py-4 lg:px-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold">Storage and profiles</h2>
-          <p className="text-sm text-muted-foreground">
-            Non-secret database routing, authenticated vault lifecycle, and profile selection.
-          </p>
-        </div>
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 py-5 lg:px-6">
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>
           <RefreshCw /> Refresh
         </Button>
@@ -297,8 +292,11 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
                 <div className="text-xs text-muted-foreground tabular-nums">
                   {vault.credentialCount} credentials · {vault.folderCount} folders · {vault.tagCount} tags · {vault.noteCount} notes
                 </div>
-                <div className="font-mono text-xs break-all text-muted-foreground">
-                  {vault.id} · revision {vault.vaultRevision}
+                <div
+                  className="font-mono text-xs break-all text-muted-foreground"
+                  title={`Vault ID: ${vault.id}`}
+                >
+                  {shortId(vault.id)} · revision {vault.vaultRevision}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {!vault.active ? (

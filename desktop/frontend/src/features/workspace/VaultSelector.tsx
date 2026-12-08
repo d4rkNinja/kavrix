@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { Check, ChevronsUpDown, ShieldCheck, Vault } from "lucide-react"
 
+import { shortId } from "@/features/dashboard/shared/format"
+
 import { Button } from "@/components/ui/button"
 import {
   Command,
@@ -48,8 +50,11 @@ export function VaultSelector({
             <Vault className="size-4" aria-hidden="true" />
           </span>
           <span className="grid min-w-0 text-left leading-tight group-data-[collapsible=icon]:hidden">
-            <span className="truncate text-xs font-medium">
-              {activeVaultId ?? "No vault selected"}
+            <span
+              className="truncate font-mono text-xs font-medium"
+              title={activeVaultId ?? undefined}
+            >
+              {activeVaultId ? shortId(activeVaultId) : "No vault selected"}
             </span>
             <span className="flex items-center gap-1 text-xs text-muted-foreground">
               <ShieldCheck className="size-3" aria-hidden="true" /> Unlocked
@@ -77,7 +82,9 @@ export function VaultSelector({
                   }}
                 >
                   <Vault className="size-4" aria-hidden="true" />
-                  <span className="truncate font-mono text-xs">{vault.id}</span>
+                  <span className="truncate font-mono text-xs" title={vault.id}>
+                    {shortId(vault.id)}
+                  </span>
                   {vault.id === activeVaultId ? (
                     <Check className="ml-auto size-4" aria-hidden="true" />
                   ) : null}
