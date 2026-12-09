@@ -122,7 +122,7 @@ export function ImportEnvironmentDialog({
         if (!next) requestClose()
       }}
     >
-      <DialogContent className="dialog-body sm:max-w-2xl">
+      <DialogContent size="2xl" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>Import .env into {environment}</DialogTitle>
           <DialogDescription>
@@ -130,6 +130,8 @@ export function ImportEnvironmentDialog({
             conflict strategy.
           </DialogDescription>
         </DialogHeader>
+        <div className="dialog-scroll">
+        <div className="grid gap-4">
         <ol className="flex items-center gap-2 text-xs" aria-label="Import steps">
           {STEPS.map((label, index) => (
             <li
@@ -218,14 +220,14 @@ export function ImportEnvironmentDialog({
                 <p className="mb-1 flex items-center gap-1 font-medium">
                   <TriangleAlert className="size-3.5" /> The file was rejected
                 </p>
-                <ul className="list-inside list-disc font-mono">
+                <ul className="list-inside list-disc font-mono break-all">
                   {preview.errors.map((item, index) => (
                     <li key={`${index}-${item}`}>{item}</li>
                   ))}
                 </ul>
               </div>
             ) : null}
-            <div className="max-h-64 overflow-auto rounded-lg border text-xs">
+            <div className="max-h-64 overflow-y-auto overflow-x-clip rounded-lg border text-xs">
               <Table>
                 <TableHeader className="sticky top-0 bg-muted">
                   <TableRow>
@@ -256,7 +258,7 @@ export function ImportEnvironmentDialog({
         ) : null}
 
         {step === 2 && receipt ? (
-          <div className="grid gap-2 rounded-lg border p-4 text-sm">
+          <div className="grid gap-2 rounded-lg border p-3 text-sm">
             <p className="font-medium">Import complete</p>
             <p className="text-muted-foreground">
               {receipt.added} added · {receipt.updated} updated · {receipt.skipped} skipped
@@ -272,6 +274,8 @@ export function ImportEnvironmentDialog({
             ) : null}
           </div>
         ) : null}
+        </div>
+        </div>
 
         <DialogFooter>
           {step === 0 ? (

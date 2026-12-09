@@ -39,7 +39,7 @@ export function CommandPreview({
           </Button>
         ) : null}
       </div>
-      <pre className="max-h-40 overflow-y-auto rounded-lg bg-muted p-2 font-mono text-xs break-all whitespace-pre-wrap">
+      <pre className="max-h-40 overflow-x-clip overflow-y-auto rounded-lg bg-muted p-2 font-mono text-xs break-all whitespace-pre-wrap">
         {sanitizeDisplayText(command, 4096)}
       </pre>
       <p className="text-xs text-muted-foreground">

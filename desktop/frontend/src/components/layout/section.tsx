@@ -34,7 +34,7 @@ export function Section({
       aria-labelledby={title ? headingId : undefined}
       className={cn(
         "flex min-w-0 flex-col gap-3",
-        divided && "border-t pt-5",
+        divided && "border-t pt-4",
         className,
       )}
     >
@@ -42,7 +42,7 @@ export function Section({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-0.5">
             {title ? (
-              <h2 id={headingId} className="text-base leading-6 font-semibold">
+              <h2 id={headingId} className="text-section-title font-semibold">
                 {title}
               </h2>
             ) : null}
@@ -80,7 +80,7 @@ export function Toolbar({
   return (
     <div
       className={cn(
-        "flex shrink-0 flex-wrap items-center gap-2 border-b px-5 py-2 lg:px-6",
+        "flex shrink-0 flex-wrap items-center gap-2 border-b px-(--spacing-page-x) py-2 lg:px-(--spacing-page-x-lg)",
         className,
       )}
     >

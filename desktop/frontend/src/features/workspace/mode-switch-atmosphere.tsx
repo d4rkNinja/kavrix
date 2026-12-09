@@ -49,7 +49,7 @@ export function ModeSwitchAtmosphere({ active }: { active: boolean }) {
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-50 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-(--layer-modal) overflow-hidden"
       aria-hidden="true"
       data-testid="mode-switch-atmosphere"
     >

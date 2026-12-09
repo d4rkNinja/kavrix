@@ -54,8 +54,24 @@ export type DatabasePingResult = {
   detail: string
 }
 
+export type RegisterProfileInput = {
+  profileId: string
+  kind: string
+  dataFile?: string | null
+  database?: string | null
+  databaseCollection?: string | null
+  vaultCollection?: string | null
+  allowInsecureTransport?: boolean | null
+  keyFile: string
+  passphrase: string
+  mongoUri?: string | null
+  configDir?: string | null
+}
+
 export interface StorageService {
   listProfiles(): Promise<ProfileSummary[]>
+  profileStatus(profileId?: string | null): Promise<ProfileSummary>
+  registerProfile(input: RegisterProfileInput): Promise<ProfileSummary>
   databaseStatus(): Promise<DatabaseStatus>
   pingDatabase(mongoUri?: string): Promise<DatabasePingResult>
   useProfile(profileId: string): Promise<ProfileSummary>

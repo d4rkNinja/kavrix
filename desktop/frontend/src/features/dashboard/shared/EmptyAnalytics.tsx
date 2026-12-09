@@ -18,7 +18,7 @@ export function EmptyAnalytics({
   action?: ReactNode
 }) {
   return (
-    <div className="flex min-h-32 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-4 py-6 text-center">
+    <div className="flex min-h-32 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-3 py-5 text-center">
       <ChartNoAxesColumn className="size-4 text-muted-foreground" aria-hidden="true" />
       <p className="text-sm font-medium">{title}</p>
       <p className="max-w-sm text-xs text-muted-foreground">{description}</p>

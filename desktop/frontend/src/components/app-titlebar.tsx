@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { isTauri } from "@tauri-apps/api/core"
+import { invoke, isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { Copy, Minus, Moon, Square, Sun, X } from "lucide-react"
 
@@ -64,7 +64,15 @@ export function AppTitleBar({ className }: { className?: string }) {
     if (!appWindow) return
     if (action === "minimize") void appWindow.minimize()
     else if (action === "toggle") void appWindow.toggleMaximize()
-    else void appWindow.close()
+    else {
+      // Explicit user close goes through the Rust lifecycle gate
+      // (`desktop_request_close`) so implicit close requests can never
+      // terminate the app silently. Only call the window close as a
+      // fallback when IPC is unavailable (dev preview).
+      void invoke("desktop_request_close").catch(() => {
+        if (appWindow) void appWindow.close()
+      })
+    }
   }
 
   return (
@@ -72,13 +80,15 @@ export function AppTitleBar({ className }: { className?: string }) {
       data-tauri-drag-region
       onDoubleClick={() => act("toggle")}
       className={cn(
-        "flex h-9 shrink-0 items-center gap-2 border-b bg-background pl-3 select-none",
+        "flex h-(--shell-titlebar-height) shrink-0 items-center gap-2 border-b bg-background pl-3 select-none",
         className,
       )}
     >
-      <div className="pointer-events-none flex items-center gap-2">
+      {/* Mark only: the sidebar header owns the wordmark in the unlocked
+          workspace (one identity owner per shell state). The titlebar mark
+          covers locked/onboarding states where no sidebar exists. */}
+      <div className="pointer-events-none flex items-center gap-2" data-slot="titlebar-mark">
         <KavrixMark className="size-4 text-foreground" />
-        <span className="font-display text-sm font-medium tracking-widest uppercase">Kavrix</span>
       </div>
       <div data-tauri-drag-region className="h-full flex-1" />
       <TooltipProvider delay={150}>

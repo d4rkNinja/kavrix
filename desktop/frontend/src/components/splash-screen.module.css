@@ -3,7 +3,7 @@
 }
 
 .exiting {
-  animation: splash-out 180ms ease-in both;
+  animation: splash-out var(--motion-exit, 140ms) var(--ease-exit, cubic-bezier(0.7, 0, 0.84, 0)) both;
 }
 
 .mark {

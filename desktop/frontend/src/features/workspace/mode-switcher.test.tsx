@@ -38,7 +38,8 @@ describe("vault mode switcher", () => {
     const onRequestMode = vi.fn()
     render(<ModeSwitcher mode="credentials" onRequestMode={onRequestMode} />)
     fireEvent.keyDown(screen.getByRole("tab", { name: /Credentials/ }), { key: "ArrowRight" })
-    expect(onRequestMode).toHaveBeenCalledWith("projects")
+    // Keyboard-initiated: flagged so the switch commits without choreography.
+    expect(onRequestMode).toHaveBeenCalledWith("projects", true)
   })
 
   it("parks a dirty switch behind a guard and unmounts revealed credential state on confirm", () => {

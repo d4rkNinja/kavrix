@@ -1,6 +1,4 @@
 import { Check } from "lucide-react"
-
-import { Page, PageBody } from "@/components/layout/page"
 import { Section } from "@/components/layout/section"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -123,7 +121,7 @@ function AppearancePreview() {
       aria-label="Appearance preview (demonstration data)"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <span className="text-xs font-medium tracking-widest text-muted-foreground uppercase">
+        <span className="text-xs font-medium text-muted-foreground">
           Preview · Demo data
         </span>
         <span className="font-technical text-micro text-muted-foreground">
@@ -145,7 +143,7 @@ function AppearancePreview() {
         <div className="grid grid-cols-2 gap-2">
           <MatrixNumber value="042" label="Demo items" />
           <div className="border border-border px-3 py-2">
-            <div className="text-micro font-medium tracking-widest text-muted-foreground uppercase">
+            <div className="text-micro font-medium text-muted-foreground">
               Demo progress
             </div>
             <SegmentedProgress filled={7} total={12} />
@@ -220,18 +218,17 @@ export function AppearanceScreen() {
     update({ [key]: value } as Partial<AppearanceConfig>)
   }
 
+  // Settings-only tab panel: the shell owns <Page>/<PageBody> padding, so this
+  // renders a plain stacked panel (see SettingsScreen) and never nests a Page.
   return (
-    <Page>
-      {/* No PageHeader here: the Settings shell owns the page h1 (AS rule:
-          one primary heading per page). */}
-      <PageBody>
+    <div className="grid gap-4">
       <p className="text-sm text-muted-foreground">
         Theme, type, density, and motion. Stored locally; never touches vault data.
       </p>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="grid min-w-0 gap-6">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="grid min-w-0 gap-4">
           <Section title="Theme">
-            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Color theme">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" role="group" aria-label="Color theme">
               {THEME_OPTIONS.map((option) => {
                 const selected = config.theme === option.value
                 return (
@@ -241,7 +238,7 @@ export function AppearanceScreen() {
                     aria-pressed={selected}
                     onClick={() => set("theme", option.value)}
                     className={cn(
-                      "cursor-pointer border p-2 text-left transition-colors hover:bg-hover focus-visible:ring-3 focus-visible:outline-none motion-reduce:transition-none",
+                      "cursor-pointer border p-2 text-left transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none",
                       selected ? "border-primary" : "border-border hover:border-muted-foreground",
                     )}
                   >
@@ -294,7 +291,7 @@ export function AppearanceScreen() {
                 <div
                   key={option.value}
                   className={cn(
-                    "flex cursor-pointer items-start gap-3 border p-3 transition-colors hover:bg-hover motion-reduce:transition-none",
+                    "flex cursor-pointer items-start gap-3 border p-3 transition-colors hover:bg-hover has-[:focus-visible]:border-ring has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50 motion-reduce:transition-none",
                     config.preset === option.value ? "border-primary" : "border-border",
                   )}
                 >
@@ -324,11 +321,14 @@ export function AppearanceScreen() {
                     aria-pressed={selected}
                     onClick={() => set("accent", option.value)}
                     className={cn(
-                      "flex h-10 w-10 cursor-pointer items-center justify-center border transition-colors hover:bg-hover focus-visible:ring-3 focus-visible:outline-none motion-reduce:transition-none",
+                      "relative flex h-10 w-10 cursor-pointer items-center justify-center border transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none",
                       selected ? "border-primary" : "border-border hover:border-muted-foreground",
                     )}
                   >
                     <span className={cn("h-5 w-5", option.swatch)} aria-hidden="true" />
+                    {selected ? (
+                      <Check className="absolute size-3.5 text-primary" aria-hidden="true" />
+                    ) : null}
                   </button>
                 )
               })}
@@ -481,7 +481,6 @@ export function AppearanceScreen() {
           <AppearancePreview />
         </div>
       </div>
-      </PageBody>
-    </Page>
+    </div>
   )
 }

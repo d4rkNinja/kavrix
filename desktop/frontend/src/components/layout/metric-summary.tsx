@@ -37,19 +37,19 @@ export function MetricSummary({
   return (
     <dl
       className={cn(
-        "grid grid-cols-2 divide-x divide-y overflow-hidden rounded-lg border bg-card/40",
+        "grid grid-cols-2 divide-x divide-y overflow-hidden rounded-surface border",
         columnClass,
         className,
       )}
     >
       {metrics.map((metric) => (
-        <div key={metric.id} className="grid gap-0.5 px-3 py-2.5">
-          <dt className="text-xs text-muted-foreground">{metric.label}</dt>
+        <div key={metric.id} className="grid gap-0.5 px-3 py-2">
+          <dt className="truncate text-xs text-muted-foreground">{metric.label}</dt>
           <dd
             className={cn(
               metric.compact
-                ? "font-technical text-base leading-6 font-medium break-words"
-                : "font-display text-2xl leading-none font-bold tracking-wide tabular-nums",
+                ? "font-technical text-xs leading-5 font-medium break-words tabular-nums"
+                : "font-display text-metric font-medium tracking-wide tabular-nums",
               metric.tone === "attention" && "text-destructive",
             )}
           >

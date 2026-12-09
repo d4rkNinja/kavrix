@@ -317,58 +317,6 @@ pub(crate) fn run_view(
     }
 }
 
-/// `kavrix vault list`.
-#[allow(dead_code)]
-pub(crate) fn run_vault_list(
-    matches: &ArgMatches,
-    invocation: &CommandInvocation,
-    context: &AppContext,
-) -> Result<CommandOutcome, AppError> {
-    let service = unlocked_service(matches, context)?;
-    let vaults = service.list_vaults().map_err(credential_error)?;
-    if json_requested(matches, invocation.json_requested()) {
-        json_outcome(&json!({
-            "vaults": vaults
-                .iter()
-                .map(|vault| json!({
-                    "id": vault.id,
-                    "databaseId": vault.database_id,
-                    "createdAt": vault.created_at,
-                }))
-                .collect::<Vec<_>>(),
-        }))
-    } else {
-        let mut output = String::new();
-        for vault in &vaults {
-            let _ = writeln!(output, "{} ({})", vault.id, vault.created_at);
-        }
-        Ok(text_outcome(output))
-    }
-}
-
-/// `kavrix vault status`.
-#[allow(dead_code)]
-pub(crate) fn run_vault_status(
-    matches: &ArgMatches,
-    invocation: &CommandInvocation,
-    context: &AppContext,
-) -> Result<CommandOutcome, AppError> {
-    let service = unlocked_service(matches, context)?;
-    let status = service.status().map_err(credential_error)?;
-    let vault_count = service.list_vaults().map_err(credential_error)?.len();
-    if json_requested(matches, invocation.json_requested()) {
-        json_outcome(&status_json(&status, Some(vault_count)))
-    } else {
-        Ok(text_outcome(format!(
-            "Profile: {}\nDatabase: {}\nVault: {}\nVaults: {}\n",
-            status.profile_id.unwrap_or_default(),
-            status.database_id.unwrap_or_default(),
-            status.vault_id.unwrap_or_default(),
-            vault_count,
-        )))
-    }
-}
-
 /// `kavrix credential duplicate` (requires `--authorized`).
 pub(crate) fn run_duplicate(
     matches: &ArgMatches,

@@ -63,7 +63,10 @@ export function ArtifactPathField({
 
       <div className="flex items-center gap-3 rounded-lg border bg-muted/40 px-3 py-2.5">
         <FolderOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <p className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+        <p
+          className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+          title={trimmed.length > 0 ? sanitizeDisplayText(trimmed, 240) : undefined}
+        >
           {trimmed.length > 0 ? sanitizeDisplayText(trimmed, 240) : "No location chosen yet"}
         </p>
         <Button
@@ -81,10 +84,7 @@ export function ArtifactPathField({
       </div>
 
       <Collapsible open={open} onOpenChange={setAdvancedOpen}>
-        <CollapsibleTrigger
-          type="button"
-          className="flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
-        >
+        <CollapsibleTrigger type="button" variant="inline">
           <ChevronDown
             className={
               open

@@ -23,15 +23,15 @@ export function MatrixNumber({
   className?: string
 }) {
   return (
-    <div className={cn("border border-border bg-card px-3 py-2", className)}>
+    <div className={cn("rounded-surface border border-border bg-card px-3 py-2", className)}>
       {label ? (
-        <div className="text-micro font-medium tracking-widest text-muted-foreground uppercase">
+        <div className="text-xs font-medium text-muted-foreground">
           {label}
         </div>
       ) : null}
       <div
         role="img"
-        className="font-display text-3xl leading-none font-bold tracking-wide tabular-nums"
+        className="font-display text-metric leading-none font-medium tracking-wide tabular-nums"
         aria-label={label ? `${label}: ${value}` : value}
       >
         {value}
@@ -148,7 +148,7 @@ export function SegmentedActivityChart({
   return (
     <figure className={cn("grid gap-2", className)}>
       <div
-        className="flex min-w-0 items-end gap-1 overflow-x-auto pb-1 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+        className="flex min-w-0 items-end gap-1 overflow-x-auto pb-1 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
         role="img"
         aria-label={summary}
         tabIndex={0}

@@ -32,7 +32,7 @@ consumed through Tailwind v4 `@theme inline`. Use semantic utilities only:
 | Secondary | `bg-muted text-muted-foreground` | opacity-only contrast |
 | Action | `bg-primary text-primary-foreground` | colored buttons for decoration |
 | Danger | `text-destructive` / `border-destructive` | red for non-destructive emphasis |
-| Focus | `ring-ring`, `focus-visible:ring-3` | removing focus outlines |
+| Focus | `ring-ring`, `focus-visible:ring-2` | border+ring stacked frames; removing focus outlines |
 | Structure | `border-border` | shadows as the only separation |
 | Hover | `bg-hover` | `bg-muted` on elevated surfaces where it disappears |
 
@@ -74,13 +74,62 @@ stay consistent.
 ## Shape and elevation
 
 - Radius scale derives from `--radius` (0.375rem): sm ~4px, md ~5px, lg 6px,
-  xl ~8px, 2xl ~11px. Controls use md, surfaces lg, overlays xl. The Terminal
-  preset squares the scale to 0.125rem; Minimal raises it to 0.5rem.
-- Elevation is expressed with borders and one subtle shadow on overlays.
-  No stacked shadows, glow, or gradient chrome.
+  xl ~8px, 2xl ~11px. Components consume the semantic aliases —
+  `--radius-control`, `--radius-surface`, `--radius-overlay` — not raw
+  steps. The Terminal preset squares the scale to 0.125rem; Minimal raises
+  it to 0.5rem.
+- Elevation is expressed with borders and one subtle shadow on overlays,
+  sized only by `--shadow-popover` / `--shadow-overlay`. No stacked
+  shadows, glow, or gradient chrome.
+- User-chosen tag colors render through the shared `tag-badge-surface`
+  utility (12% tint fill, 45% hairline border, full-strength tag text), so
+  the tag palette never becomes a saturated solid pill.
 - The mode switcher is a compact segmented tablist: icon + label segments,
   roughly 32px tall, equal focus treatment, and real tablist semantics. It is
   the only top-level Credentials/Projects control.
+
+## Application shell (floating sidebar)
+
+The unlocked workspace is one shared shell; no page defines its own outer
+wrapper, gutter, or header chrome. `SidebarProvider` + `Sidebar
+variant="floating"` own the geometry:
+
+| Token | Value | Owner |
+| --- | --- | --- |
+| `--shell-gap` | 12px | Outer inset: sidebar to window left/top/bottom edges |
+| `--shell-gutter` | 8px | Gap between sidebar panel and workspace |
+| `--shell-sidebar-radius` | 12px | Floating panel corner radius |
+| `--shell-nav-height` | 34px | Navigation row height (all densities) |
+| `--density-control` | 32px (comfortable) | Standard control height; the single density truth that shell and controls share |
+| `--shell-titlebar-height` | 36px | Custom window title bar height |
+| `--shell-sidebar-width` | 256px | Expanded floating sidebar width |
+| `--shell-sidebar-width-icon` | 64px | Collapsed rail width |
+
+- Expanded width: 16rem (256px panel; the track reserves panel + 12px outer
+  gap + 8px gutter = 276px). Collapsed: `--sidebar-width-icon` 4rem (64px
+  panel), track reserves 84px. Panel depth comes from the one-step surface
+  difference in `--sidebar`, never a shadow.
+- The sidebar is one floating surface with a 1px `ring-sidebar-border`
+  hairline. Depth comes from the surface step, never a shadow or glow.
+- Internal composition, top to bottom: product identity (Kavrix mark +
+  wordmark + collapse control), workspace controls (vault selector, then
+  mode tabs), scrolling navigation (mode-specific groups + Management),
+  footer (Lock vault). Only the central region scrolls. The sidebar owns
+  the wordmark; the titlebar carries the mark alone (locked/onboarding
+  states have no sidebar), so identity never renders twice.
+- Collapsed: labels hide (`sr-only`), tooltips carry the names, vault and
+  mode controls render centered icon-only, and a shield glyph plus the
+  trigger's title/aria-label ("unlocked") mark the vault button — state is
+  never carried by color alone. Every destination stays reachable.
+- The selected navigation row carries a 2x2 Dot Matrix mark in the accent —
+  the shell's single signature detail. It is decorative (`aria-hidden`);
+  the row already announces `aria-current="page"`.
+- The collapse preference persists in vault-independent localStorage under
+  `kavrix.sidebar.v1` and is read before first paint (no cookie — unreadable
+  in the Tauri origin). Toggling keeps `Ctrl/Cmd+B`.
+- The workspace header is a breadcrumb location label plus the command
+  palette button; each page owns its single `h1` inside `PageHeader`.
+  Onboarding, unlock, and error layouts stay separate but share tokens.
 
 ## Iconography
 

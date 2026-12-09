@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   Sheet,
+  SheetBody,
   SheetContent,
   SheetDescription,
   SheetHeader,
@@ -166,17 +167,17 @@ export function RunEnvironmentSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="flex w-full flex-col gap-0 overflow-y-auto sm:max-w-xl">
+      <SheetContent side="right" className="flex w-full flex-col gap-0 sm:max-w-xl">
         <SheetHeader className="border-b">
           <SheetTitle className="flex items-center gap-2">
             <SquareTerminal className="size-4" aria-hidden="true" /> Run Environment
           </SheetTitle>
-          <SheetDescription className="truncate">
+          <SheetDescription className="truncate" title={`${project}${activeEnvironment ? ` / ${activeEnvironment.name}` : ""}`}>
             {project}
             {activeEnvironment ? ` / ${activeEnvironment.name}` : ""}
           </SheetDescription>
         </SheetHeader>
-        <div className="grid gap-4 p-4">
+        <SheetBody className="grid gap-4">
           <div className="grid gap-1.5">
             <Label htmlFor="run-command">Command</Label>
             <Input
@@ -244,7 +245,8 @@ export function RunEnvironmentSheet({
 
           <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
             <CollapsibleTrigger
-              render={<Button type="button" variant="ghost" size="sm" className="justify-start px-0" />}
+              variant="inline"
+              render={<Button type="button" variant="ghost" size="sm" className="justify-start" />}
             >
               <ChevronRight
                 className={cn("size-4 transition-transform", advancedOpen && "rotate-90")}
@@ -321,7 +323,7 @@ export function RunEnvironmentSheet({
                 {result.timedOut ? <Badge variant="destructive">timed out</Badge> : null}
                 {result.outputLimit ? <Badge variant="destructive">output limit</Badge> : null}
               </div>
-              <span className="truncate font-mono text-xs text-muted-foreground">{result.executionId}</span>
+              <span className="truncate font-mono text-xs text-muted-foreground" title={result.executionId}>{result.executionId}</span>
               {result.stdout ? (
                 <CodeBlock size="sm">
                   <CodeBlockHeader className="py-2">
@@ -376,7 +378,7 @@ export function RunEnvironmentSheet({
                       : "Complete the required fields to run."}
             </p>
           ) : null}
-        </div>
+        </SheetBody>
 
         <ExecutionReviewDialog
           open={reviewOpen}

@@ -60,7 +60,7 @@ export function ActivityHeatmap({ heatmap, range }: { heatmap: HeatmapData; rang
   return (
     <figure className="grid gap-2">
       <div
-        className="overflow-x-auto pb-1 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+        className="overflow-x-auto pb-1 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
         role="region"
         aria-label={`Activity calendar. ${summary}`}
         tabIndex={0}

@@ -22,11 +22,20 @@ and squares the radius scale.
 | Page title | 24 / 1.3 | 600 | Interface |
 | Setup step title | 28-32 / 1.2 | 600 | Interface |
 | Section title | 16 / 1.4 | 600 | Interface |
+| Panel title | 14 / 1.4 | 600 | Interface |
 | Body | 14 / 1.5 | 400 | Interface |
-| Label | 13 / 1.4 | 500 | Interface |
+| Control / label | 13 / 1.5 | 500 | Interface |
 | Secondary | 12-13 / 1.4 | 400 | Interface |
-| Metric value | 24 / 1 | 700 | Display |
+| Metric value | 24 / 1 | 500 | Display |
 | Code / value | 13 / 1.5 | 400 | Technical |
+
+Token mapping: `--text-page-title` (24px/32px — kept at 24px rather than
+20px so the page title stays 1.5× the section role; see the page hierarchy
+in `design-system.md`), `--text-section-title` (16px/24px),
+`--text-panel-title` (14px/20px), `--text-control` (13px/20px — nav,
+buttons, inputs, labels, tabs; body text stays `text-sm` 14px),
+`--text-metric` (24px/1). Mobile text inputs keep `text-base` (16px) as the
+iOS zoom guard; that is the one deliberate exception to the control role.
 
 Rules:
 

@@ -42,6 +42,23 @@ function accentDeclarations(accent: string, dark: boolean): Record<string, strin
   return declarations(`${dark ? ".dark" : ":root"}[data-accent="${accent}"]`)
 }
 
+/**
+ * Resolve a token value to a literal hex, following var() aliases within
+ * the same declaration block (status tokens alias denied/allowed so each
+ * hue is defined once; the contrast math still needs the resolved color).
+ */
+function resolveHex(tokens: Record<string, string>, token: string): string {
+  const seen = new Set<string>()
+  let value = tokens[token]
+  while (value) {
+    const alias = /^var\((--[\w-]+)\)$/.exec(value.trim())
+    if (!alias || seen.has(alias[1])) break
+    seen.add(alias[1])
+    value = tokens[alias[1]]
+  }
+  return value ?? ""
+}
+
 function luminance(hex: string): number {
   const value = hex.replace("#", "")
   const channels = [0, 2, 4].map((index) => parseInt(value.slice(index, index + 2), 16) / 255)
@@ -84,7 +101,7 @@ describe.each([
   it.each(["background", "card"])("keeps text above AA on %s", (surface) => {
     for (const token of TEXT_TOKENS) {
       expect(
-        contrast(tokens[token], tokens[`--${surface}`]),
+        contrast(resolveHex(tokens, token), tokens[`--${surface}`]),
         `${token} on --${surface}`,
       ).toBeGreaterThanOrEqual(AA_TEXT)
     }

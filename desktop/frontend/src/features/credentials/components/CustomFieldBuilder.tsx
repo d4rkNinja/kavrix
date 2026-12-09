@@ -170,7 +170,7 @@ export function CustomFieldBuilder({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex flex-wrap items-end gap-4 pb-1">
+              <div className="flex flex-wrap items-end gap-3 pb-1">
                 <span className="flex items-center gap-1.5">
                   <Checkbox
                     id={`cf-required-${field.draftId}`}

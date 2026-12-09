@@ -1,4 +1,5 @@
 const DESKTOP_COMMANDS: &[&str] = &[
+    "desktop_request_close",
     "onboarding_status",
     "onboarding_defaults",
     "onboarding_validate_storage",
@@ -104,6 +105,18 @@ const DESKTOP_COMMANDS: &[&str] = &[
     "analytics_credentials_dashboard",
     "analytics_projects_dashboard",
     "execution_run",
+    "profile_list",
+    "profile_status",
+    "profile_use",
+    "profile_remove",
+    "profile_register",
+    "database_status",
+    "database_ping",
+    "vault_admin_list",
+    "vault_admin_create",
+    "vault_admin_use",
+    "vault_admin_rename",
+    "vault_admin_remove",
 ];
 
 fn main() {

@@ -1,4 +1,4 @@
-import { useState } from "react"
+﻿import { useState } from "react"
 import { Dices, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -89,7 +89,7 @@ export function RecoveryStep({
 
       <section className="flex flex-col gap-4">
         <div>
-          <h2 className="text-base font-semibold">Recovery kit</h2>
+          <h2 className="text-section-title font-semibold">Recovery kit</h2>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">
             The kit is the only independent way back into your data. Move it to
             separate secure storage after setup finishes.
@@ -109,9 +109,9 @@ export function RecoveryStep({
         />
       </section>
 
-      <section className="flex flex-col gap-4 border-t pt-5">
+      <section className="flex flex-col gap-4 border-t pt-4">
         <div>
-          <h2 className="text-base font-semibold">Independent recovery passphrase</h2>
+          <h2 className="text-section-title font-semibold">Independent recovery passphrase</h2>
           <p className="mt-1 text-sm leading-5 text-muted-foreground">
             It must differ from the master passphrase. Initialization
             authenticates the kit with it before reporting completion.
@@ -163,7 +163,7 @@ export function RecoveryStep({
         />
       </section>
 
-      <div className="border-t pt-5">
+      <div className="border-t pt-4">
         <div className="flex items-start gap-3">
           <Checkbox
             id="recovery-acknowledged"

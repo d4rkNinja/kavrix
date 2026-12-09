@@ -1,6 +1,8 @@
-import { lazy, Suspense, useState } from "react"
+import { lazy, Suspense, useCallback, useState } from "react"
+import { RefreshCw } from "lucide-react"
 
 import { Page, PageBody, PageHeader } from "@/components/layout/page"
+import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AppearanceScreen } from "@/features/appearance/screens/AppearanceScreen"
@@ -24,6 +26,12 @@ type SettingsTab = "vaults" | "appearance"
  */
 export function SettingsScreen({ service, onProfileChanged, onVaultChanged }: Props) {
   const [tab, setTab] = useState<SettingsTab>("vaults")
+  const [storageRefresh, setStorageRefresh] = useState<(() => void) | null>(null)
+  const [storageBusy, setStorageBusy] = useState(false)
+  const handleRefreshReady = useCallback((refresh: () => void, busy: boolean) => {
+    setStorageRefresh(() => refresh)
+    setStorageBusy(busy)
+  }, [])
   return (
     <Tabs
       value={tab}
@@ -34,16 +42,29 @@ export function SettingsScreen({ service, onProfileChanged, onVaultChanged }: Pr
         <PageHeader
           title="Settings"
           description="Vault storage and application appearance."
+          actions={
+            tab === "vaults" ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={storageBusy || !storageRefresh}
+                onClick={() => storageRefresh?.()}
+              >
+                <RefreshCw /> Refresh
+              </Button>
+            ) : undefined
+          }
         >
           <TabsList variant="line" aria-label="Settings sections">
             <TabsTrigger value="vaults">Vault storage</TabsTrigger>
             <TabsTrigger value="appearance">Appearance</TabsTrigger>
           </TabsList>
         </PageHeader>
-        <PageBody className="gap-0 p-0">
+        <PageBody>
           <TabsContent value="vaults" className="min-h-0 flex-1">
             <Suspense fallback={(
-              <p className="flex items-center gap-2 p-5 text-sm text-muted-foreground">
+              <p className="flex items-center gap-2 py-3 text-sm text-muted-foreground">
                 <Spinner /> Loading storage…
               </p>
             )}>
@@ -51,6 +72,7 @@ export function SettingsScreen({ service, onProfileChanged, onVaultChanged }: Pr
                 service={service}
                 onProfileChanged={onProfileChanged}
                 onVaultChanged={onVaultChanged}
+                onRefreshReady={handleRefreshReady}
               />
             </Suspense>
           </TabsContent>

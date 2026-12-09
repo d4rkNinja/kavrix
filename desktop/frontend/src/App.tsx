@@ -13,6 +13,7 @@ import { AppTitleBar } from "@/components/app-titlebar"
 import { SplashScreen } from "@/components/splash-screen"
 import { splashDelays } from "@/components/splash-timing"
 import { ViewTransition } from "@/components/view-transition"
+import { KavrixMark } from "@/components/kavrix-mark"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -25,7 +26,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { DotGridLoader } from "@/components/matrix/matrix"
 import {
   Sidebar,
   SidebarContent,
@@ -134,19 +134,13 @@ const StorageScreen = lazy(() =>
   })),
 )
 
+/**
+ * Suspense fallback for lazy workspace screens. Delegates to SplashScreen
+ * so startup and lazy-load states share one treatment (sentence-case
+ * wordmark, mark + sweep, reduced-motion aware) instead of a drifted copy.
+ */
 function LoadingScreen() {
-  return (
-    <div className="flex min-h-full flex-col items-center justify-center gap-4 bg-background px-6 text-center">
-      <div className="flex size-14 items-center justify-center rounded-xl border bg-card">
-        <Lock className="size-7 text-primary" aria-hidden="true" />
-      </div>
-      <div className="space-y-1">
-        <h1 className="font-display text-2xl font-medium tracking-widest uppercase">Kavrix</h1>
-        <p className="text-sm text-muted-foreground">Preparing your secure vault…</p>
-      </div>
-      <DotGridLoader label="Loading" />
-    </div>
-  )
+  return <SplashScreen />
 }
 
 function WorkspaceFallback() {
@@ -205,7 +199,7 @@ function ManagementNavigation({
                   onClick={() => onSelect(item.id)}
                 >
                   <Icon aria-hidden="true" />
-                  <span>{item.label}</span>
+                  <span className="group-data-[collapsible=icon]:sr-only">{item.label}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             )
@@ -395,7 +389,7 @@ type UnlockedShellProps = {
 function UnlockedShell(props: UnlockedShellProps) {
   return (
     <SidebarProvider
-      style={{ "--sidebar-width": "15rem" } as CSSProperties}
+      style={{ "--sidebar-width": "var(--shell-sidebar-width)" } as CSSProperties}
       className="relative h-full overflow-hidden"
     >
       <UnlockedWorkspace {...props} />
@@ -499,15 +493,19 @@ function UnlockedWorkspace({
     setManagementByMode((current) => ({ ...current, [target]: view }))
   }
 
-  function selectMode(next: VaultMode) {
+  function selectMode(next: VaultMode, initiatedByKeyboard = false) {
     if (next === mode) return true
     if (dirty) {
-      requestMode(next, true)
+      requestMode(next, true, false)
       return false
     }
     // The mode swap is the transition's midpoint. The overlay finishes on its
     // own timers, independently of any dashboard data still loading.
-    transition.run(() => requestMode(next, false))
+    // Keyboard switches commit immediately without choreography or the
+    // view transition, so focus and selection never diverge.
+    transition.run(() => requestMode(next, false, !initiatedByKeyboard), {
+      keyboard: initiatedByKeyboard,
+    })
     return true
   }
 
@@ -650,20 +648,27 @@ function UnlockedWorkspace({
 
   return (
     <>
-      <Sidebar collapsible="icon">
-        <SidebarHeader className="gap-2">
-          {/* The top slot holds vault identity plus the collapse control. In
-              the icon rail the vault selector yields to the expand button, so
-              the first slot is never a clipped identity block. */}
-          <div className="flex items-center gap-1 group-data-[collapsible=icon]:justify-center">
-            <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
-              <VaultSelector vaults={vaults} activeVaultId={activeVaultId} onRequestSwitch={setPendingVault} />
+      <Sidebar collapsible="icon" variant="floating">
+        <SidebarHeader className="gap-2 p-2 pb-0">
+          {/* Product identity: the one brand row. The collapse control lives
+              here so it never moves between layouts; in the icon rail the
+              wordmark yields and the control centers. */}
+          <div className="flex items-center gap-2 px-0.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+            <div className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden">
+              <KavrixMark className="size-4 shrink-0 text-foreground" />
+              <span className="font-display text-sm font-medium tracking-widest">Kavrix</span>
             </div>
             <SidebarTrigger className="shrink-0" />
           </div>
+          {/* Workspace controls: vault identity, then the mode tabs. Both are
+              ordinary controls, visually distinct from navigation rows by
+              their bordered surfaces rather than nested containers. */}
+          <div className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
+            <VaultSelector vaults={vaults} activeVaultId={activeVaultId} onRequestSwitch={setPendingVault} />
+          </div>
           <ModeSwitcher mode={mode} onRequestMode={selectMode} />
         </SidebarHeader>
-        <SidebarContent className="gap-0">
+        <SidebarContent className="gap-1 px-1">
           {mode === "credentials" ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <OrganizationSidebar
@@ -693,7 +698,7 @@ function UnlockedWorkspace({
           )}
           <ManagementNavigation active={management} onSelect={selectManagement} />
         </SidebarContent>
-        <SidebarFooter className="gap-1 border-t py-2">
+        <SidebarFooter className="gap-1 border-t border-sidebar-border p-2 pt-2">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton tooltip="Lock vault" onClick={() => void lock()}>
@@ -705,8 +710,11 @@ function UnlockedWorkspace({
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>
-      <SidebarInset className="min-h-0">
-        <header className="flex h-10 shrink-0 items-center gap-2 border-b px-5 lg:px-6">
+      <SidebarInset className="min-h-0 bg-transparent">
+        {/* Compact location strip: one row, vertically centered, owns no
+            vertical padding of its own. Each page's header sits directly
+            below at the standard page inset. */}
+        <header className="flex h-9 shrink-0 items-center gap-2 px-(--spacing-page-x) lg:px-(--spacing-page-x-lg)">
           {/* On narrow windows the sidebar is an off-canvas sheet, so the
               opener must live in the content chrome. Desktop keeps the
               collapse control inside the sidebar header instead. */}

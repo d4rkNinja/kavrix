@@ -12,6 +12,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { PageBody } from "@/components/layout/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -37,6 +38,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Toolbar } from "@/components/layout/section"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -205,27 +207,28 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2">
+      <Toolbar>
         <h2 className="mr-1 text-sm font-semibold">Secure notes</h2>
-        <div className="relative min-w-48 flex-1 sm:max-w-64">
+        <div className="relative min-w-40 flex-1 sm:max-w-64">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search note titles" aria-label="Search note titles" className="h-8 pl-8 text-sm" />
+          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search note titles" aria-label="Search note titles" className="pl-8 text-sm" />
         </div>
         <Button type="button" variant={pinnedOnly ? "secondary" : "outline"} size="sm" aria-pressed={pinnedOnly} onClick={() => setPinnedOnly((value) => !value)}>
           <Pin className="size-4" /> Pinned
         </Button>
-        <div className="w-44">
+        <div className="min-w-40 flex-1 sm:max-w-44">
           <FolderPicker service={organizationService} value={folderFilter} onChange={setFolderFilter} />
         </div>
-        <div className="w-56">
+        <div className="min-w-40 flex-1 sm:max-w-56">
           <TagPicker service={organizationService} selected={tagFilter} onChange={setTagFilter} />
         </div>
-        <Button type="button" size="sm" onClick={() => { setEditing(null); setEditingContent(""); setEditorOpen(true) }}>
+        <Button type="button" size="sm" className="ml-auto shrink-0" onClick={() => { setEditing(null); setEditingContent(""); setEditorOpen(true) }}>
           <Plus className="size-4" aria-hidden="true" /> New note
         </Button>
-      </div>
+      </Toolbar>
       {error ? (
-        <Alert variant="destructive" className="m-3 mb-0">
+        <PageBody className="flex-none">
+        <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>{error}</span>
             <Button type="button" size="sm" variant="outline" onClick={() => void refresh()}>
@@ -233,6 +236,7 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
             </Button>
           </AlertDescription>
         </Alert>
+        </PageBody>
       ) : null}
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
         <div className="min-h-0 border-b lg:border-b-0 lg:border-r">
@@ -256,7 +260,7 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
                 const row = (
                   <Button type="button" variant="ghost" onClick={() => selectNote(note)} aria-current={selected?.id === note.id ? "true" : undefined} className={cn("h-auto w-full justify-start gap-2 rounded-md px-2 py-2 text-left font-normal", selected?.id === note.id && "bg-accent")}>
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1 text-sm font-medium">{note.pinned ? <><Pin className="size-3" aria-hidden="true" /><span className="sr-only">Pinned</span></> : null}<span className="truncate">{note.title}</span></span>
+                      <span className="flex items-center gap-1 text-sm font-medium">{note.pinned ? <><Pin className="size-3" aria-hidden="true" /><span className="sr-only">Pinned</span></> : null}<span className="min-w-0 truncate" title={note.title}>{note.title}</span></span>
                       <span className="block truncate text-xs text-muted-foreground">{formatTimestamp(note.updatedAt)}</span>
                     </span>
                     {note.credentialId ? <Badge variant="secondary">credential</Badge> : null}
@@ -305,10 +309,10 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
         </div>
         <ScrollArea className="min-h-0">
           {selected ? (
-            <div className="grid gap-4 p-5">
+            <div className="grid gap-3 p-3 lg:p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <h2 className="text-xl font-semibold tracking-tight">{selected.title}</h2>
+                  <h2 className="text-panel-title leading-6 font-semibold">{selected.title}</h2>
                   <p className="mt-1 text-xs text-muted-foreground">Updated {formatTimestamp(selected.updatedAt)}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -352,9 +356,9 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
                   </EmptyContent>
                 </Empty>
               ) : selected.format === "markdown" ? (
-                <div className="rounded-lg border p-4"><MarkdownPreview content={shownContent} /></div>
+                <div className="rounded-lg border p-3"><MarkdownPreview content={shownContent} /></div>
               ) : (
-                <pre className="whitespace-pre-wrap break-words rounded-lg border p-4 text-sm leading-6">{shownContent}</pre>
+                <pre className="whitespace-pre-wrap break-words rounded-lg border p-3 text-sm leading-6">{shownContent}</pre>
               )}
             </div>
           ) : (
@@ -420,7 +424,7 @@ export function SecureNotesScreen({ service }: { service: NoteService }) {
         </AlertDialog>
       ) : (
         <Dialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) setConfirmAction(null) }}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent size="md">
             <DialogHeader>
               <DialogTitle>
                 {confirmAction?.kind === "reveal" ? "Reveal secure note?" : confirmAction?.kind === "copy" ? "Copy secure note?" : "Edit sensitive note?"}

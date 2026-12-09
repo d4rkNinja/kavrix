@@ -13,6 +13,7 @@ import {
   TriangleAlert,
 } from "lucide-react"
 
+import { Toolbar } from "@/components/layout/section"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -79,6 +80,7 @@ export function VariableTable({
   }, [variables, query])
 
   const allSelected = filtered.length > 0 && filtered.every((variable) => selected.has(variable.id))
+  const someSelected = filtered.some((variable) => selected.has(variable.id))
   const selectedVariables = variables.filter((variable) => selected.has(variable.id))
 
   function toggleAll(checked: boolean) {
@@ -115,7 +117,7 @@ export function VariableTable({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 px-5 py-2">
+      <Toolbar className="border-b-0">
         <div className="relative min-w-48 flex-1 sm:max-w-72">
           <Search
             className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -126,7 +128,7 @@ export function VariableTable({
             placeholder="Search variables…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            className="h-8 pl-7 text-xs"
+            className="pl-7 text-xs"
           />
         </div>
         <span className="text-xs text-muted-foreground">
@@ -161,10 +163,10 @@ export function VariableTable({
             </Button>
           </>
         )}
-      </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      </Toolbar>
+      <div className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto">
         {variables.length === 0 ? (
-          <Empty className="m-3">
+          <Empty className="mx-3 my-3 lg:mx-4">
             <EmptyHeader>
               <EmptyTitle>No variables in this environment</EmptyTitle>
               <EmptyDescription>
@@ -176,7 +178,7 @@ export function VariableTable({
             </Button>
           </Empty>
         ) : filtered.length === 0 ? (
-          <Empty className="m-3">
+          <Empty className="mx-3 my-3 lg:mx-4">
             <EmptyHeader>
               <EmptyTitle>No variables match the search</EmptyTitle>
               <EmptyDescription>Clear the search to see all {variables.length} variables again.</EmptyDescription>
@@ -194,6 +196,7 @@ export function VariableTable({
                     <Checkbox
                       aria-label="Select all visible variables"
                       checked={allSelected}
+                      indeterminate={someSelected && !allSelected}
                       onCheckedChange={(checked) => toggleAll(checked === true)}
                     />
                   </TableHead>
@@ -234,7 +237,7 @@ export function VariableTable({
                     ) : null}
                     <TableCell className="max-w-72">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate font-mono text-xs font-medium">{variable.name}</span>
+                        <span className="min-w-0 truncate font-mono text-xs font-medium" title={variable.name}>{variable.name}</span>
                         {worst ? (
                           <Tooltip>
                             <TooltipTrigger
@@ -265,7 +268,7 @@ export function VariableTable({
                         ) : null}
                       </div>
                       {variable.description ? (
-                        <div className="max-w-64 truncate text-xs text-muted-foreground">
+                        <div className="max-w-64 truncate text-xs text-muted-foreground" title={variable.description}>
                           {variable.description}
                         </div>
                       ) : null}
@@ -279,7 +282,7 @@ export function VariableTable({
                           <span className="font-sans">Empty</span>
                         ) : (
                           <>
-                            <span aria-hidden="true" className="tracking-widest">
+                            <span aria-hidden="true" className="">
                               ••••••
                             </span>
                             <span className="sr-only">

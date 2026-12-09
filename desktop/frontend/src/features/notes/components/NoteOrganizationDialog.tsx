@@ -71,7 +71,7 @@ export function NoteOrganizationDialog({
 
   return (
     <Dialog open={note !== null} onOpenChange={(next) => { if (!next) onClose() }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Note folder and tags</DialogTitle>
           <DialogDescription>

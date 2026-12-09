@@ -1,4 +1,4 @@
-import { ChevronDown, Code2, KeyRound, LifeBuoy } from "lucide-react"
+﻿import { ChevronDown, Code2, KeyRound, LifeBuoy } from "lucide-react"
 
 import {
   Collapsible,
@@ -29,7 +29,7 @@ const capabilities = [
 
 export function WelcomeStep() {
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <ul className="flex flex-col gap-4">
         {capabilities.map((item) => (
           <li key={item.title} className="flex items-start gap-3">
@@ -47,10 +47,7 @@ export function WelcomeStep() {
       </ul>
 
       <Collapsible>
-        <CollapsibleTrigger
-          type="button"
-          className="group flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
-        >
+        <CollapsibleTrigger type="button" variant="inline">
           <ChevronDown
             className="size-3.5 transition-transform group-data-[panel-open]:rotate-180 motion-reduce:transition-none"
             aria-hidden="true"

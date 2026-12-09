@@ -86,13 +86,13 @@ export function PassphraseGeneratorDialog({
         }
       }}
     >
-      <DialogContent className="dialog-body sm:max-w-md">
+      <DialogContent size="md" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4">
+        <div className="dialog-scroll grid gap-4">
           <div className="grid gap-2">
             <Label htmlFor="passphrase-reference-word">Reference word</Label>
             <Input

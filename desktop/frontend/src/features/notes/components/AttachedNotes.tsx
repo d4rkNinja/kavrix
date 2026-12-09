@@ -189,7 +189,7 @@ export function AttachedNotes({
   const shownContent = viewing && revealed?.noteId === viewing.id ? revealed.content : null
 
   return (
-    <section className="border-t px-4 py-3">
+    <section className="border-t py-3">
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-sm font-medium">Notes <span className="text-muted-foreground">{loadingNotes ? "…" : notes.length}</span></h3>
         <Button type="button" variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
@@ -212,7 +212,7 @@ export function AttachedNotes({
                   <span className="sr-only">Pinned</span>
                 </>
               ) : null}
-              <Button type="button" variant="link" size="sm" className="h-auto min-w-0 flex-1 justify-start truncate p-0 text-left font-normal" onClick={() => openViewer(note)}>
+              <Button type="button" variant="link" size="sm" className="min-w-0 flex-1 justify-start truncate text-left font-normal" onClick={() => openViewer(note)}>
                 {note.title}
               </Button>
               {note.sensitivity === "sensitive" ? <Badge variant="destructive">sensitive</Badge> : null}
@@ -290,7 +290,7 @@ export function AttachedNotes({
       />
 
       <Dialog open={viewing !== null && editing === null} onOpenChange={(next) => { if (!next) { setViewing(null); setRevealed(null) } }}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent size="xl" className="dialog-frame">
           <DialogHeader>
             <DialogTitle>{viewing?.title}</DialogTitle>
             <DialogDescription>
@@ -298,7 +298,7 @@ export function AttachedNotes({
             </DialogDescription>
           </DialogHeader>
           {viewing ? (
-            <div className="grid max-h-96 gap-3 overflow-y-auto">
+            <div className="dialog-scroll grid gap-3">
               <div className="flex flex-wrap gap-1">
                 <Badge variant={viewing.sensitivity === "sensitive" ? "destructive" : "secondary"}>{viewing.sensitivity}</Badge>
                 <Badge variant="outline">{viewing.format}</Badge>
@@ -357,7 +357,7 @@ export function AttachedNotes({
         </AlertDialog>
       ) : (
         <Dialog open={pending !== null} onOpenChange={(next) => { if (!next) setPending(null) }}>
-          <DialogContent className="sm:max-w-md">
+          <DialogContent size="md">
             <DialogHeader>
               <DialogTitle>
                 {pending?.kind === "reveal" ? "Reveal secure note?" : pending?.kind === "copy" ? "Copy secure note?" : "Edit sensitive note?"}

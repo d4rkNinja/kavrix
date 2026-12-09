@@ -188,14 +188,14 @@ export function NoteEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose() }}>
-      <DialogContent className="dialog-body sm:max-w-2xl">
+      <DialogContent size="2xl" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>{existing ? "Edit secure note" : "New secure note"}</DialogTitle>
           <DialogDescription>
             Content is encrypted in the vault. Drafts are held only in memory and are never written to browser storage.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3 pr-1">
+        <div className="dialog-scroll grid gap-3 pr-1">
           <div className="grid gap-1.5">
             <Label htmlFor="note-title">Title</Label>
             <Input id="note-title" value={title} maxLength={256} onChange={(event) => setTitle(event.target.value)} autoFocus />
@@ -233,7 +233,7 @@ export function NoteEditorDialog({
             <Label htmlFor="note-tags">Tags</Label>
             <TagPicker id="note-tags" service={organizationService} selected={tags} onChange={setTags} disabled={Boolean(credential)} />
           </div>
-          <div className="flex flex-wrap gap-4">
+          <div className="flex flex-wrap gap-3">
             <div className="flex items-center gap-2 text-sm">
               <Checkbox id="note-sensitive" checked={sensitive} onCheckedChange={(value) => setSensitive(value === true)} />
               <Label htmlFor="note-sensitive" className="font-normal">Sensitive content</Label>

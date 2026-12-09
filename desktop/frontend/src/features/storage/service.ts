@@ -3,6 +3,7 @@ import type {
   DatabasePingResult,
   DatabaseStatus,
   ProfileSummary,
+  RegisterProfileInput,
   StorageService,
   VaultMetadata,
 } from "./contracts"
@@ -16,9 +17,56 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
   return (await tauriInvoke(command, args)) as T
 }
 
+function profileSummary(value: unknown, operation: string): ProfileSummary {
+  const record = value as Record<string, unknown> | null
+  if (
+    record === null ||
+    typeof record !== "object" ||
+    typeof record.id !== "string" ||
+    typeof record.current !== "boolean" ||
+    typeof record.keyFile !== "string" ||
+    typeof record.storage !== "object" ||
+    record.storage === null ||
+    typeof record.keyFilePresent !== "boolean" ||
+    typeof record.storagePresent !== "boolean"
+  ) {
+    throw new Error(`The ${operation} response was malformed.`)
+  }
+  // The Rust transport is secret-free by construction; refuse to surface a
+  // response that violates that contract instead of rendering it.
+  if ("passphrase" in record || "mongoUri" in record) {
+    throw new Error(`The ${operation} response violated the secret-free contract.`)
+  }
+  return value as ProfileSummary
+}
+
 export function createTauriStorageService(): StorageService {
   return {
     listProfiles: () => invoke<ProfileSummary[]>("profile_list"),
+    async profileStatus(profileId) {
+      const value: unknown = await invoke("profile_status", {
+        request: { profileId: profileId ?? null },
+      })
+      return profileSummary(value, "profile_status")
+    },
+    async registerProfile(input: RegisterProfileInput) {
+      const value: unknown = await invoke("profile_register", {
+        request: {
+          profileId: input.profileId,
+          kind: input.kind,
+          dataFile: input.dataFile ?? null,
+          database: input.database ?? null,
+          databaseCollection: input.databaseCollection ?? null,
+          vaultCollection: input.vaultCollection ?? null,
+          allowInsecureTransport: input.allowInsecureTransport ?? null,
+          keyFile: input.keyFile,
+          passphrase: input.passphrase,
+          mongoUri: input.mongoUri ?? null,
+          configDir: input.configDir ?? null,
+        },
+      })
+      return profileSummary(value, "profile_register")
+    },
     databaseStatus: () => invoke<DatabaseStatus>("database_status"),
     async pingDatabase(mongoUri?: string) {
       return await invoke<DatabasePingResult>("database_ping", {

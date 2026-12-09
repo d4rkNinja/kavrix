@@ -135,7 +135,7 @@ function EditFieldLabelDialog({
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>Edit field label</DialogTitle>
             <DialogDescription>
@@ -146,7 +146,7 @@ function EditFieldLabelDialog({
           <div className="grid gap-3">
             <div className="grid gap-1">
               <span className="text-xs font-medium text-muted-foreground">Stable key</span>
-              <code className="rounded border bg-muted px-2 py-1 font-mono text-xs">
+              <code className="min-w-0 rounded border bg-muted px-2 py-1 font-mono text-xs break-all">
                 {field.key}
               </code>
             </div>
@@ -422,13 +422,15 @@ function AddCustomFieldDialog({
           }
         }}
       >
-        <DialogContent className="dialog-body sm:max-w-xl">
+        <DialogContent size="xl" className="dialog-frame">
           <DialogHeader>
             <DialogTitle>Add custom field</DialogTitle>
             <DialogDescription>
               Add one field definition and optionally its initial value. Rust validation remains authoritative.
             </DialogDescription>
           </DialogHeader>
+          <div className="dialog-scroll">
+          <div className="grid gap-3">
           <CustomFieldBuilder
             fields={fields}
             existingKeys={credential.fields.map((field) => field.key)}
@@ -440,6 +442,8 @@ function AddCustomFieldDialog({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
+          </div>
+          </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={closeDialog}>
               Cancel
@@ -576,10 +580,10 @@ export function CredentialDetailsPane({
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-5 p-5">
+    <div className="grid w-full gap-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="break-words text-xl font-semibold tracking-tight">
+          <h2 className="break-words text-panel-title leading-6 font-semibold">
             {credential.name}
           </h2>
           {credential.description ? (

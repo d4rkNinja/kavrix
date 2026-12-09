@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
 import { Activity, RefreshCw, Search } from "lucide-react"
 
+import { PageBody, PageHeader } from "@/components/layout/page"
+import { Toolbar } from "@/components/layout/section"
 import { MetricSummary } from "@/components/layout/metric-summary"
 import { formatTimestamp } from "@/lib/format"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -161,7 +163,7 @@ export function UsageScreen({
         accessorKey: "requestedAt",
         sortable: true,
         cell: ({ value }) => (
-          <span className="text-xs whitespace-nowrap text-muted-foreground">{formatTimestamp(String(value))}</span>
+          <span className="font-technical text-xs whitespace-nowrap text-muted-foreground tabular-nums">{formatTimestamp(String(value))}</span>
         ),
       },
       {
@@ -171,8 +173,8 @@ export function UsageScreen({
         sortable: true,
         cell: ({ row }) => (
           <div className="max-w-48">
-            <div className="truncate text-xs font-medium">{row.projectName}</div>
-            <div className="truncate text-xs text-muted-foreground">
+            <div className="truncate text-control font-medium" title={row.projectName}>{row.projectName}</div>
+            <div className="truncate text-xs text-muted-foreground" title={row.environmentNames.join(", ") || "no environment"}>
               {row.environmentNames.join(", ") || "no environment"}
             </div>
           </div>
@@ -237,10 +239,10 @@ export function UsageScreen({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <header className="flex flex-wrap items-start gap-3 border-b px-5 py-4 lg:px-6">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto">
+      <PageHeader>
         <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Usage</h1>
+          <h1 className="text-page-title font-semibold tracking-tight text-balance">Usage</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Authenticated, secret-free execution evidence from this vault.
           </p>
@@ -249,9 +251,9 @@ export function UsageScreen({
         <Button type="button" variant="outline" size="sm" onClick={() => setRefreshNonce((value) => value + 1)}>
           <RefreshCw /> Refresh
         </Button>
-      </header>
+      </PageHeader>
 
-      <div className="px-5 lg:px-6">
+      <PageBody className="flex-none">
         {statsLoading ? (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-busy="true">
             {Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-16 w-full" />)}
@@ -292,9 +294,9 @@ export function UsageScreen({
             ]}
           />
         )}
-      </div>
+      </PageBody>
 
-      <div className="flex flex-wrap items-start gap-2 px-5 py-3 lg:px-6">
+      <Toolbar className="border-b-0">
         <Select
           value={projectId || "all"}
           onValueChange={(value) => {
@@ -302,7 +304,7 @@ export function UsageScreen({
             setEnvironmentId("")
           }}
         >
-          <SelectTrigger size="sm" className="w-44" aria-label="Filter by project">
+          <SelectTrigger size="sm" className="min-w-40 flex-1 sm:max-w-44" aria-label="Filter by project">
             <SelectValue>
               {projectId
                 ? (projects.find((project) => project.id === projectId)?.name ?? "Selected project")
@@ -324,7 +326,7 @@ export function UsageScreen({
             }}
             disabled={!projectId || environments.length === 0}
           >
-            <SelectTrigger size="sm" className="w-44" aria-label="Filter by environment">
+            <SelectTrigger size="sm" className="min-w-40 flex-1 sm:max-w-44" aria-label="Filter by environment">
               <SelectValue>
                 {environmentId
                   ? (environments.find((environment) => environment.id === environmentId)?.name ?? "Selected environment")
@@ -350,7 +352,7 @@ export function UsageScreen({
             setStatus(!value || value === "all" ? "" : value)
           }}
         >
-          <SelectTrigger size="sm" className="w-40" aria-label="Filter by status">
+          <SelectTrigger size="sm" className="min-w-40 flex-1 sm:max-w-40" aria-label="Filter by status">
             <SelectValue>{status || "Any status"}</SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -371,7 +373,7 @@ export function UsageScreen({
             setTimeRange(value || "any")
           }}
         >
-          <SelectTrigger size="sm" className="w-36" aria-label="Filter by time range">
+          <SelectTrigger size="sm" className="min-w-40 flex-1 sm:max-w-36" aria-label="Filter by time range">
             <SelectValue>
               {timeRange === "any"
                 ? "Any time"
@@ -392,7 +394,7 @@ export function UsageScreen({
         <Input
           aria-label="Filter by agent id"
           placeholder="Agent id"
-          className="h-8 w-36 text-xs"
+          className="w-36 text-xs"
           value={agentInput}
           onChange={(event) => {
             setAgentInput(event.target.value)
@@ -403,7 +405,7 @@ export function UsageScreen({
           <Input
             aria-label="Search executions"
             placeholder="Search executable, project, environment…"
-            className="h-8 pl-7 text-xs"
+            className="pl-7 text-xs"
             value={search}
             onChange={(event) => {
               setSearch(event.target.value)
@@ -415,10 +417,11 @@ export function UsageScreen({
             Clear filters
           </Button>
         ) : null}
-      </div>
+      </Toolbar>
 
       {error ? (
-        <Alert variant="destructive" className="mx-5 mb-2">
+        <PageBody className="flex-none">
+        <Alert variant="destructive">
           <AlertTitle>Usage could not be loaded</AlertTitle>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>{error}</span>
@@ -427,9 +430,10 @@ export function UsageScreen({
             </Button>
           </AlertDescription>
         </Alert>
+        </PageBody>
       ) : null}
 
-      <div className="min-h-0 flex-1 px-5 pb-4 lg:px-6">
+      <PageBody className="min-h-0 flex-1">
         {loading ? (
           <div className="grid gap-2" aria-busy="true">
             {Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-9 w-full" />)}
@@ -477,7 +481,7 @@ export function UsageScreen({
             <DataTablePagination />
           </DataTable>
         )}
-      </div>
+      </PageBody>
 
       <ExecutionDetailSheet
         executionId={selectedExecution}

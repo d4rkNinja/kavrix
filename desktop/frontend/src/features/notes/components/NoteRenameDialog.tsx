@@ -66,7 +66,7 @@ export function NoteRenameDialog({
 
   return (
     <Dialog open={note !== null} onOpenChange={(next) => { if (!next) onClose() }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Rename secure note</DialogTitle>
           <DialogDescription>

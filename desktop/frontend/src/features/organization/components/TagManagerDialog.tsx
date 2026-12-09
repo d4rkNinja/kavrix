@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import {
   Dialog,
   DialogContent,
@@ -139,7 +140,7 @@ export function TagManagerDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent size="lg" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>Manage tags</DialogTitle>
           <DialogDescription>
@@ -153,13 +154,14 @@ export function TagManagerDialog({
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
+        <div className="dialog-scroll">
         <ScrollArea className="max-h-80">
           <div className="grid gap-1 pr-2">
             {tags.length === 0 ? (
-              <p className="py-4 text-center text-sm text-muted-foreground">No tags in this vault yet.</p>
+              <p className="py-3 text-center text-sm text-muted-foreground">No tags in this vault yet.</p>
             ) : null}
             {tags.map((tag) => (
-              <div key={tag.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5 transition-colors hover:bg-hover motion-reduce:transition-none">
+              <div key={tag.id} className="flex flex-nowrap items-center gap-2 rounded-md border px-2 py-1.5 transition-colors hover:bg-hover motion-reduce:transition-none">
                 {edit?.tag.id === tag.id ? (
                   <form
                     className="flex min-w-0 flex-1 items-center gap-1"
@@ -177,7 +179,6 @@ export function TagManagerDialog({
                     <Input
                       value={edit.name}
                       maxLength={128}
-                      className="h-8"
                       autoFocus
                       onChange={(event) => setEdit({ tag, name: event.target.value })}
                     />
@@ -189,11 +190,13 @@ export function TagManagerDialog({
                     <TagBadge tag={tag} className="max-w-full min-w-0 gap-1">
                       <span className="truncate">{tag.name}</span>
                     </TagBadge>
-                    <span className="text-xs text-muted-foreground">
+                    <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
                       {tag.usageCount} credential{tag.usageCount === 1 ? "" : "s"}
                       {tag.noteUsageCount > 0 ? `, ${tag.noteUsageCount} note${tag.noteUsageCount === 1 ? "" : "s"}` : ""}
                     </span>
-                    <div className="flex-1" />
+                    <div className="min-w-1 flex-1" />
+                    {/* Fixed right cluster: colors + row actions never wrap, regardless of tag-name length. */}
+                    <div className="flex shrink-0 items-center gap-0.5">
                     <div role="group" aria-label={`Color for ${tag.name}`} className="flex items-center gap-0.5">
                       {TAG_COLORS.map((color) => {
                         const active = tag.color === color || (!tag.color && color === "")
@@ -208,11 +211,14 @@ export function TagManagerDialog({
                                   disabled={busy}
                                   aria-label={color ? `Set ${tagColorLabel(color)} color for ${tag.name}` : `Clear color for ${tag.name}`}
                                   aria-pressed={active}
-                                  className={`rounded-full transition-shadow hover:bg-hover hover:ring-2 hover:ring-ring/40 motion-reduce:transition-none ${active ? "ring-2 ring-ring" : ""}`}
+                                  className="rounded-full transition-shadow hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
                                   onClick={() => void setColor(tag, color)}
                                 >
                                   <span
-                                    className="size-3.5 rounded-full border bg-(--tag-color)"
+                                    className={cn(
+                                      "size-3.5 rounded-full border bg-(--tag-color)",
+                                      active && "ring-2 ring-ring ring-offset-2 ring-offset-popover",
+                                    )}
                                     style={{ "--tag-color": color || "transparent" } as CSSProperties}
                                   />
                                 </Button>
@@ -232,12 +238,14 @@ export function TagManagerDialog({
                     <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${tag.name}`} onClick={() => setRemove(tag)}>
                       <Trash2 className="size-3.5" />
                     </Button>
+                    </div>
                   </>
                 )}
               </div>
             ))}
           </div>
         </ScrollArea>
+        </div>
 
         <AlertDialog open={merge !== null} onOpenChange={(next) => { if (!next) setMerge(null) }}>
           <AlertDialogContent>

@@ -59,6 +59,40 @@ Credential version history is now reachable: `kavrix item history
 list|show|restore` call the existing authenticated history service, with
 restore requiring explicit confirmation.
 
+## Interface-integration audit (2026-12-09)
+
+A complete engine-to-interface audit (see
+`docs/engineering/interface-integration-rules.md`,
+`docs/testing/interface-parity-matrix.md`, and
+`docs/testing/end-to-end-verification.md`) found the shared-engine
+architecture sound — CLI, TUI, and desktop all call the same services, no
+production mocks exist outside tests and the dev-only browser preview, and
+execution authorization is enforced inside Rust — with three defects fixed:
+
+1. **Tauri ACL gap:** the 12 storage commands (`profile_*`, `vault_admin_*`,
+   `database_*`) were registered in Rust and called by the frontend but
+   missing from the `build.rs` manifest, generated permission files, and
+   `desktop/capabilities/default.json`; production would have denied them.
+   All four layers now cover 117/117 commands.
+2. **Windows test portability:** two CLI black-box execution scenarios drove
+   `/bin/sh` unconditionally and failed on Windows; they are now gated
+   `#[cfg(unix)]` (the engine correctly refuses shell spawning).
+3. **Unused IPC surface:** `profile_status`/`profile_register` had no
+   frontend service methods; both are now wired with secret-free-contract
+   response validation and tests.
+
+`rustix` is now a Unix-only target dependency, removing the Windows
+unused-dependency warning without dropping the Unix process/locking code
+that needs it.
+
+Remaining honest limits: policy/grant evaluation is still absent (the nine
+deferred areas fail closed — execution proceeds only on reveal-policy +
+confirmation semantics, which is a recorded gap, not a verified control);
+live MongoDB transaction evidence, native-window visual inspection, and
+`cargo audit`/`deny` were unavailable in the audit environment. The Rust
+implementation remains a Phase 1 development preview per `AGENTS.md`; this
+audit does not upgrade that status.
+
 ## What is deferred
 
 - MongoDB transaction-capable integration evidence (requires a live server).

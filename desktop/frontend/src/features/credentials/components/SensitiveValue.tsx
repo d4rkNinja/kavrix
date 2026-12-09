@@ -221,7 +221,7 @@ export function SensitiveValue({
         open={confirming !== null}
         onOpenChange={(open) => !open && setConfirming(null)}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>
               {confirming === "reveal" ? "Reveal sensitive value?" : "Copy sensitive value?"}

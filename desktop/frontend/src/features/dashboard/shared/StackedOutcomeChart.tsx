@@ -51,7 +51,7 @@ export function StackedOutcomeChart({ outcomes }: { outcomes: OutcomeCount[] }) 
               <span>{outcome.label}</span>
               <span className="font-mono tabular-nums text-muted-foreground">{outcome.count}</span>
               {outcome.active ? (
-                <span className="rounded border px-1 text-xs uppercase tracking-wide text-muted-foreground">
+                <span className="rounded border px-1 text-xs text-muted-foreground">
                   Active
                 </span>
               ) : null}

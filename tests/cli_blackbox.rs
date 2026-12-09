@@ -1869,6 +1869,7 @@ fn init_blackbox_vault(dir: &TestDir, master: &str, recovery: &str) -> PathBuf {
 }
 
 #[test]
+#[cfg(unix)] // Drives /bin/sh -c; Windows has no /bin/sh and Kavrix never spawns a shell.
 #[allow(clippy::too_many_lines)] // One end-to-end scenario; splitting would duplicate vault setup.
 fn project_environment_execution_and_usage_round_trip_redacts_and_persists() {
     let _serial = blackbox_serial();
@@ -2500,6 +2501,7 @@ fn project_environment_lifecycle_dotenv_history_and_canaries() {
 }
 
 #[test]
+#[cfg(unix)] // Drives /bin/sh -c; Windows has no /bin/sh and Kavrix never spawns a shell.
 #[allow(clippy::too_many_lines)]
 fn managed_execution_injects_environments_and_propagates_outcomes() {
     let _serial = blackbox_serial();

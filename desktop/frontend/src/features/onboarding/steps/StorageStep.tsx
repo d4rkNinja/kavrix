@@ -1,4 +1,4 @@
-import { useState } from "react"
+﻿import { useState } from "react"
 import { Database, LoaderCircle, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -77,7 +77,7 @@ export function StorageStep({
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <StorageSelector
         value={draft.storageType}
         disabled={disabled}
@@ -98,9 +98,9 @@ export function StorageStep({
           onPickFile={chooseDataFile}
         />
       ) : (
-        <div className="flex flex-col gap-5 border-t pt-5">
+        <div className="flex flex-col gap-4 border-t pt-4">
           <div>
-            <h3 className="flex items-center gap-2 text-base font-semibold">
+            <h3 className="flex items-center gap-2 text-section-title font-semibold">
               <Database className="size-4 text-muted-foreground" aria-hidden="true" />
               MongoDB settings
             </h3>
@@ -183,7 +183,7 @@ export function StorageStep({
             label="MongoDB connection URI"
             value={mongoUri}
             onChange={onMongoUriChange}
-            placeholder="mongodb+srv://…"
+            placeholder="mongodb+srv://â€¦"
             disabled={disabled}
             autoComplete="off"
             error={mongoUriIssue?.message ?? null}

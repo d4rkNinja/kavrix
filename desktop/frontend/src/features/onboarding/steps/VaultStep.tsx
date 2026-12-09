@@ -1,4 +1,4 @@
-import { FolderKanban, KeyRound } from "lucide-react"
+﻿import { FolderKanban, KeyRound } from "lucide-react"
 
 import { FieldDescription, FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -43,7 +43,7 @@ export function VaultStep({
   const remainingIssues = unmappedIssues(validation.issues, VAULT_FIELDS)
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <Label htmlFor="vault-name">Vault name</Label>
         <Input
@@ -68,8 +68,8 @@ export function VaultStep({
         ) : null}
       </div>
 
-      <section className="flex flex-col gap-3 border-t pt-5">
-        <h2 className="text-base font-semibold">What lives in this vault</h2>
+      <section className="flex flex-col gap-3 border-t pt-4">
+        <h2 className="text-section-title font-semibold">What lives in this vault</h2>
         <ul className="grid gap-3 sm:grid-cols-2">
           {workspaces.map((workspace) => (
             <li key={workspace.title} className="flex min-w-0 items-start gap-2.5">
@@ -78,7 +78,7 @@ export function VaultStep({
                 aria-hidden="true"
               />
               <div className="min-w-0">
-                <h3 className="text-base font-semibold">{workspace.title}</h3>
+                <h3 className="text-section-title font-semibold">{workspace.title}</h3>
                 <p className="mt-0.5 text-sm leading-5 text-muted-foreground">
                   {workspace.description}
                 </p>

@@ -9,6 +9,7 @@ import {
   Search,
 } from "lucide-react"
 
+import { Toolbar } from "@/components/layout/section"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -75,7 +76,7 @@ export function CredentialToolbar({
 }) {
   const activeTemplate = templates.find((template) => template.id === templateId)
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2">
+    <Toolbar>
       <h2 className="mr-1 truncate text-sm font-semibold">{title}</h2>
       <div className="relative min-w-48 flex-1 sm:max-w-64">
         <Search
@@ -87,7 +88,7 @@ export function CredentialToolbar({
           onChange={(event) => onQueryChange(event.target.value)}
           placeholder="Search credentials"
           aria-label="Search credentials"
-          className="h-8 pl-8 text-sm"
+          className="pl-8 text-sm"
         />
       </div>
       <div className="flex items-center gap-2">
@@ -180,6 +181,6 @@ export function CredentialToolbar({
           New credential
         </Button>
       </div>
-    </div>
+    </Toolbar>
   )
 }

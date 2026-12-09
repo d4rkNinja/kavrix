@@ -29,8 +29,11 @@ export function ModeSwitcher({
   onRequestMode,
 }: {
   mode: VaultMode
-  /** Returns true when the mode switched immediately. */
-  onRequestMode: (next: VaultMode) => boolean
+  /**
+   * Returns true when the mode switched immediately. The second argument
+   * marks keyboard-initiated requests, which commit without choreography.
+   */
+  onRequestMode: (next: VaultMode, initiatedByKeyboard?: boolean) => boolean
 }) {
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const last = SEGMENTS.length - 1
@@ -45,7 +48,7 @@ export function ModeSwitcher({
     // A dirty panel parks the switch behind a guard: keep focus on the
     // currently selected tab so roving tabindex never lands on an
     // unselected segment.
-    if (onRequestMode(target.id)) {
+    if (onRequestMode(target.id, true)) {
       document.getElementById(`vault-mode-tab-${target.id}`)?.focus()
     }
   }
@@ -58,7 +61,7 @@ export function ModeSwitcher({
     >
       <TabsList
         aria-label="Vault workspace mode"
-        className="grid h-11 w-full grid-cols-2 gap-1 rounded-lg border bg-muted/40 p-1 group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:grid-cols-1"
+        className="grid h-(--density-control) w-full grid-cols-2 gap-0.5 rounded-surface border bg-muted/40 p-1 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:w-9 group-data-[collapsible=icon]:grid-cols-1"
       >
         {SEGMENTS.map((segment, index) => {
           const Icon = segment.icon
@@ -68,11 +71,12 @@ export function ModeSwitcher({
               value={segment.id}
               id={`vault-mode-tab-${segment.id}`}
               aria-controls="vault-workspace-panel"
+              title={segment.label}
               onKeyDown={(event) => onKeyDown(event, index)}
-              className="h-full min-w-0 gap-1.5 rounded-md px-2 text-xs font-medium data-[state=active]:shadow-sm"
+              className="h-full min-w-0 gap-0.5 rounded-control px-1.5 text-xs font-medium group-data-[collapsible=icon]:size-7 group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:p-0"
             >
               <Icon aria-hidden="true" className="size-4 shrink-0" />
-              <span className="truncate group-data-[collapsible=icon]:sr-only">{segment.label}</span>
+              <span className="whitespace-nowrap group-data-[collapsible=icon]:sr-only">{segment.label}</span>
             </TabsTrigger>
           )
         })}

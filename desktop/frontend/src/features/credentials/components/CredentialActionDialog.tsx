@@ -165,7 +165,7 @@ export function CredentialActionDialog({
 
   return (
     <Dialog open={action !== null} onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{actionLabel}?</DialogTitle>
           <DialogDescription>

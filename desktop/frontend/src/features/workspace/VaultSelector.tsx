@@ -13,6 +13,7 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { cn } from "@/lib/utils"
 import type { VaultSummary } from "@/features/credentials/contracts"
 
 /**
@@ -40,8 +41,9 @@ export function VaultSelector({
           <Button
             type="button"
             variant="outline"
-            aria-label="Active vault. Open vault switcher."
-            className="h-auto w-full justify-between gap-2 px-2 py-2"
+            aria-label="Active vault, unlocked. Open vault switcher."
+            title={activeVaultId ? `Vault ${shortId(activeVaultId)} — unlocked. Switch vault` : "Switch vault"}
+            className="h-auto w-full justify-between gap-2 px-2 py-2 group-data-[collapsible=icon]:size-9 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
           />
         }
       >
@@ -64,6 +66,16 @@ export function VaultSelector({
         <ChevronsUpDown
           className="size-3.5 shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden"
           aria-hidden="true"
+        />
+        {/* Icon rail legibility: the vault mark reads as identity; a small
+            shield glyph (paired with the trigger title/aria-label above,
+            never color alone) says the session is unlocked. */}
+        <ShieldCheck
+          aria-hidden="true"
+          className={cn(
+            "absolute top-1 right-1 hidden size-3 text-muted-foreground",
+            "group-data-[collapsible=icon]:block",
+          )}
         />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-0">

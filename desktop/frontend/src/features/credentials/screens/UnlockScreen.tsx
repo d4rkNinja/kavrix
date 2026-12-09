@@ -62,13 +62,13 @@ export function UnlockScreen({
   }
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="h-full overflow-x-clip overflow-y-auto">
       <div className="flex min-h-full items-center justify-center px-6 py-10">
         <div className="w-full max-w-sm">
           <header className="mb-6 space-y-2">
             <div className="flex items-center gap-4" aria-hidden="true">
               <LockMatrix />
-              <p className="font-display text-4xl leading-none font-medium tracking-wide uppercase">
+              <p className="font-display text-4xl leading-none font-medium tracking-wide">
                 Kavrix
               </p>
             </div>
@@ -104,7 +104,7 @@ export function UnlockScreen({
             <Collapsible open={showConnection} onOpenChange={setShowConnection}>
               <CollapsibleTrigger
                 type="button"
-                className="flex w-full cursor-pointer items-center justify-between border-t py-3 text-left text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+                className="border-t py-3 text-muted-foreground hover:bg-transparent hover:text-foreground"
               >
                 <span>Advanced: remote database connection</span>
                 <ChevronDown

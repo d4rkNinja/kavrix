@@ -22,7 +22,7 @@ export function SplashScreen({ exiting = false }: { exiting?: boolean }) {
     >
       <div className="flex flex-col items-center gap-3">
         <KavrixMark className={cn("size-12 text-foreground", styles.mark)} />
-        <p className={cn("font-display text-2xl font-medium tracking-widest uppercase", styles.wordmark)}>Kavrix</p>
+        <p className={cn("font-display text-2xl font-medium tracking-widest", styles.wordmark)}>Kavrix</p>
         <p className={cn("text-sm text-muted-foreground", styles.caption)}>
           Preparing your secure vault
         </p>

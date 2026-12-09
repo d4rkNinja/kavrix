@@ -1,4 +1,4 @@
-import { useState } from "react"
+﻿import { useState } from "react"
 import {
   CircleCheck,
   FolderKanban,
@@ -39,7 +39,7 @@ export function CompletionStep({
     try {
       const status = await service.status()
       setActionMessage(
-        `Backend status: ${status.state}${status.message ? ` — ${sanitizeDisplayText(status.message, 240)}` : ""}`,
+        `Backend status: ${status.state}${status.message ? ` â€” ${sanitizeDisplayText(status.message, 240)}` : ""}`,
       )
     } catch (error) {
       setActionMessage(normalizeOnboardingError(error).message)
@@ -58,7 +58,7 @@ export function CompletionStep({
     : []
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       {result === null ? (
         <Alert>
           <TriangleAlert aria-hidden="true" />
@@ -70,11 +70,11 @@ export function CompletionStep({
           </AlertDescription>
         </Alert>
       ) : (
-        <section aria-label="Verified initialization result" className="flex flex-col gap-4 border-b pb-5">
+        <section aria-label="Verified initialization result" className="flex flex-col gap-4 border-b pb-4">
           <div className="flex items-start gap-3">
             <CircleCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
             <div className="min-w-0">
-              <h2 className="text-base font-semibold tracking-tight">
+              <h2 className="text-section-title font-semibold tracking-tight">
                 Vault initialized
               </h2>
               <p className="mt-1 text-sm leading-5 text-muted-foreground">
@@ -131,8 +131,8 @@ export function CompletionStep({
         </section>
       ) : null}
 
-      <section className="flex flex-col gap-3 border-t pt-5" aria-label="Finishing up">
-        <h2 className="text-base font-semibold">Finishing up</h2>
+      <section className="flex flex-col gap-3 border-t pt-4" aria-label="Finishing up">
+        <h2 className="text-section-title font-semibold">Finishing up</h2>
         {result !== null ? (
           <ul className="list-inside list-disc space-y-2 text-sm leading-6 text-muted-foreground">
             <li>

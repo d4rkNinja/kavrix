@@ -60,10 +60,7 @@ function ContextFields({
   const [open, setOpen] = useState(false)
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="border-t pt-3">
-      <CollapsibleTrigger
-        type="button"
-        className="cursor-pointer flex w-full items-center justify-between text-left text-sm font-medium transition-colors outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
-      >
+      <CollapsibleTrigger type="button">
         Advanced profile or storage routing
         <ChevronDownIcon
           className={`transition-transform motion-reduce:transition-none${open ? " rotate-180" : ""}`}
@@ -104,7 +101,7 @@ function ContextFields({
           onChange={(mongoUri) => onChange({ ...value, mongoUri })}
           description="Used only for this operation. It is not stored in browser storage or profile configuration."
         />
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 text-sm [&_[data-slot=checkbox]]:mt-px">
           <Checkbox
             checked={value.allowInsecureTransport}
             disabled={disabled}
@@ -187,14 +184,14 @@ export function VerifySecurityDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="dialog-body sm:max-w-xl">
+      <DialogContent size="xl" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>Verify security integrity</DialogTitle>
           <DialogDescription>
             Performs one authenticated end-to-end verification. Inspection alone is not proof of integrity.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4">
+        <div className="dialog-scroll grid gap-4">
           <SecretInput
             id="security-verify-passphrase"
             label="Owner key passphrase"
@@ -289,7 +286,7 @@ export function ChangePassphraseDialog({
   const stepNames = ["Authenticate", "Choose replacement", "Review"]
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="dialog-body sm:max-w-2xl">
+      <DialogContent size="2xl" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>Change owner key passphrase</DialogTitle>
           <DialogDescription>
@@ -297,6 +294,8 @@ export function ChangePassphraseDialog({
             previously copied key files.
           </DialogDescription>
         </DialogHeader>
+        <div className="dialog-scroll">
+        <div className="grid gap-4">
         <ol className="flex flex-wrap gap-2 text-xs" aria-label="Passphrase change steps">
           {stepNames.map((name, index) => (
             <li
@@ -340,7 +339,7 @@ export function ChangePassphraseDialog({
                   updated or revoked.
                 </AlertDescription>
               </Alert>
-              <label className="flex items-start gap-2 text-sm">
+              <label className="flex items-start gap-2 text-sm [&_[data-slot=checkbox]]:mt-px">
                 <Checkbox
                   checked={confirmed}
                   disabled={busy}
@@ -352,6 +351,8 @@ export function ChangePassphraseDialog({
           ) : null}
           <OperationError message={error} />
           <ReceiptNotice receipt={receipt} />
+        </div>
+        </div>
         </div>
         <DialogFooter>
           <Button
@@ -448,7 +449,7 @@ export function CopyProtectedKeyDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="dialog-body sm:max-w-2xl">
+      <DialogContent size="2xl" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>Create protected key copy</DialogTitle>
           <DialogDescription>
@@ -456,7 +457,7 @@ export function CopyProtectedKeyDialog({
             does not create independent access.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4">
+        <div className="dialog-scroll grid gap-4">
           <Alert variant="destructive">
             <AlertTitle>Same database authority</AlertTitle>
             <AlertDescription>
@@ -501,7 +502,7 @@ export function CopyProtectedKeyDialog({
           {confirmation.length > 0 && destinationPassphrase !== confirmation ? (
             <p className="text-xs text-destructive">The two copy passphrases do not match.</p>
           ) : null}
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm [&_[data-slot=checkbox]]:mt-px">
             <Checkbox
               checked={overwrite}
               disabled={busy}
@@ -513,7 +514,7 @@ export function CopyProtectedKeyDialog({
             <span>Allow replacing an existing destination file.</span>
           </label>
           {overwrite ? (
-            <label className="flex items-start gap-2 text-sm">
+            <label className="flex items-start gap-2 text-sm [&_[data-slot=checkbox]]:mt-px">
               <Checkbox
                 checked={confirmOverwrite}
                 disabled={busy}
@@ -522,7 +523,7 @@ export function CopyProtectedKeyDialog({
               <span>I understand replacement destroys the prior destination file after verification.</span>
             </label>
           ) : null}
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm [&_[data-slot=checkbox]]:mt-px">
             <Checkbox
               checked={confirmAuthority}
               disabled={busy}
@@ -615,12 +616,12 @@ export function CreateShareKeyDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="dialog-body sm:max-w-2xl">
+      <DialogContent size="2xl" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>Create whole-database share key</DialogTitle>
           <DialogDescription>Creates a one-time bootstrap key protected by a recipient passphrase.</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4">
+        <div className="dialog-scroll grid gap-4">
           <Alert variant="destructive">
             <AlertTitle>Broad access warning</AlertTitle>
             <AlertDescription>
@@ -665,7 +666,7 @@ export function CreateShareKeyDialog({
           {confirmation.length > 0 && sharePassphrase !== confirmation ? (
             <p className="text-xs text-destructive">The two share-key passphrases do not match.</p>
           ) : null}
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm [&_[data-slot=checkbox]]:mt-px">
             <Checkbox
               checked={confirmed}
               disabled={busy}

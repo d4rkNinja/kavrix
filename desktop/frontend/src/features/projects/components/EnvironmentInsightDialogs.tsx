@@ -26,7 +26,7 @@ export function RevisionHistoryDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <History className="size-4" /> Revision history
@@ -38,11 +38,11 @@ export function RevisionHistoryDialog({
         {history.length === 0 ? (
           <p className="text-sm text-muted-foreground">No revisions recorded yet.</p>
         ) : (
-          <ol className="max-h-72 overflow-auto rounded-lg border font-mono text-xs">
+          <ol className="max-h-72 overflow-y-auto overflow-x-clip rounded-lg border font-mono text-xs">
             {history.map((revision, index) => (
               <li key={`${index}-${revision}`} className="flex items-center gap-2 border-b px-2 py-1.5 last:border-0">
-                <span className="w-6 text-right text-muted-foreground">{index + 1}</span>
-                <span className="truncate">{revision}</span>
+                <span className="w-6 shrink-0 text-right text-muted-foreground">{index + 1}</span>
+                <span className="min-w-0 flex-1 truncate">{revision}</span>
               </li>
             ))}
           </ol>
@@ -72,7 +72,7 @@ export function ValidationReportDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="dialog-body sm:max-w-xl">
+      <DialogContent size="xl" className="dialog-frame">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShieldCheck className="size-4" /> Environment validation
@@ -81,6 +81,7 @@ export function ValidationReportDialog({
             Server-side reference, name and policy validation. No variable value is read.
           </DialogDescription>
         </DialogHeader>
+        <div className="dialog-scroll">
         {report ? (
           <div className="grid gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -88,7 +89,7 @@ export function ValidationReportDialog({
                 {report.valid ? "Valid" : "Invalid"}
               </Badge>
               <Badge variant="outline">{report.issues.length} issues</Badge>
-              <span className="font-mono text-xs text-muted-foreground">{report.environmentId}</span>
+              <span className="min-w-0 font-mono text-xs break-all text-muted-foreground">{report.environmentId}</span>
             </div>
             {report.issues.length === 0 ? (
               <p className="rounded-lg border p-3 text-sm text-muted-foreground">
@@ -109,9 +110,9 @@ export function ValidationReportDialog({
                         <Badge variant={issue.severity === "error" ? "destructive" : "outline"}>
                           {issue.severity}
                         </Badge>
-                        <span className="font-mono">{issue.code}</span>
+                        <span className="min-w-0 font-mono break-all">{issue.code}</span>
                         {issue.variableName ? (
-                          <span className="font-mono text-muted-foreground">{issue.variableName}</span>
+                          <span className="min-w-0 font-mono break-all text-muted-foreground">{issue.variableName}</span>
                         ) : null}
                       </div>
                       <p className="mt-0.5 text-muted-foreground">{issue.message}</p>
@@ -126,6 +127,7 @@ export function ValidationReportDialog({
             {busy ? "Validating…" : "No validation has been run for this environment yet."}
           </p>
         )}
+        </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Close

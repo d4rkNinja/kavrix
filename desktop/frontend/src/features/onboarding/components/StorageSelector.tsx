@@ -11,6 +11,11 @@ import type { OnboardingStorageType } from "../contracts"
 import { cn } from "@/lib/utils"
 import { OnboardingTooltip } from "./OnboardingTooltip"
 
+const OPTION_CLASS =
+  "flex cursor-pointer items-start gap-3 rounded-surface border bg-card p-3 transition-colors outline-none hover:bg-hover has-focus-visible:ring-2 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-reduce:transition-none"
+const ICON_CLASS =
+  "flex size-9 shrink-0 items-center justify-center rounded-control bg-secondary text-secondary-foreground"
+
 export function StorageSelector({
   value,
   disabled = false,
@@ -38,7 +43,7 @@ export function StorageSelector({
       >
         <label
           className={cn(
-            "flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3 transition-colors outline-none hover:bg-hover has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-reduce:transition-none",
+            OPTION_CLASS,
             value === "local" && "border-primary/50 bg-primary/5",
           )}
         >
@@ -48,7 +53,7 @@ export function StorageSelector({
             className="mt-1"
           />
           <span className="flex min-w-0 flex-1 items-start gap-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
+            <span className={ICON_CLASS}>
               <HardDrive className="size-4" aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1">
@@ -67,7 +72,7 @@ export function StorageSelector({
           <div className="flex items-center gap-1">
             <CollapsibleTrigger
               type="button"
-              className="flex min-w-0 flex-1 cursor-pointer items-center justify-between rounded-lg border border-dashed px-3 py-2 text-left text-sm font-medium transition-colors outline-none hover:bg-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
+              className="flex min-w-0 flex-1 cursor-pointer items-center justify-between rounded-control border border-dashed px-3 py-2 text-left text-control font-medium transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
             >
               <span>Advanced storage: zero-knowledge MongoDB</span>
               <ChevronDown
@@ -86,7 +91,7 @@ export function StorageSelector({
           <CollapsibleContent className="pt-3 data-open:animate-in data-open:fade-in-0 motion-reduce:animate-none">
             <label
               className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3 transition-colors outline-none hover:bg-hover has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-reduce:transition-none",
+                OPTION_CLASS,
                 value === "mongodb" && "border-primary/50 bg-primary/5",
               )}
             >
@@ -96,7 +101,7 @@ export function StorageSelector({
                 className="mt-1"
               />
               <span className="flex min-w-0 flex-1 items-start gap-3">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground">
+                <span className={ICON_CLASS}>
                   <Cloud className="size-4" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1">

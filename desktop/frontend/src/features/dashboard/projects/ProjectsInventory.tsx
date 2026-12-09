@@ -1,5 +1,6 @@
 import { FolderGit2, Plus, Star } from "lucide-react"
 
+import { PageBody } from "@/components/layout/page"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -31,10 +32,10 @@ export function ProjectsInventory({
   onCreate: () => void
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4 lg:px-6">
+    <PageBody flush className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold tracking-tight">All Projects</h2>
+          <h2 className="text-panel-title font-semibold">All Projects</h2>
           <p className="text-xs text-muted-foreground">
             Every project in this vault with its recorded environments and variables.
           </p>
@@ -108,6 +109,6 @@ export function ProjectsInventory({
           </Table>
         </div>
       )}
-    </div>
+    </PageBody>
   )
 }

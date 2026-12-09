@@ -164,8 +164,12 @@ export function OnboardingScreen({
   }
 
   return (
-    <main className="h-full overflow-y-auto bg-background text-foreground">
-      <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col px-5 pb-8 sm:px-6">
+    <main className="h-full overflow-x-clip overflow-y-auto bg-background text-foreground">
+      {/* One centered element: the whole setup block (header, alerts,
+          stepper, step form) is a single column centered in the window on
+          both axes. It grows beyond the viewport on short windows and
+          scrolls; it never hugs the top edge or stretches. */}
+      <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col justify-center px-(--spacing-page-x) py-6 lg:px-(--spacing-page-x-lg)">
         <OnboardingHeader backendPhase={state.backend.phase} />
 
         {state.backend.phase !== "available" ? (
@@ -195,7 +199,7 @@ export function OnboardingScreen({
           </Alert>
         ) : null}
 
-        <div className="grid flex-1 items-start gap-8 pt-2 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10">
+        <div className="grid items-start gap-6 pt-2 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-6">
           <aside className="min-w-0 lg:sticky lg:top-4">
             <OnboardingStepper
               steps={flow.stepperSteps}
@@ -223,8 +227,6 @@ export function OnboardingScreen({
             >
               {renderStep()}
             </div>
-
-            <div className="min-h-6 flex-1" aria-hidden="true" />
 
             {!initializing && !completed ? (
               <OnboardingFooter

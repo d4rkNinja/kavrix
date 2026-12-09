@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Database, Plus, RefreshCw, Trash2 } from "lucide-react"
+import { Database, Plus, Trash2 } from "lucide-react"
 
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -26,13 +26,15 @@ type Props = {
   service: StorageService
   onProfileChanged: () => void
   onVaultChanged: (vaultId?: string) => void
+  /** Settings shell refreshes through the PageHeader actions slot. */
+  onRefreshReady?: (refresh: () => void, busy: boolean) => void
 }
 
 type PendingRemoval =
   | { kind: "profile"; profile: ProfileSummary }
   | { kind: "vault"; vault: VaultMetadata }
 
-export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Props) {
+export function StoragePanels({ service, onProfileChanged, onVaultChanged, onRefreshReady }: Props) {
   const [profiles, setProfiles] = useState<ProfileSummary[]>([])
   const [vaults, setVaults] = useState<VaultMetadata[]>([])
   const [vaultsError, setVaultsError] = useState<string | null>(null)
@@ -69,6 +71,10 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
       setBusy(false)
     }
   }, [service])
+
+  useEffect(() => {
+    onRefreshReady?.(() => void refresh(), busy)
+  }, [refresh, busy, onRefreshReady])
 
   useEffect(() => {
     void refresh()
@@ -112,12 +118,7 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 py-5 lg:px-6">
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>
-          <RefreshCw /> Refresh
-        </Button>
-      </div>
+    <div className="flex w-full flex-col gap-4">
 
       {error ? (
         <Alert variant="destructive">
@@ -128,10 +129,10 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
 
       <section aria-labelledby="storage-database-heading" className="grid gap-2">
         <div>
-          <h2 id="storage-database-heading" className="flex items-center gap-2 text-base font-semibold">
+          <h2 id="storage-database-heading" className="flex items-center gap-2 text-section-title font-semibold">
             <Database className="size-4" aria-hidden="true" /> Database
           </h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm leading-5 text-muted-foreground">
             Structural status never exposes plaintext or connection secrets.
           </p>
         </div>
@@ -170,14 +171,14 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
 
       <section aria-labelledby="storage-profiles-heading" className="grid gap-2">
         <div>
-          <h2 id="storage-profiles-heading" className="text-base font-semibold">Profiles</h2>
-          <p className="text-xs text-muted-foreground">
+          <h2 id="storage-profiles-heading" className="text-section-title font-semibold">Profiles</h2>
+          <p className="text-sm leading-5 text-muted-foreground">
             Removing a profile unregisters the route and preserves the underlying encrypted database.
           </p>
         </div>
         {profiles.length === 0 ? (
           busy ? (
-            <p className="flex items-center gap-2 rounded-lg border p-4 text-sm text-muted-foreground">
+            <p className="flex items-center gap-2 rounded-lg border p-3 text-sm text-muted-foreground">
               <Spinner /> Loading profiles…
             </p>
           ) : (
@@ -193,7 +194,7 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
         ) : (
           <ul className="divide-y rounded-lg border">
             {profiles.map((profile) => (
-              <li key={profile.id} className="grid gap-2 p-4 text-sm">
+              <li key={profile.id} className="grid gap-2 p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{profile.id}</span>
                   {profile.current ? <Badge variant="secondary">current</Badge> : null}
@@ -230,8 +231,8 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
 
       <section aria-labelledby="storage-vaults-heading" className="grid gap-3">
         <div>
-          <h2 id="storage-vaults-heading" className="text-base font-semibold">Vaults</h2>
-          <p className="text-xs text-muted-foreground">
+          <h2 id="storage-vaults-heading" className="text-section-title font-semibold">Vaults</h2>
+          <p className="text-sm leading-5 text-muted-foreground">
             Vault operations are authenticated by the current unlocked owner context.
           </p>
         </div>
@@ -267,7 +268,7 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
           </Alert>
         ) : vaults.length === 0 ? (
           busy ? (
-            <p className="flex items-center gap-2 rounded-lg border p-4 text-sm text-muted-foreground">
+            <p className="flex items-center gap-2 rounded-lg border p-3 text-sm text-muted-foreground">
               <Spinner /> Loading vaults…
             </p>
           ) : (
@@ -283,7 +284,7 @@ export function StoragePanels({ service, onProfileChanged, onVaultChanged }: Pro
         ) : (
           <ul className="divide-y rounded-lg border">
             {vaults.map((vault) => (
-              <li key={vault.id} className="grid gap-2 p-4 text-sm">
+              <li key={vault.id} className="grid gap-2 p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{vault.name}</span>
                   {vault.active ? <Badge variant="secondary">active</Badge> : null}

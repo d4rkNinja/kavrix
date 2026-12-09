@@ -36,9 +36,12 @@ afterEach(() => {
 })
 
 describe("AppTitleBar", () => {
-  it("renders the app identity and theme toggle without window controls outside Tauri", () => {
+  it("renders the mark-only identity and theme toggle without window controls outside Tauri", () => {
     renderTitleBar()
-    expect(screen.getByText("Kavrix")).toBeInTheDocument()
+    // The sidebar owns the Kavrix wordmark; the titlebar carries the mark
+    // alone (duplicate-wordmark fix), decorative only.
+    expect(screen.queryByText("Kavrix")).not.toBeInTheDocument()
+    expect(document.querySelector('[data-slot="titlebar-mark"]')).not.toBeNull()
     expect(screen.getByRole("button", { name: "Switch to dark theme" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /window/i })).not.toBeInTheDocument()
   })

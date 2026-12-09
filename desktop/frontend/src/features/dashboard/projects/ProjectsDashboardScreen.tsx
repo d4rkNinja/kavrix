@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { TriangleAlert } from "lucide-react"
 
+import { PageBody } from "@/components/layout/page"
 import { MetricSummary } from "@/components/layout/metric-summary"
 import { DetailItem, DetailList } from "@/components/layout/section"
 import { SegmentedActivityChart } from "@/components/matrix/matrix"
@@ -224,7 +225,7 @@ export function ProjectsDashboardScreen({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto">
       <DashboardHeader
         title="Projects dashboard"
         description="Managed execution activity, outcomes, and project health for this vault."
@@ -267,7 +268,7 @@ export function ProjectsDashboardScreen({
         />
       </DashboardHeader>
 
-      <div className="grid gap-4 px-5 py-4 lg:px-6">
+      <PageBody className="gap-3">
         {resource.error ? (
           <Alert variant="destructive">
             <TriangleAlert aria-hidden="true" />
@@ -327,7 +328,7 @@ export function ProjectsDashboardScreen({
               ]}
             />
 
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
               <ChartFrame
                 className={showOutcomes ? "lg:col-span-2" : "lg:col-span-3"}
                 title="Execution activity"
@@ -383,7 +384,7 @@ export function ProjectsDashboardScreen({
             </div>
 
             {showUsageScope || showDuration ? (
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
               {showUsageScope ? (
               <ChartFrame
                 className={showDuration ? "lg:col-span-2" : "lg:col-span-3"}
@@ -491,7 +492,7 @@ export function ProjectsDashboardScreen({
                       inputMode="numeric"
                       placeholder="Threshold"
                       aria-label="Forecast threshold"
-                      className="h-8 w-24 text-xs"
+                      className="h-7 w-24 text-xs"
                       value={thresholdDraft}
                       onChange={(event) => setThresholdDraft(event.target.value)}
                     />
@@ -506,7 +507,7 @@ export function ProjectsDashboardScreen({
               </ChartFrame>
             ) : null}
 
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
               <ChartFrame
                 className="lg:col-span-2"
                 title="Active managed executions"
@@ -582,7 +583,7 @@ export function ProjectsDashboardScreen({
                     description="No denied execution, stale record, missing reference, or unconfigured project was found."
                   />
                 ) : (
-                  <ul className="grid max-h-64 gap-1 overflow-y-auto pr-1">
+                  <ul className="grid max-h-64 gap-1 overflow-x-clip overflow-y-auto pr-1">
                     {dashboard.attention.slice(0, 50).map((finding, index) => (
                       <li
                         key={`${finding.projectId}-${finding.kind}-${index}`}
@@ -590,7 +591,7 @@ export function ProjectsDashboardScreen({
                       >
                         <button
                           type="button"
-                          className="-ml-1 cursor-pointer rounded-sm px-1 font-medium underline-offset-3 transition-colors hover:bg-hover hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:no-underline disabled:opacity-60 motion-reduce:transition-none"
+                          className="-ml-1 cursor-pointer rounded-sm px-1 font-medium underline-offset-3 transition-colors hover:bg-hover hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:no-underline disabled:opacity-60 motion-reduce:transition-none"
                           disabled={!onOpenProject}
                           onClick={() => onOpenProject?.(finding.projectName)}
                         >
@@ -604,7 +605,7 @@ export function ProjectsDashboardScreen({
               </ChartFrame>
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
               <ChartFrame title="Agent usage" description="Grouped by recorded agent identity.">
                 {dashboard.agents.length === 0 ? (
                   <EmptyAnalytics title="No agent identities" description="No execution recorded an agent identity in this period." />
@@ -667,7 +668,7 @@ export function ProjectsDashboardScreen({
             </ChartFrame>
           </>
         )}
-      </div>
+      </PageBody>
     </div>
   )
 }

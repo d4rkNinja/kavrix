@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
+import { PageBody } from "@/components/layout/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -72,8 +73,8 @@ export function CredentialTemplatesScreen({
   )
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:overflow-hidden">
-      <div className="flex min-h-0 flex-col gap-3 border-b px-5 py-4 max-lg:shrink-0 lg:border-r lg:border-b-0">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto lg:grid lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:overflow-hidden">
+      <PageBody flush className="gap-3 border-b max-lg:shrink-0 lg:border-r lg:border-b-0">
         <h2 className="text-sm font-semibold">Built-in templates</h2>
         <p className="text-xs leading-5 text-muted-foreground">
           Built-in templates are read-only in this engine; create credentials from them in the vault.
@@ -98,9 +99,9 @@ export function CredentialTemplatesScreen({
             }}
           />
         )}
-      </div>
+      </PageBody>
       <ScrollArea className="max-lg:shrink-0">
-        <div className="grid min-w-0 grid-cols-1 gap-4 p-5">
+        <div className="grid min-w-0 grid-cols-1 gap-3 p-3 lg:p-4">
           {error ? (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
@@ -125,7 +126,7 @@ export function CredentialTemplatesScreen({
           ) : (
             <>
               <div>
-                <h2 className="text-xl font-semibold tracking-tight">{detail.displayName}</h2>
+                <h2 className="text-panel-title leading-6 font-semibold">{detail.displayName}</h2>
                 <p className="mt-1 text-sm leading-5 text-muted-foreground">{detail.description}</p>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {detail.category} · schema v{detail.schemaVersion}
@@ -140,7 +141,7 @@ export function CredentialTemplatesScreen({
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-medium">{field.label}</p>
-                      <p className="truncate text-xs text-muted-foreground">
+                      <p className="truncate text-xs text-muted-foreground" title={field.description ? `${field.key} · ${FIELD_TYPE_LABELS[field.fieldType]} · ${field.description}` : undefined}>
                         <span className="font-mono">{field.key}</span> · {FIELD_TYPE_LABELS[field.fieldType]}
                         {field.description ? ` · ${field.description}` : ""}
                       </p>

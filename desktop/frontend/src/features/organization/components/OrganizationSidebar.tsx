@@ -295,7 +295,7 @@ export function OrganizationSidebar({
     const row = (
       <div
         className={cn(
-          "group flex h-8 items-center gap-1 rounded-md pl-(--folder-indent) pr-1 text-sm transition-colors hover:bg-hover motion-reduce:transition-none",
+          "group flex h-(--shell-nav-height) items-center gap-1 rounded-md pl-(--folder-indent) pr-1 text-sm transition-colors hover:bg-hover motion-reduce:transition-none",
           selected && "bg-accent text-accent-foreground",
         )}
         style={{ "--folder-indent": `${depth * 16 + 4}px` } as CSSProperties}
@@ -313,6 +313,7 @@ export function OrganizationSidebar({
           size="icon-sm"
           className="size-5"
           aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
+          aria-expanded={isExpanded}
           onClick={() =>
             setExpanded((current) => {
               const next = new Set(current)
@@ -329,6 +330,7 @@ export function OrganizationSidebar({
           variant="ghost"
           size="sm"
           className="h-auto min-w-0 flex-1 justify-start gap-1.5 px-1 py-0 text-left"
+          aria-current={selected ? true : undefined}
           onClick={() => onSelect({ kind: "folder", folder })}
         >
           <FolderIcon
@@ -418,20 +420,20 @@ export function OrganizationSidebar({
         }}
       >
         <span className="mb-1 block px-2 text-xs font-medium text-muted-foreground group-data-[collapsible=icon]:hidden">Workspace</span>
-        <div className="grid gap-0.5 group-data-[collapsible=icon]:[&_button]:justify-center group-data-[collapsible=icon]:[&_span]:sr-only">
-          <Button type="button" variant={section === "dashboard" ? "secondary" : "ghost"} size="sm" className="justify-start gap-2" onClick={() => onSectionChange("dashboard")}>
+        <div className="grid gap-0.5 group-data-[collapsible=icon]:[&_button]:justify-center group-data-[collapsible=icon]:[&_span]:sr-only [&_[data-slot=button]]:h-(--shell-nav-height)">
+          <Button type="button" variant={section === "dashboard" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Dashboard" onClick={() => onSectionChange("dashboard")}>
             <LayoutDashboard className="size-4" aria-hidden="true" /> <span className="truncate">Dashboard</span>
           </Button>
-          <Button type="button" variant={selection.kind === "all" && section === "credentials" ? "secondary" : "ghost"} size="sm" className="justify-start gap-2" onClick={() => { onSectionChange("credentials"); onSelect({ kind: "all" }) }}>
+          <Button type="button" variant={selection.kind === "all" && section === "credentials" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="All Credentials" onClick={() => { onSectionChange("credentials"); onSelect({ kind: "all" }) }}>
             <KeyRound className="size-4" aria-hidden="true" /> <span className="truncate">All Credentials</span>
           </Button>
-          <Button type="button" variant={selection.kind === "unfiled" && section === "credentials" ? "secondary" : "ghost"} size="sm" className="justify-start gap-2" onClick={() => { onSectionChange("credentials"); onSelect({ kind: "unfiled" }) }}>
+          <Button type="button" variant={selection.kind === "unfiled" && section === "credentials" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Unfiled" onClick={() => { onSectionChange("credentials"); onSelect({ kind: "unfiled" }) }}>
             <Inbox className="size-4" aria-hidden="true" /> <span className="truncate">Unfiled</span>
           </Button>
-          <Button type="button" variant={section === "notes" ? "secondary" : "ghost"} size="sm" className="justify-start gap-2" onClick={() => onSectionChange("notes")}>
+          <Button type="button" variant={section === "notes" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Secure Notes" onClick={() => onSectionChange("notes")}>
             <NotebookText className="size-4" aria-hidden="true" /> <span className="truncate">Secure Notes</span>
           </Button>
-          <Button type="button" variant={section === "templates" ? "secondary" : "ghost"} size="sm" className="justify-start gap-2" onClick={() => onSectionChange("templates")}>
+          <Button type="button" variant={section === "templates" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Templates" onClick={() => onSectionChange("templates")}>
             <LayoutTemplate className="size-4" aria-hidden="true" /> <span className="truncate">Templates</span>
           </Button>
         </div>

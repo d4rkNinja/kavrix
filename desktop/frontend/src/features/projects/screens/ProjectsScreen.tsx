@@ -17,7 +17,8 @@ import {
   Trash2,
 } from "lucide-react"
 
-import { DetailItem, DetailList } from "@/components/layout/section"
+import { PageBody, PageHeader } from "@/components/layout/page"
+import { DetailItem, DetailList, Toolbar } from "@/components/layout/section"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -349,28 +350,32 @@ export function ProjectsScreen({
 
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {error ? (
-            <Alert variant="destructive" className="m-3 mb-0">
-              <AlertDescription className="flex items-center justify-between gap-2">
-                <span>{error}</span>
-                <Button type="button" variant="ghost" size="xs" onClick={() => setError(null)}>Dismiss</Button>
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          {notice ? (
-            <Alert className="m-3 mb-0">
-              <AlertDescription className="flex items-center justify-between gap-2">
-                <span>{notice}</span>
-                <Button type="button" variant="ghost" size="xs" onClick={() => setNotice(null)}>Dismiss</Button>
-              </AlertDescription>
-            </Alert>
+          {error || notice ? (
+            <PageBody className="flex-none gap-2">
+              {error ? (
+                <Alert variant="destructive">
+                  <AlertDescription className="flex items-center justify-between gap-2">
+                    <span>{error}</span>
+                    <Button type="button" variant="ghost" size="xs" onClick={() => setError(null)}>Dismiss</Button>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {notice ? (
+                <Alert>
+                  <AlertDescription className="flex items-center justify-between gap-2">
+                    <span>{notice}</span>
+                    <Button type="button" variant="ghost" size="xs" onClick={() => setNotice(null)}>Dismiss</Button>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+            </PageBody>
           ) : null}
           {!activeProject ? (
             projectsLoading ? (
-              <div className="grid gap-2 p-4" aria-busy="true">
+              <PageBody aria-busy="true" className="gap-2">
                 <Skeleton className="h-8 w-1/3" />
                 <Skeleton className="h-40 w-full" />
-              </div>
+              </PageBody>
             ) : (
               <Empty className="m-4 flex-1">
                 <EmptyHeader>
@@ -385,11 +390,11 @@ export function ProjectsScreen({
             )
           ) : (
             <>
-              <header className="flex flex-wrap items-start gap-3 border-b px-5 py-4">
+              <PageHeader>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <ProjectIdentity project={activeProject} />
-                    <h1 title={activeProject.name} className="truncate text-2xl font-semibold tracking-tight">{activeProject.name}</h1>
+                    <h1 title={activeProject.name} className="truncate text-page-title font-semibold tracking-tight text-balance">{activeProject.name}</h1>
                   </div>
                   <p className="mt-1 truncate text-sm text-muted-foreground">
                     {activeProject.description ?? `${activeProject.environmentCount} environments · ${activeProject.variableCount} variables`}
@@ -426,7 +431,7 @@ export function ProjectsScreen({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
-              </header>
+              </PageHeader>
 
               <EnvironmentTabs
                 environments={environments}
@@ -460,7 +465,7 @@ export function ProjectsScreen({
                     aria-labelledby={`environment-tab-${activeEnvironment.id}`}
                     className="flex min-h-0 min-w-0 flex-1 flex-col max-xl:shrink-0"
                   >
-                    <div className="flex flex-wrap items-center gap-2 px-5 py-2">
+                    <Toolbar className="border-b-0">
                       <div className="min-w-0 w-full sm:w-auto sm:flex-1">
                         <div className="flex items-center gap-1.5">
                           <h2 className="truncate text-sm font-semibold">{activeEnvironment.name}</h2>
@@ -501,7 +506,7 @@ export function ProjectsScreen({
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
-                    </div>
+                    </Toolbar>
                     {loadingEnvironment ? (
                       <div className="grid gap-2 p-3" aria-busy="true">
                         <Skeleton className="h-8 w-full" />
@@ -617,7 +622,7 @@ export function ProjectsScreen({
         />
       ) : null}
       <Dialog open={projectDetailsOpen} onOpenChange={setProjectDetailsOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent size="lg">
           <DialogHeader>
             <DialogTitle>Project details</DialogTitle>
             <DialogDescription>
@@ -636,7 +641,8 @@ export function ProjectsScreen({
               </DetailList>
               <Collapsible open={technicalDetailsOpen} onOpenChange={setTechnicalDetailsOpen}>
                 <CollapsibleTrigger
-                  render={<Button type="button" variant="ghost" size="sm" />}
+                  variant="inline"
+                  render={<Button type="button" variant="ghost" size="sm" className="justify-start" />}
                 >
                   <ChevronDown
                     className={technicalDetailsOpen ? "rotate-180" : undefined}

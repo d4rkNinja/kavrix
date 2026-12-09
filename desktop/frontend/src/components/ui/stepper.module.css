@@ -20,9 +20,11 @@
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --leading-body: 1.5;
-  --duration-standard: 180ms;
-  --duration-spring: 220ms;
-  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Motion consumes the shared motion and ease primitives on :root; the
+     spring overshoot is the one sanctioned step-marker expression and is
+     additionally killed by the reduced-motion block below. */
+  --duration-standard: var(--motion-normal);
+  --duration-spring: var(--motion-layout);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --tracking-body: normal;
   min-width: 0;

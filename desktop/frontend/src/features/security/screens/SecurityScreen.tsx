@@ -111,7 +111,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
   const passingChecks = protectionChecks.filter((check) => check.cell === "ok").length
 
   return (
-    <Page className="mx-auto w-full max-w-6xl">
+    <Page>
       <PageHeader
         title={
           <span className="flex items-center gap-2">
@@ -156,8 +156,8 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
           <section aria-labelledby="owner-key-heading" className="grid gap-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <h2 id="owner-key-heading" className="text-base font-semibold">Owner key status</h2>
-                <p className="text-xs text-muted-foreground">Secret-free structural metadata for the current profile.</p>
+                <h2 id="owner-key-heading" className="text-section-title font-semibold">Owner key status</h2>
+                <p className="text-sm leading-5 text-muted-foreground">Secret-free structural metadata for the current profile.</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button type="button" size="sm" onClick={() => setDialog("verify")}>Verify integrity</Button>
@@ -221,7 +221,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
             {protectionChecks.length > 0 ? (
               <div className="grid gap-2 border p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                  <h3 className="text-xs font-medium text-muted-foreground">
                     Protection matrix
                   </h3>
                   <span className="font-technical text-micro text-muted-foreground">
@@ -245,8 +245,8 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
           </section>
 
           <section aria-labelledby="inspection-heading" className="grid gap-2">
-            <h2 id="inspection-heading" className="text-base font-semibold">Inspection model</h2>
-            <p className="text-xs text-muted-foreground">What the current interface can and cannot prove.</p>
+            <h2 id="inspection-heading" className="text-section-title font-semibold">Inspection model</h2>
+            <p className="text-sm leading-5 text-muted-foreground">What the current interface can and cannot prove.</p>
             <MetadataList>
               <MetadataRow label="Vault isolation" value={inspection?.vaultIsolation ?? "unavailable"} />
               <MetadataRow label="Key hierarchy" value={inspection?.keyHierarchy ?? "unavailable"} />
@@ -259,14 +259,15 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
       {crypto ? (
         <section aria-labelledby="crypto-heading" className="grid gap-2">
           <Collapsible open={cryptoOpen} onOpenChange={setCryptoOpen}>
-            <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start justify-between gap-3 px-1">
               <div className="min-w-0">
-                <h2 id="crypto-heading" className="text-base font-semibold">Cryptographic information</h2>
-                <p className="text-xs text-muted-foreground">
+                <h2 id="crypto-heading" className="text-section-title font-semibold">Cryptographic information</h2>
+                <p className="text-sm leading-5 text-muted-foreground">
                   Static suite and format metadata. No keys or secrets are shown.
                 </p>
               </div>
               <CollapsibleTrigger
+                variant="icon"
                 render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Toggle cryptographic information" />}
               >
                 <ChevronDownIcon className={cryptoOpen ? "rotate-180" : undefined} aria-hidden="true" />

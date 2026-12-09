@@ -13,6 +13,7 @@
     "core:window:allow-is-maximized",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
+    "allow-desktop-request-close",
     "allow-onboarding-status",
     "allow-onboarding-defaults",
     "allow-onboarding-validate-storage",
@@ -117,6 +118,18 @@
     "allow-usage-trace",
     "allow-analytics-credentials-dashboard",
     "allow-analytics-projects-dashboard",
-    "allow-execution-run"
+    "allow-execution-run",
+    "allow-profile-list",
+    "allow-profile-status",
+    "allow-profile-use",
+    "allow-profile-remove",
+    "allow-profile-register",
+    "allow-database-status",
+    "allow-database-ping",
+    "allow-vault-admin-list",
+    "allow-vault-admin-create",
+    "allow-vault-admin-use",
+    "allow-vault-admin-rename",
+    "allow-vault-admin-remove"
   ]
 }

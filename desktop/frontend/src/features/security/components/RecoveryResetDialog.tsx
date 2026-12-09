@@ -84,10 +84,7 @@ function ContextFields({
   const [open, setOpen] = useState(false)
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="border-t pt-3">
-      <CollapsibleTrigger
-        type="button"
-        className="cursor-pointer flex w-full items-center justify-between text-left text-sm font-medium transition-colors outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none"
-      >
+      <CollapsibleTrigger type="button">
         Advanced: profile, storage, or key-file location
         <ChevronDownIcon
           className={`transition-transform motion-reduce:transition-none${open ? " rotate-180" : ""}`}
@@ -143,7 +140,7 @@ function ContextFields({
           autoComplete="off"
           description="Only needed when your vault uses remote database storage. Used once for this operation and never stored."
         />
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 text-sm [&_[data-slot=checkbox]]:mt-px">
           <Checkbox
             checked={value.allowInsecureTransport}
             disabled={disabled}
@@ -257,7 +254,7 @@ export function RecoveryResetDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="dialog-body sm:max-w-2xl">
+      <DialogContent size="2xl" className="dialog-frame">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <LifeBuoy className="size-4" aria-hidden="true" />
@@ -270,6 +267,8 @@ export function RecoveryResetDialog({
           </DialogDescription>
         </DialogHeader>
 
+        <div className="dialog-scroll">
+        <div className="grid gap-4">
         <ol className="flex gap-2 text-xs" aria-label="Recovery reset steps">
           {["Recovery kit", "New passphrase"].map((name, index) => (
             <li
@@ -407,6 +406,8 @@ export function RecoveryResetDialog({
               </AlertDescription>
             </Alert>
           ) : null}
+        </div>
+        </div>
         </div>
 
         <DialogFooter>

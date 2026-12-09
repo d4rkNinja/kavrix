@@ -195,14 +195,14 @@ export function VariableEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
-      <DialogContent className="dialog-body sm:max-w-lg">
+      <DialogContent size="lg" className="dialog-frame">
         <DialogHeader>
           <DialogTitle>{editing ? `Edit ${editing.name}` : "Add environment variable"}</DialogTitle>
           <DialogDescription>
             {project} / {environment}. Values are write-only and never rendered back.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4">
+        <div className="dialog-scroll grid gap-4">
           <div className="grid gap-1.5">
             <Label htmlFor="variable-name">Name</Label>
             <Input
@@ -290,7 +290,7 @@ export function VariableEditorDialog({
               placeholder="What this variable is for"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-6">
+          <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-sm">
               <Switch checked={sensitive} onCheckedChange={setSensitive} /> Sensitive
             </label>

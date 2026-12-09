@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Copy, MoreHorizontal, Pencil, Plus, Search, Star, Trash2 } from "lucide-react"
 
+import { Toolbar } from "@/components/layout/section"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -87,7 +88,7 @@ export function EnvironmentTabs({
   }
 
   return (
-    <div className="flex items-center gap-1 border-b px-5 py-2">
+    <Toolbar className="gap-1">
       <Tabs
         value={activeId ?? ""}
         onValueChange={(value) => {
@@ -147,7 +148,7 @@ export function EnvironmentTabs({
               value={overflowQuery}
               onChange={(event) => setOverflowQuery(event.target.value)}
             />
-            <div className="grid max-h-64 gap-0.5 overflow-y-auto">
+            <div className="grid max-h-64 gap-0.5 overflow-x-clip overflow-y-auto">
               {filtered.map((environment) => (
                 <div key={environment.id} className="flex items-center gap-1">
                   <Button
@@ -173,6 +174,6 @@ export function EnvironmentTabs({
       <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={actions.onCreate}>
         <Plus /> Environment
       </Button>
-    </div>
+    </Toolbar>
   )
 }

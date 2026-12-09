@@ -106,7 +106,7 @@ export function TagPicker({
             <ComboboxChip
                 key={tag}
                 showRemove={false}
-                className={details?.color ? "border-(--tag-badge-bg) bg-(--tag-badge-bg) text-(--tag-badge-fg)" : undefined}
+                className={details?.color ? "tag-badge-surface" : undefined}
                 style={
                   details?.color
                     ? ({

@@ -118,6 +118,52 @@ source, raw Tailwind palette utilities, `transition-all`, `backdrop-blur`,
 gradients, arbitrary pixel type sizes, and literal `Color::` outside the TUI
 theme. It supplements, and does not replace, the manual checklist.
 
+## Token consolidation + density pass (2026-12-09)
+
+A six-auditor investigation (CSS architecture, measured layout, token
+architecture, component consistency, route layout, Unslop visual) found the
+UI still carrying accumulated spacing: sidebar panel → page title measured
+40px (16px shell gutter + 24px page inset), a 139px header block, triple
+detail-pane geometries, dead tokens, and density wired to only some
+controls. Consolidation decisions (code truth wins over stale docs):
+
+| Area | Change | Verification |
+| --- | --- | --- |
+| Spacing tokens | `--spacing-page-x` 12px / `-lg` 16px flat (no lg step), `--spacing-section*`, `--spacing-panel*`; shell gutter 16px → 8px. Layout primitives are the single owner; feature `px-5`/`lg:px-6` literals removed | `scripts/check-design-consistency.py`; measured sidebar→title 24px @≥1024 (was 40), 20px @800 (was 36) |
+| Typography roles | `--text-page-title`/`--text-section-title`/`--text-metric`; dashboards raised 18px → shared 24px `text-page-title`; metric figures `font-bold` → `font-medium`; `text-[0.8rem]`/`text-[0.625rem]` literals removed | design-consistency gate; screenshots |
+| Motion/layer primitives | `--motion-*` (100/140/150/200/240ms), `--ease-*`, `--layer-popover/modal` in a plain `:root` block; drawer/toast/navigation-menu/message-scroller outliers tokenized; OTP caret blink reduced-motion guarded | design-consistency gate (dead-token check included) |
+| Radius | `rounded-control/surface/overlay` aliases; all `rounded-[min(...)]` caps removed | design-consistency gate |
+| Density | Default Button/Toggle/Input/Select/NativeSelect/InputGroup heights consume `--density-control`; textarea `min-height` collapse bug fixed; `--density-nav`/`--density-gap` dead tokens deleted; dialog padding stays 16px (docs corrected) | screenshots at both densities via final review |
+| Shell | Sidebar surface stepped one step (`--sidebar` #E3E3E0 light / #151515 dark) so the float reads on dark; container/gap track widths = panel + gaps so `--sidebar-width` means the panel (256px); workspace header folded to a compact centered `h-9` strip; collapsed vault state = shield glyph + title/aria-label, never color alone | measured audit; screenshots |
+| Dialogs | `DialogContent` `size` prop (sm/default/md/lg/xl/2xl/3xl/full); all ad-hoc `sm:max-w-*` width overrides in features replaced 1:1 | design-consistency gate; final review opens representative dialogs |
+| Pages | Detail panes uncapped (`max-w-3xl mx-auto` removed); Security/Storage `max-w-6xl` caps removed; Storage Refresh moved into PageHeader actions (dead band deleted); Usage/Projects/Inventory tables get `overflow-x-auto` wrappers; alert gutters unified to page tokens; LoadingScreen delegates to SplashScreen (drift removed) | measured audit (no overflow 760–1920); screenshots |
+| Checkbox | Indeterminate state renders a dash; VariableTable select-all passes `indeterminate` on partial selection (`aria-checked="mixed"`, dash visible — verified at runtime) | frontend suite; final review + runtime probe |
+| Gates | New `scripts/check-design-consistency.py` (gutter literals, arbitrary type, `ring-[3px]`, radius caps, `transition-all`, off-scale durations, `font-bold` figures, dead motion/layer tokens) | exits 0 |
+
+Known remaining items (unchanged by this pass, tracked for a follow-up):
+duplicate Kavrix wordmark (titlebar + sidebar), saturated tag-pill brightness
+(`network 1`), dashboard symmetric card grid, Projects empty-state voids, and
+the rogue `advanced-data-table` (focus rings added; full rebuild deferred).
+
+## Floating-shell + Unslop pass (2026-12-09)
+
+Baseline screenshots were captured from the dev-only web preview
+(`preview.html` + `src/dev/mock-ipc.ts`, safe synthetic data) at 1920, 1440,
+1280, 1024, 800, and the 760px window minimum, in both modes, expanded and
+collapsed. The Tauri window itself was not launched; see limitations.
+
+| Area | Problem found | Change | Verification |
+| --- | --- | --- | --- |
+| Shell (`App.tsx`, `sidebar.tsx`) | Conventional edge-to-edge sidebar; collapse preference in `document.cookie` (unreadable in the Tauri origin, so never actually persisted) | `variant="floating"` one-surface panel: 12px outer inset, 16px workspace gutter, 12px radius, hairline ring, no shadow; preference in vault-independent localStorage (`kavrix.sidebar.v1`), read before first paint | Preview screenshots expanded/collapsed; frontend suite (314 tests) |
+| Shell header | No product identity row; vault plane occupied the top slot and vanished in the icon rail | Kavrix mark + wordmark + collapse control row; vault selector and mode tabs below as full controls that render centered icon-only when collapsed | Screenshots expanded/collapsed (vault dot marks unlocked state) |
+| Navigation rows | `data-active:font-medium` bold-shift; no signature | 34px rows at the `--shell-nav-height` token in all densities, 10px icon gap, hover/active surface steps, focus ring; 2x2 Dot Matrix accent mark on the active row only | Screenshots both modes; `mode-switcher.test.tsx` |
+| Workspace header | Full-bleed bordered bar duplicating page chrome | Quiet breadcrumb strip (location context, not a second `h1`) over the floating shell background | Screenshots |
+| Credentials-mode nav | Buttons at 28px (`size="sm"`) vs 32px sidebar rows; labels had no tooltip path when collapsed | Shared `--shell-nav-height` rows with `title` tooltips when collapsed; folder rows unchanged | Screenshots collapsed/expanded |
+| Foundation primitives | `transition-all` on toggle/switch/navigation-menu/input-otp; arbitrary switch track sizes (`18.4px`/`24px`); `animate-pulse` skeleton without reduced-motion guard | Named transitions (`colors`/`transform` only); switch track on scale (`h-5 w-9`, thumb travel preserved); skeleton keeps pulse with `motion-reduce:animate-none` | `check-ui-anti-slop.py` passes (exit 0); typecheck; lint 0 errors |
+| Type/copy (Unslop) | Uppercase tracked section labels; `tracking-widest` on masked secret value; page title line-height off-scale | Sentence-case labels (`Protection matrix`, `Active` chip, appearance preview); masked value untracked; `PageHeader` title on the 24/32 scale | Grep-verified; screenshots |
+| Motion CSS | `!important` motion overrides in `index.css` | Overrides removed; media/`data-motion` rules now rely on normal specificity | Anti-slop gate; suite |
+| Mode tabs | Labels truncated ("Creden…") at 15.5rem sidebar width | Sidebar widened to the 256px ceiling; segmented padding/gap trimmed to the token rhythm; `whitespace-nowrap` instead of exact-fit truncation; measured fit 64/64px via computed styles | CDP probe + screenshots |
+
 ## Remaining limitations
 
 - The desktop was verified through typecheck, lint, tests and build, not a

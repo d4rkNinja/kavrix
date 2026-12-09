@@ -66,7 +66,7 @@ export function useWorkspaceTransition(preference: WorkspaceTransitionPreference
   )
 
   const run = useCallback(
-    (commit: () => void) => {
+    (commit: () => void, opts?: { keyboard?: boolean }) => {
       // Overlap is prevented visually by the single overlay, but a second
       // request must never be dropped: commit it under the running transition.
       if (busyRef.current) {
@@ -74,7 +74,12 @@ export function useWorkspaceTransition(preference: WorkspaceTransitionPreference
         return
       }
       const effective = reducedMotion ? "off" : preference
-      if (effective === "off") {
+      // Keyboard-initiated switches never wait for choreography: the user
+      // is operating at input speed and focus/selection must move together.
+      // No fade either — the commit itself is the feedback.
+      const stagePreference =
+        opts?.keyboard ? "off" : effective
+      if (stagePreference === "off") {
         commit()
         return
       }
@@ -89,8 +94,10 @@ export function useWorkspaceTransition(preference: WorkspaceTransitionPreference
       const after = (delay: number, action: () => void) => {
         timers.current.push(window.setTimeout(action, delay))
       }
-      if (effective === "minimal") {
-        setStage("scan")
+      if (stagePreference === "minimal") {
+        // Minimal is a plain crossfade: no scan stage, so nothing is
+        // mid-animation when the overlay tears down at 140ms.
+        setStage("disengagement")
         after(140, () => {
           commitOnce()
           finish()
@@ -120,7 +127,7 @@ export function WorkspaceTransitionOverlay({ stage }: { stage: WorkspaceTransiti
   if (!stage) return null
   return (
     <div
-      className="kavrix-transition pointer-events-none absolute inset-0 z-40 overflow-hidden"
+      className="kavrix-transition pointer-events-none absolute inset-0 z-(--layer-modal) overflow-hidden"
       data-stage={stage}
       aria-hidden="true"
     >

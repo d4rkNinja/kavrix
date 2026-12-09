@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+﻿import type { ReactNode } from "react"
 import {
   CircleCheck,
   ClipboardCheck,
@@ -115,9 +115,9 @@ function ReviewSection({
   children: ReactNode
 }) {
   return (
-    <section className="py-5 first:pt-0 last:pb-0" aria-label={title}>
+    <section className="py-4 first:pt-0 last:pb-0" aria-label={title}>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">{title}</h2>
+        <h2 className="text-section-title font-semibold">{title}</h2>
         <Button
           type="button"
           variant="ghost"
@@ -171,7 +171,7 @@ export function ReviewStep({
         ))
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <div className="flex flex-col divide-y">
         <ReviewSection title="Storage" onEdit={() => onNavigateToStep("storage")}>
           <dl className="divide-y">
@@ -235,10 +235,10 @@ export function ReviewStep({
         </Alert>
       ) : null}
 
-      <section className="flex flex-col gap-3 border-t pt-5">
+      <section className="flex flex-col gap-3 border-t pt-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-base font-semibold">Validate setup plan</h2>
+            <h2 className="text-section-title font-semibold">Validate setup plan</h2>
             <p className="mt-1 text-sm leading-5 text-muted-foreground">
               The engine checks the complete plan, including your secrets, and
               returns only non-secret results.

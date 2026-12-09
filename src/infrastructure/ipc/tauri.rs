@@ -44,6 +44,57 @@ impl DesktopOnboardingState {
     }
 }
 
+/// Explicit-close gate for the desktop lifecycle.
+///
+/// The window is undecorated and Tauri exits by default when the last
+/// window closes, which made any implicit close request (webview
+/// lifecycle, dialog teardown, stray titlebar interaction) terminate the
+/// whole process silently. Only the titlebar X button may set this flag,
+/// through the `desktop_request_close` command; every other close/exit
+/// request is prevented and logged so the app stays open until the user
+/// explicitly closes it.
+pub struct DesktopCloseState {
+    explicit_close: Arc<AtomicBool>,
+}
+
+impl DesktopCloseState {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            explicit_close: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Marks the next close request as an explicit user close.
+    pub fn request_close(&self) {
+        self.explicit_close.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether an explicit user close is in progress.
+    #[must_use]
+    pub fn allow_close(&self) -> bool {
+        self.explicit_close.load(Ordering::SeqCst)
+    }
+}
+
+impl Default for DesktopCloseState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Explicit user close from the titlebar X button. Sets the gate, then
+/// asks Tauri to exit; the run-loop handler sees the flag and allows it.
+#[tauri::command]
+async fn desktop_request_close(
+    app_handle: tauri::AppHandle,
+    state: State<'_, DesktopCloseState>,
+) -> Result<(), IpcError> {
+    state.request_close();
+    app_handle.exit(0);
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct IpcError {
     pub(crate) category: String,
@@ -1284,6 +1335,7 @@ pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
 fn onboarding_invoke_handler()
 -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        desktop_request_close,
         onboarding_status,
         onboarding_defaults,
         onboarding_validate_storage,
@@ -1352,6 +1404,7 @@ fn run(
         super::project::DesktopProjectState::new(projects, environments, usage, execution);
     let context = tauri::tauri_build_context!();
     let app = tauri::Builder::default()
+        .manage(DesktopCloseState::new())
         .manage(onboarding_state)
         .manage(credential_state)
         .manage(organization_state)
@@ -1359,9 +1412,47 @@ fn run(
         .manage(key_security_state)
         .manage(project_state)
         .invoke_handler(desktop_invoke_handler())
+        .on_window_event(|_window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                eprintln!("[kavrix-desktop] window destroyed");
+            }
+        })
         .build(context)
         .map_err(|_| internal("desktop runtime initialization failed"))?;
-    app.run(|_, _| {});
+    app.run(|app_handle, event| match event {
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } => {
+            use tauri::Manager as _;
+            let state = app_handle.state::<DesktopCloseState>();
+            if state.allow_close() {
+                eprintln!("[kavrix-desktop] close confirmed for window {label}; exiting");
+            } else {
+                eprintln!(
+                    "[kavrix-desktop] implicit close of window {label} prevented; app stays open"
+                );
+                api.prevent_close();
+            }
+        }
+        tauri::RunEvent::ExitRequested { code, api, .. } => {
+            use tauri::Manager as _;
+            let state = app_handle.state::<DesktopCloseState>();
+            if state.allow_close() {
+                eprintln!("[kavrix-desktop] exit requested (code={code:?}); allowed");
+            } else {
+                eprintln!(
+                    "[kavrix-desktop] implicit exit requested (code={code:?}); prevented, app stays open"
+                );
+                api.prevent_exit();
+            }
+        }
+        tauri::RunEvent::Exit => {
+            eprintln!("[kavrix-desktop] event loop exited");
+        }
+        _ => {}
+    });
     Ok(())
 }
 

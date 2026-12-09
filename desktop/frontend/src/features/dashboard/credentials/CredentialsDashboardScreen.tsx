@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { TriangleAlert } from "lucide-react"
 
+import { PageBody } from "@/components/layout/page"
 import { MetricSummary } from "@/components/layout/metric-summary"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -170,7 +171,7 @@ export function CredentialsDashboardScreen({
     value ? `${value.since?.slice(0, 10)} to ${value.until?.slice(0, 10)}` : "Select a valid period"
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto">
       <DashboardHeader
         title="Credentials dashboard"
         description="Recorded access, delivery, and credential health for this vault."
@@ -188,7 +189,7 @@ export function CredentialsDashboardScreen({
         <p className="text-xs text-muted-foreground">{requestLabel(request)}</p>
       </DashboardHeader>
 
-      <div className="grid gap-4 px-5 py-4 lg:px-6">
+      <PageBody className="gap-3">
         {resource.error ? (
           <Alert variant="destructive">
             <TriangleAlert aria-hidden="true" />
@@ -255,7 +256,7 @@ export function CredentialsDashboardScreen({
               ]}
             />
 
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
               <ChartFrame
                 className={showOperationDistribution ? "lg:col-span-2" : "lg:col-span-3"}
                 title="Access activity"
@@ -316,7 +317,7 @@ export function CredentialsDashboardScreen({
               ) : null}
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
               <ChartFrame
                 className="lg:col-span-2"
                 title="Health and attention"
@@ -350,7 +351,7 @@ export function CredentialsDashboardScreen({
                         </li>
                       ))}
                     </ul>
-                    <ul className="grid max-h-64 gap-1 overflow-y-auto pr-1">
+                    <ul className="grid max-h-64 gap-1 overflow-x-clip overflow-y-auto pr-1">
                       {health.slice(0, 50).map((finding, index) => (
                         <li
                           key={`${finding.credentialId}-${finding.kind}-${index}`}
@@ -396,19 +397,19 @@ export function CredentialsDashboardScreen({
                     <TableBody>
                       {dashboard.ranking.map((row) => (
                         <TableRow key={row.credentialId}>
-                          <TableCell className="max-w-40 truncate text-xs">
+                          <TableCell className="max-w-40 min-w-0 whitespace-normal text-xs">
                             {onOpenCredential ? (
                               <button
                                 type="button"
-                                className="-ml-1 cursor-pointer truncate rounded-sm px-1 text-left underline-offset-3 transition-colors hover:bg-hover hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
+                                className="-ml-1 block max-w-full cursor-pointer truncate rounded-sm px-1 text-left underline-offset-3 transition-colors hover:bg-hover hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
                                 onClick={() => onOpenCredential(row.credentialId)}
                               >
                                 {row.name}
                               </button>
                             ) : (
-                              row.name
+                              <span className="block truncate">{row.name}</span>
                             )}
-                            <span className="block text-xs text-muted-foreground">
+                            <span className="block truncate text-xs text-muted-foreground">
                               {row.lastRecordedAt ? formatTimestamp(row.lastRecordedAt) : "Not recorded"}
                             </span>
                           </TableCell>
@@ -426,7 +427,7 @@ export function CredentialsDashboardScreen({
               </ChartFrame>
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
               <ChartFrame
                 title="Activity calendar"
                 description="Recorded credential activity per day."
@@ -452,7 +453,7 @@ export function CredentialsDashboardScreen({
             </p>
           </>
         )}
-      </div>
+      </PageBody>
     </div>
   )
 }

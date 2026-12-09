@@ -80,7 +80,7 @@ export function DistributionChart({
           {...AXIS_PROPS}
         />
         <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-        <Bar dataKey="count" fill="var(--color-count)" radius={3} />
+        <Bar dataKey="count" fill={SEMANTIC_COLORS.recorded} radius={3} />
       </BarChart>
     </ChartContainer>
   )

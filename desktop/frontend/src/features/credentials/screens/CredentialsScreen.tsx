@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { PageBody } from "@/components/layout/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -391,9 +392,11 @@ export function CredentialsScreen({
         }}
       />
       {error ? (
-        <Alert variant="destructive" className="m-3 mb-0">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <PageBody className="flex-none py-3">
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        </PageBody>
       ) : null}
       {selectionMode ? (
         <BulkActionsBar

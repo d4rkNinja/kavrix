@@ -66,7 +66,7 @@ export function ForecastChart({ forecast }: { forecast: UsageForecast }) {
           {forecast.threshold != null ? (
             <ReferenceLine
               y={forecast.threshold}
-              stroke="var(--color-threshold)"
+              stroke={SEMANTIC_COLORS.threshold}
               strokeDasharray="2 4"
               label={{
                 value: `Threshold ${forecast.threshold}`,
@@ -87,16 +87,16 @@ export function ForecastChart({ forecast }: { forecast: UsageForecast }) {
           <Area
             dataKey="actual"
             type="monotone"
-            fill="var(--color-actual)"
+            fill={SEMANTIC_COLORS.recorded}
             fillOpacity={0.15}
-            stroke="var(--color-actual)"
+            stroke={SEMANTIC_COLORS.recorded}
             strokeWidth={2}
             connectNulls={false}
           />
           <Line
             dataKey="projected"
             type="monotone"
-            stroke="var(--color-projected)"
+            stroke={SEMANTIC_COLORS.projected}
             strokeDasharray="4 4"
             strokeWidth={2}
             dot={false}

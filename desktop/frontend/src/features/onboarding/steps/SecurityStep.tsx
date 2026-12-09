@@ -1,4 +1,4 @@
-import { useState } from "react"
+﻿import { useState } from "react"
 import { Dices } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -65,7 +65,7 @@ export function SecurityStep({
     <div className="flex flex-col gap-7">
       <section className="flex flex-col gap-4">
         <div>
-          <h2 className="text-base font-semibold">Owner key</h2>
+          <h2 className="text-section-title font-semibold">Owner key</h2>
           <p className="mt-1 text-sm leading-5 text-muted-foreground">
             The owner key controls the encrypted database. It is stored in a
             protected file and encrypted with the master passphrase below.
@@ -85,9 +85,9 @@ export function SecurityStep({
         />
       </section>
 
-      <section className="flex flex-col gap-4 border-t pt-5">
+      <section className="flex flex-col gap-4 border-t pt-4">
         <div>
-          <h2 className="text-base font-semibold">Master passphrase</h2>
+          <h2 className="text-section-title font-semibold">Master passphrase</h2>
           <p className="mt-1 text-sm leading-5 text-muted-foreground">
             It protects the owner key file. It is not a vault item password and
             is never displayed in the review.

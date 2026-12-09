@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select"
 import {
   Sheet,
+  SheetBody,
   SheetContent,
   SheetDescription,
   SheetFooter,
@@ -69,7 +70,7 @@ export function CompareEnvironmentSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">
+      <SheetContent side="right" className="w-full sm:max-w-xl">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <ArrowLeftRight className="size-4" /> Compare environments
@@ -79,7 +80,8 @@ export function CompareEnvironmentSheet({
             environment in {project}. Secret values are never returned.
           </SheetDescription>
         </SheetHeader>
-        <div className="grid gap-3 px-4">
+        <SheetBody>
+        <div className="grid gap-3">
           <div className="grid gap-1.5">
             <Label htmlFor="compare-other">Compare with</Label>
             <Select
@@ -146,6 +148,7 @@ export function CompareEnvironmentSheet({
             </div>
           ) : null}
         </div>
+        </SheetBody>
         <SheetFooter>
           <Button type="button" disabled={busy || !environment || !other} onClick={() => void compare()}>
             {busy ? "Comparing…" : "Compare"}

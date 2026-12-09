@@ -229,8 +229,8 @@ function Glyph({
             r={1.4}
             fill="currentColor"
             stroke="none"
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
+            initial={{ scale: 0.5, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
             transition={
               reduced
                 ? still

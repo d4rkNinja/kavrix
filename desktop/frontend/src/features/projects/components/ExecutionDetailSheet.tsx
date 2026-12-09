@@ -10,6 +10,7 @@ import { SegmentedProgress } from "@/components/matrix/matrix"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Sheet,
+  SheetBody,
   SheetContent,
   SheetDescription,
   SheetFooter,
@@ -74,14 +75,14 @@ export function ExecutionDetailSheet({
 
   return (
     <Sheet open={executionId !== null} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-2xl">
+      <SheetContent side="right" className="w-full sm:max-w-2xl">
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <ScrollText className="size-4" /> Execution detail
           </SheetTitle>
-          <SheetDescription className="truncate font-mono">{executionId}</SheetDescription>
+          <SheetDescription title={executionId ?? undefined} className="truncate font-mono">{executionId}</SheetDescription>
         </SheetHeader>
-        <div className="grid gap-4 px-4">
+        <SheetBody className="grid gap-4">
           {loading ? (
             <div className="grid gap-2" aria-busy="true">
               <Skeleton className="h-10 w-full" />
@@ -129,7 +130,7 @@ export function ExecutionDetailSheet({
                     label="Project"
                     value={(
                       <span className="flex min-w-0 items-center gap-1">
-                        <span className="truncate">{execution.projectName}</span>
+                        <span title={execution.projectName} className="truncate">{execution.projectName}</span>
                         {onOpenProject ? (
                           <Button
                             type="button"
@@ -156,18 +157,18 @@ export function ExecutionDetailSheet({
               </div>
               <section className="grid gap-1">
                 <h4 className="text-xs font-medium">Arguments (exact argv)</h4>
-                <pre className="max-h-24 overflow-auto rounded-lg bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
+                <pre className="max-h-24 overflow-auto rounded-lg bg-muted p-2 font-mono text-xs break-all whitespace-pre-wrap">
                   {execution.arguments.length === 0 ? "(none)" : execution.arguments.join("\n")}
                 </pre>
                 <h4 className="text-xs font-medium">Working directory</h4>
-                <p className="truncate font-mono text-xs text-muted-foreground">{execution.workingDirectory || "—"}</p>
+                <p title={execution.workingDirectory || undefined} className="truncate font-mono text-xs text-muted-foreground">{execution.workingDirectory || "—"}</p>
               </section>
               <section className="grid gap-1">
                 <h4 className="text-xs font-medium">Environment bindings</h4>
                 <ul className="grid gap-1 text-xs">
                   {execution.environmentIds.map((id, index) => (
                     <li key={id} className="flex items-center gap-2 rounded border px-2 py-1">
-                      <span className="truncate font-mono">{id}</span>
+                      <span title={id} className="truncate font-mono">{id}</span>
                       <Badge variant="outline" className="ml-auto">rev {execution.environmentRevisions[index] ?? "?"}</Badge>
                     </li>
                   ))}
@@ -179,7 +180,7 @@ export function ExecutionDetailSheet({
                 <ul className="grid gap-1 text-xs">
                   {execution.credentialReferences.map((reference) => (
                     <li key={`${reference.credentialId}-${reference.fieldKey}`} className="flex min-w-0 items-center gap-2 rounded border px-2 py-1">
-                      <span className="truncate font-mono">{reference.credentialId}</span>
+                      <span title={reference.credentialId} className="truncate font-mono">{reference.credentialId}</span>
                       <span className="font-mono text-muted-foreground">{reference.fieldKey}</span>
                       <Badge variant="outline" className="ml-auto shrink-0">rev {reference.credentialRevision}</Badge>
                     </li>
@@ -217,7 +218,7 @@ export function ExecutionDetailSheet({
                           {event.agentId ? <span>agent: {event.agentId}</span> : null}
                         </div>
                         {event.metadata !== undefined ? (
-                          <pre className="mt-1 max-h-24 overflow-auto rounded bg-muted p-1.5 font-mono text-xs whitespace-pre-wrap">
+                          <pre className="mt-1 max-h-24 overflow-auto rounded bg-muted p-1.5 font-mono text-xs break-all whitespace-pre-wrap">
                             {JSON.stringify(event.metadata, null, 2)}
                           </pre>
                         ) : null}
@@ -228,7 +229,7 @@ export function ExecutionDetailSheet({
               </section>
             </>
           ) : null}
-        </div>
+        </SheetBody>
         <SheetFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Close

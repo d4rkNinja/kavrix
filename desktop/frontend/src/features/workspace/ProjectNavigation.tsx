@@ -84,16 +84,16 @@ export function ProjectNavigation({
         </SidebarGroupContent>
       </SidebarGroup>
 
-      <div className="px-4 pb-2 group-data-[collapsible=icon]:hidden">
+      <div className="px-3 pb-2 group-data-[collapsible=icon]:hidden">
         <div className="relative">
           <Search
-            className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
           />
           <Input
             aria-label="Search projects"
             placeholder="Search projects…"
-            className="h-8 pl-7 text-xs"
+            className="pl-8 text-xs"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />

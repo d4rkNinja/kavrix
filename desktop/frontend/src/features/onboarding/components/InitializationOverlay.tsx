@@ -109,7 +109,7 @@ export function InitializationOverlay({
     <div
       ref={overlayRef}
       tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/95 p-6 outline-none"
+      className="fixed inset-0 z-(--layer-modal) flex items-center justify-center bg-background/95 p-6 outline-none"
       role="alertdialog"
       aria-modal="true"
       aria-label="Setting up your encrypted vault"
@@ -117,14 +117,14 @@ export function InitializationOverlay({
     >
       <section
         aria-live="polite"
-        className="w-full max-w-lg rounded-xl border bg-card p-6 shadow-sm"
+        className="w-full max-w-lg rounded-overlay border bg-card p-6"
       >
         <div className="flex items-center gap-3">
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-card shadow-sm">
+          <div className="flex size-12 shrink-0 items-center justify-center rounded-surface border bg-card">
             <KavrixMark className="size-6" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-lg font-semibold tracking-tight">
+            <h2 className="text-panel-title font-semibold">
               Kavrix
             </h2>
             <p className="text-sm text-muted-foreground">

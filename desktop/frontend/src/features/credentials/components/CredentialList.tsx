@@ -103,13 +103,13 @@ export function CredentialListItem({
       >
         <CredentialTypeIcon templateId={item.templateId} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm">{item.name}</span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span className="block truncate text-sm" title={item.name}>{item.name}</span>
+          <span className="block truncate text-xs text-muted-foreground" title={templateLabel ?? item.templateId}>
             {templateLabel ?? item.templateId}
           </span>
         </span>
         <span className="hidden shrink-0 text-right text-xs text-muted-foreground sm:block">
-          <span className="font-technical">{formatTimestamp(item.updatedAt)}</span>
+          <span className="font-technical tabular-nums">{formatTimestamp(item.updatedAt)}</span>
         </span>
         {item.deletedAt ? <Badge variant="secondary">removed</Badge> : null}
       </Button>

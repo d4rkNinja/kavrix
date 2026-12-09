@@ -338,7 +338,7 @@ export function CredentialEditor({
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !next && attemptClose()}>
-        <DialogContent className="dialog-frame sm:max-w-2xl">
+        <DialogContent size="2xl" className="dialog-frame">
           <DialogHeader>
             <DialogTitle>{editing ? "Edit credential" : "New credential"}</DialogTitle>
             <DialogDescription>
