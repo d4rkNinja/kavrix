@@ -43,7 +43,6 @@ pub(crate) mod stats;
 pub(crate) mod status;
 pub(crate) mod support;
 pub(crate) mod tag;
-pub(crate) mod template;
 pub(crate) mod tui;
 pub(crate) mod update;
 pub(crate) mod usage;
@@ -76,7 +75,6 @@ pub(crate) fn root_command() -> clap::Command {
         .subcommand(credential::command())
         .subcommand(folder::command())
         .subcommand(tag::command())
-        .subcommand(template::command())
         .subcommand(project::command())
         .subcommand(env::command())
         .subcommand(usage::command())
@@ -175,20 +173,6 @@ pub(crate) enum CommandRoute {
     CredentialFieldEdit,
     /// `kavrix credential field remove`.
     CredentialFieldRemove,
-    /// `kavrix template list`.
-    TemplateList,
-    /// `kavrix template show`.
-    TemplateShow,
-    /// `kavrix template validate`.
-    TemplateValidate,
-    /// `kavrix template create`.
-    TemplateCreate,
-    /// `kavrix template edit`.
-    TemplateEdit,
-    /// `kavrix template duplicate`.
-    TemplateDuplicate,
-    /// `kavrix template remove`.
-    TemplateRemove,
     /// `kavrix recovery create`.
     RecoveryCreate,
     /// `kavrix recovery verify`.
@@ -557,13 +541,6 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
         CommandRoute::CredentialFieldRemove,
         &["credential", "field", "remove"],
     ),
-    (CommandRoute::TemplateList, &["template", "list"]),
-    (CommandRoute::TemplateShow, &["template", "show"]),
-    (CommandRoute::TemplateValidate, &["template", "validate"]),
-    (CommandRoute::TemplateCreate, &["template", "create"]),
-    (CommandRoute::TemplateEdit, &["template", "edit"]),
-    (CommandRoute::TemplateDuplicate, &["template", "duplicate"]),
-    (CommandRoute::TemplateRemove, &["template", "remove"]),
     (CommandRoute::RecoveryCreate, &["recovery", "create"]),
     (CommandRoute::RecoveryVerify, &["recovery", "verify"]),
     (CommandRoute::RecoveryRevoke, &["recovery", "revoke"]),
@@ -834,27 +811,6 @@ pub(crate) fn execute_route(
         }
         CommandRoute::CredentialFieldRemove => {
             crate::commands::credential::field::remove::execute(matches, invocation, context)
-        }
-        CommandRoute::TemplateList => {
-            crate::commands::template::list::execute(matches, invocation, context)
-        }
-        CommandRoute::TemplateShow => {
-            crate::commands::template::show::execute(matches, invocation, context)
-        }
-        CommandRoute::TemplateValidate => {
-            crate::commands::template::validate::execute(matches, invocation, context)
-        }
-        CommandRoute::TemplateCreate => {
-            crate::commands::template::create::execute(matches, invocation, context)
-        }
-        CommandRoute::TemplateEdit => {
-            crate::commands::template::edit::execute(matches, invocation, context)
-        }
-        CommandRoute::TemplateDuplicate => {
-            crate::commands::template::duplicate::execute(matches, invocation, context)
-        }
-        CommandRoute::TemplateRemove => {
-            crate::commands::template::remove::execute(matches, invocation, context)
         }
         CommandRoute::RecoveryCreate => {
             crate::commands::recovery::create::execute(matches, invocation, context)
@@ -1289,7 +1245,7 @@ mod tests {
     #[test]
     fn catalog_contains_exactly_the_approved_executable_surface() {
         // 166 existing routes + 25 additive project, environment, and usage routes.
-        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 191);
+        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 184);
     }
 
     #[test]

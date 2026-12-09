@@ -2,7 +2,6 @@ import {
   ArrowUpDown,
   Check,
   ListChecks,
-  ListFilter,
   MoreHorizontal,
   Plus,
   RefreshCw,
@@ -19,11 +18,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type {
   CredentialSortDirection,
   CredentialSortKey,
-  CredentialTemplateMetadata,
 } from "../contracts"
 
 const SORT_OPTIONS: ReadonlyArray<{
@@ -33,27 +30,23 @@ const SORT_OPTIONS: ReadonlyArray<{
 }> = [
   { label: "Name A–Z", sort: "name", direction: "ascending" },
   { label: "Name Z–A", sort: "name", direction: "descending" },
-  { label: "Type", sort: "template", direction: "ascending" },
   { label: "Recently updated", sort: "updatedAt", direction: "descending" },
   { label: "Recently created", sort: "createdAt", direction: "descending" },
 ]
 
 /**
  * Compact credentials toolbar: one primary action, a wide search field, and
- * filter/sort/overflow controls. Vault identity lives in the application
- * sidebar because it is a security boundary, not a list filter.
+ * sort/overflow controls. Vault identity lives in the application sidebar
+ * because it is a security boundary, not a list filter.
  */
 export function CredentialToolbar({
   title,
   query,
-  templateId,
   sort,
   direction,
-  templates,
   refreshing,
   selectionMode,
   onQueryChange,
-  onTemplateChange,
   onSortChange,
   onRefresh,
   onCreate,
@@ -61,20 +54,16 @@ export function CredentialToolbar({
 }: {
   title: string
   query: string
-  templateId?: string
   sort: CredentialSortKey
   direction: CredentialSortDirection
-  templates: CredentialTemplateMetadata[]
   refreshing: boolean
   selectionMode: boolean
   onQueryChange: (value: string) => void
-  onTemplateChange: (value: string | undefined) => void
   onSortChange: (sort: CredentialSortKey, direction: CredentialSortDirection) => void
   onRefresh: () => void
   onCreate: () => void
   onToggleSelectionMode: () => void
 }) {
-  const activeTemplate = templates.find((template) => template.id === templateId)
   return (
     <Toolbar>
       <h2 className="mr-1 truncate text-sm font-semibold">{title}</h2>
@@ -92,47 +81,6 @@ export function CredentialToolbar({
         />
       </div>
       <div className="flex items-center gap-2">
-        <Popover>
-          <PopoverTrigger
-            render={
-              <Button type="button" variant="outline" size="sm" aria-label="Filter by credential type" />
-            }
-          >
-            <ListFilter className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {activeTemplate?.displayName ?? "Filter"}
-            </span>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-60 p-2">
-            <div className="grid gap-0.5">
-              <Button
-                type="button"
-                variant={templateId ? "ghost" : "secondary"}
-                size="sm"
-                className="justify-start"
-                onClick={() => onTemplateChange(undefined)}
-              >
-                All types
-                {!templateId ? <Check className="ml-auto size-4" aria-hidden="true" /> : null}
-              </Button>
-              {templates.map((template) => (
-                <Button
-                  key={template.id}
-                  type="button"
-                  variant={templateId === template.id ? "secondary" : "ghost"}
-                  size="sm"
-                  className="justify-start gap-2"
-                  onClick={() => onTemplateChange(template.id)}
-                >
-                  <span className="truncate">{template.displayName}</span>
-                  {templateId === template.id ? (
-                    <Check className="ml-auto size-4" aria-hidden="true" />
-                  ) : null}
-                </Button>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={<Button type="button" variant="outline" size="sm" aria-label="Sort credentials" />}

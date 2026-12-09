@@ -5,18 +5,12 @@ use clap::Command;
 pub(crate) const SPEC: crate::commands::support::CommandSpec =
     crate::commands::support::CommandSpec {
         name: "create",
-        about: "Create a credential from a built-in template.",
+        about: "Create a credential from inline fields.",
         hidden: false,
         positionals: &[],
         templates: &[crate::commands::support::OptionTemplate::StructuredDatabase],
         options: &[
             crate::commands::support::required_value("name", "name", "name", "Credential name."),
-            crate::commands::support::value(
-                "template",
-                "template",
-                "id",
-                "Built-in template id (default generic-secret).",
-            ),
             crate::commands::support::value(
                 "description",
                 "description",

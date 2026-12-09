@@ -17,7 +17,6 @@ use crate::modules::credential::domain::{
     TemplateId, ValidationConstraints, VaultId, validate_field_key, validate_label,
     validate_opaque_id, validate_tag,
 };
-use crate::modules::credential::templates::TemplateSpec;
 use crate::modules::project::model::{
     MAX_ENVIRONMENTS_PER_PROJECT, ProjectRecord, validate_environment, validate_project,
     validate_variable,
@@ -1921,70 +1920,6 @@ pub(crate) fn empty_field_value() -> Value {
 #[must_use]
 pub(crate) fn missing_field_value() -> Value {
     json!({"version":1,"state":"missing"})
-}
-
-/// Instantiates the internal per-template service/group definition.
-pub(crate) fn instantiate_template_group(
-    template: &TemplateSpec,
-    vault_id: &str,
-    timestamp: &str,
-) -> LegacyGroup {
-    let fields = template
-        .fields
-        .iter()
-        .map(|field| LegacyFieldDefinition {
-            id: template.legacy_field_id(field.key),
-            stable_key: field.key.to_owned(),
-            label: field.label.to_owned(),
-            description: field.description.map(str::to_owned),
-            field_type: field.field_type.legacy_wire_name().to_owned(),
-            required: field.required,
-            sensitive: field.sensitive,
-            repeatable: field.repeatable,
-            copyable: field.copyable,
-            searchable_locally: field.searchable_locally,
-            show_in_preview: field.show_in_preview,
-            default_value: None,
-            placeholder: None,
-            validation_rules: field.validation.legacy_rules(),
-            select_options: None,
-            environment_variable_name: None,
-            copy_policy: field.copy_policy.wire_name().to_owned(),
-            reveal_policy: field.reveal_policy.wire_name().to_owned(),
-            reauthentication_policy: field.reauthentication_policy.wire_name().to_owned(),
-            export_policy: field.export_policy.wire_name().to_owned(),
-            sort_order: field.sort_order,
-            created_at: timestamp.to_owned(),
-            updated_at: timestamp.to_owned(),
-        })
-        .collect();
-    LegacyGroup {
-        id: template.legacy_group_id(),
-        vault_id: vault_id.to_owned(),
-        project_context_id: "project.default".to_owned(),
-        name: template.display_name.to_owned(),
-        slug: None,
-        aliases: vec![],
-        description: Some(template.description.to_owned()),
-        icon: None,
-        color_token: None,
-        tags: vec![],
-        notes: vec![],
-        template: LegacyTemplate {
-            id: template.legacy_template_id(),
-            name: template.display_name.to_owned(),
-            version: template.schema_version,
-            fields,
-            created_at: timestamp.to_owned(),
-            updated_at: timestamp.to_owned(),
-        },
-        sort_order: 1,
-        revision: 0,
-        created_at: timestamp.to_owned(),
-        updated_at: timestamp.to_owned(),
-        archived_at: None,
-        deleted_at: None,
-    }
 }
 
 fn validation_constraints(rules: Option<&Value>) -> ValidationConstraints {

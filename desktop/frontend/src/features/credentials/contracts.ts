@@ -28,12 +28,7 @@ export const CREDENTIAL_OPERATIONS = {
   fieldUpdateLabel: "credential_field_update_label",
   fieldRemove: "credential_field_remove",
   fieldReorder: "credential_field_reorder",
-  templateList: "template_list",
-  templateGet: "template_get",
-  templateValidate: "template_validate",
-  templateCreate: "template_create",
-  templateUpdate: "template_update",
-  templateRemove: "template_remove",
+  validateDraft: "credential_validate_draft",
 } as const
 
 export type CredentialOperationName =
@@ -69,7 +64,7 @@ export interface CredentialUnlockRequest {
   allowInsecureTransport?: boolean
 }
 
-export type CredentialSortKey = "name" | "createdAt" | "updatedAt" | "template"
+export type CredentialSortKey = "name" | "createdAt" | "updatedAt"
 export type CredentialSortDirection = "ascending" | "descending"
 
 export type CredentialReference =
@@ -95,7 +90,6 @@ export interface CredentialSummary {
 
 export interface CredentialListRequest {
   query?: string
-  templateId?: string
   vaultId?: string
   tags?: string[]
   tagMatch?: "any" | "all"
@@ -242,14 +236,12 @@ export interface CustomFieldInput {
 
 export interface CredentialCreateRequest {
   vaultId?: string
-  templateId: string
   name: string
   description?: string
   tags?: string[]
   folder?: string
   expiresAt?: string
   rotationIntervalDays?: number
-  values?: { key: string; value: FieldValueInput }[]
   customFields?: CustomFieldInput[]
 }
 
@@ -319,7 +311,7 @@ export interface CredentialFieldUpdateRequest {
 /**
  * Relabels one inline custom field. Labels are non-secret display metadata;
  * the stable field ID/key, type, sensitivity, and stored value are unchanged.
- * Rust rejects template-owned fields with a typed `unsupported` error.
+ * Fields stored from a legacy template group remain fixed.
  */
 export interface CredentialFieldUpdateLabelRequest {
   vaultId?: string
@@ -360,46 +352,8 @@ export type RevealedFieldValue =
       entries: { key: string; value: { kind: "text" | "secret"; value: string } }[]
     }
 
-export interface CredentialTemplateMetadata {
-  id: string
-  displayName: string
-  description: string
-  category: string
-  schemaVersion: number
-  requiredFields: string[]
-  optionalFields: string[]
-  customFieldsAllowed: boolean
-}
-
-export interface CredentialTemplateFieldDetail {
-  key: string
-  label: string
-  description?: string
-  fieldType: CredentialFieldType
-  required: boolean
-  sensitive: boolean
-  repeatable: boolean
-  copyable: boolean
-  copyPolicy: "allowed" | "confirm" | "never"
-  revealPolicy: "never" | "confirm" | "timed"
-  sortOrder: number
-  validation: FieldValidationConstraints
-}
-
-export interface CredentialTemplateDetail {
-  id: string
-  displayName: string
-  description: string
-  category: string
-  schemaVersion: number
-  customFieldsAllowed: boolean
-  fields: CredentialTemplateFieldDetail[]
-}
-
-export interface TemplateValidateRequest {
-  templateId: string
+export interface CredentialDraftValidateRequest {
   name?: string
-  values?: { key: string; value: FieldValueInput }[]
   customFields?: CustomFieldInput[]
 }
 
@@ -410,7 +364,6 @@ export interface CredentialDraftIssue {
 }
 
 export interface CredentialDraftValidation {
-  templateId: string
   valid: boolean
   issues: CredentialDraftIssue[]
 }

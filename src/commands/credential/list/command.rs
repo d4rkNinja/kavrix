@@ -11,6 +11,5 @@ pub(crate) fn execute(
     invocation: &CommandInvocation,
     context: &AppContext,
 ) -> Result<CommandOutcome, AppError> {
-    let template_id = crate::commands::support::credential::explicit(matches, "template");
-    crate::commands::support::credential_ops::run_list(matches, invocation, context, template_id)
+    crate::commands::support::credential_ops::run_list(matches, invocation, context)
 }

@@ -13,10 +13,10 @@ use serde_json::json;
 
 use super::credential::{
     self, confirm_interactive, credential_error, details_for, details_json, details_text, explicit,
-    field_updates_from_json, field_value_from_frame, field_value_from_json, flag, has_arg,
-    json_outcome, json_requested, name_reference, parse_field_type, primary_secret_key, reveal,
-    status_json, structured_reference, summary_json, summary_text, template_values_from_json,
-    text_outcome, unlock, unlocked_service,
+    field_updates_from_json, field_value_from_frame, field_value_from_json, fields_from_json, flag,
+    has_arg, json_outcome, json_requested, name_reference, parse_field_type, primary_secret_key,
+    reveal, status_json, structured_reference, summary_json, summary_text, text_outcome, unlock,
+    unlocked_service,
 };
 use crate::core::context::AppContext;
 use crate::core::contracts::{CommandInvocation, CommandOutcome};
@@ -29,13 +29,11 @@ use crate::modules::credential::history::{
 };
 use crate::modules::credential::service::{
     AddFieldRequest, CopyFieldRequest, CreateCredentialRequest, CredentialReference,
-    CredentialTemplateDetail, CustomFieldInput, DuplicateCredentialRequest, ListCredentialsRequest,
-    RemoveCredentialRequest, RemoveFieldRequest, RenameCredentialRequest, TemplateDraftRequest,
-    TemplateValueInput, UpdateCredentialRequest, UpdateCustomFieldLabelRequest, UpdateFieldRequest,
+    CustomFieldInput, DuplicateCredentialRequest, ListCredentialsRequest, RemoveCredentialRequest,
+    RemoveFieldRequest, RenameCredentialRequest, UpdateCredentialRequest,
+    UpdateCustomFieldLabelRequest, UpdateFieldRequest,
 };
 const KNOWN_DEFINITION_KEYS: &[&str] = &[
-    "templateId",
-    "template",
     "name",
     "description",
     "tags",
@@ -63,12 +61,11 @@ fn count_command_frames(matches: &ArgMatches, ids: &[&str]) -> usize {
 }
 
 /// `kavrix ls [pattern]`, `kavrix list [pattern]`, `kavrix credential list`,
-/// `kavrix item list` (with `template_id` filter).
+/// `kavrix item list`.
 pub(crate) fn run_list(
     matches: &ArgMatches,
     invocation: &CommandInvocation,
     context: &AppContext,
-    template_id: Option<String>,
 ) -> Result<CommandOutcome, AppError> {
     let service = unlocked_service(matches, context)?;
     let limit = explicit(matches, "limit")
@@ -81,7 +78,6 @@ pub(crate) fn run_list(
             vault_id: vault_opt(matches),
             case_sensitive: flag(matches, "case-sensitive"),
             query,
-            template_id,
             tags: if has_arg(matches, "tag") {
                 matches
                     .get_many::<String>("tag")
@@ -102,10 +98,9 @@ pub(crate) fn run_list(
             include_removed: flag(matches, "include-removed"),
             sort: match explicit(matches, "sort").as_deref() {
                 None | Some("name") => CredentialSort::Name,
-                Some("template" | "type") => CredentialSort::Template,
                 Some("created" | "createdAt") => CredentialSort::CreatedAt,
                 Some("updated" | "updatedAt") => CredentialSort::UpdatedAt,
-                Some(_) => return Err(usage("sort must be name, template, created, or updated")),
+                Some(_) => return Err(usage("sort must be name, created, or updated")),
             },
             direction: if flag(matches, "desc") {
                 SortDirection::Descending
@@ -271,7 +266,6 @@ pub(crate) fn run_view(
             vault_id: vault_opt(matches),
             case_sensitive: false,
             query: None,
-            template_id: None,
             tags: if has_arg(matches, "tag") {
                 matches
                     .get_many::<String>("tag")
@@ -782,47 +776,37 @@ pub(crate) fn run_edit(
     mutation_outcome(matches, invocation, &receipt)
 }
 
-/// Collects template values interactively for the required template fields.
-fn interactive_values(
-    template: &CredentialTemplateDetail,
-) -> Result<Vec<TemplateValueInput>, AppError> {
-    let mut values = Vec::new();
-    for field in &template.fields {
-        let field_type =
-            crate::modules::credential::domain::CredentialFieldType::from_legacy_wire_name(
-                &field.field_type,
-            )
-            .ok_or_else(|| usage(format!("unsupported field type '{}'", field.field_type)))?;
-        if field.required {
-            let text = if field.sensitive {
-                dialoguer::Password::new()
-                    .with_prompt(format!("{} ({})", field.label, field.key))
-                    .interact()
-            } else {
-                dialoguer::Input::new()
-                    .with_prompt(format!("{} ({})", field.label, field.key))
-                    .allow_empty(true)
-                    .interact_text()
-            }
-            .map_err(|_| usage("interactive input failed"))?;
-            values.push(TemplateValueInput {
-                key: field.key.clone(),
-                value: field_value_from_frame(field_type, field.sensitive, &text),
-            });
-        }
-    }
-    Ok(values)
+/// Prompts for one inline secret field on an interactive terminal.
+fn interactive_value() -> Result<CustomFieldInput, AppError> {
+    let text = dialoguer::Password::new()
+        .with_prompt("Value")
+        .interact()
+        .map_err(|_| usage("interactive input failed"))?;
+    Ok(CustomFieldInput {
+        key: "value".to_owned(),
+        label: "Value".to_owned(),
+        description: None,
+        field_type: crate::modules::credential::domain::CredentialFieldType::Secret,
+        required: true,
+        repeatable: false,
+        sensitive: Some(true),
+        validation: ValidationConstraints::default(),
+        value: Some(field_value_from_frame(
+            crate::modules::credential::domain::CredentialFieldType::Secret,
+            true,
+            &text,
+        )),
+    })
 }
 
 /// Shared create adapter for `kavrix add`, `kavrix credential create`, and
-/// `kavrix item create`.
+/// `kavrix item create`. Credentials are composed of inline fields only.
 #[allow(clippy::too_many_lines)] // Single sequential create flow; splitting harms readability.
 pub(crate) fn run_create(
     matches: &ArgMatches,
     invocation: &CommandInvocation,
     context: &AppContext,
     name: Option<String>,
-    template_id: Option<String>,
 ) -> Result<CommandOutcome, AppError> {
     // Exactly one secret-input channel may be selected; mixing frames would
     // silently discard input the operator supplied.
@@ -855,33 +839,6 @@ pub(crate) fn run_create(
     let interactive =
         !stdin_flags && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
 
-    // Resolve the template (explicit id, or interactive picker).
-    let template_id = match (template_id, explicit(matches, "template")) {
-        (Some(id), _) | (None, Some(id)) => id,
-        (None, None) if interactive => {
-            let templates = service.list_templates();
-            let labels: Vec<String> = templates
-                .iter()
-                .map(|template| format!("{} — {}", template.id, template.display_name))
-                .collect();
-            let default = templates
-                .iter()
-                .position(|template| template.id == "generic-secret")
-                .unwrap_or(0);
-            let index = dialoguer::Select::new()
-                .with_prompt("Template")
-                .items(&labels)
-                .default(default)
-                .interact()
-                .map_err(|_| usage("template selection failed"))?;
-            templates[index].id.clone()
-        }
-        (None, None) => "generic-secret".to_owned(),
-    };
-    let template = service
-        .template_details(&template_id)
-        .map_err(credential_error)?;
-
     // Resolve the credential name.
     let name = match (name, positional(matches, &["name", "title"])) {
         (Some(name), _) => name,
@@ -904,14 +861,13 @@ pub(crate) fn run_create(
         Vec::new()
     };
     let mut expires_at = explicit(matches, "expires-at");
-    let mut template_values: Vec<TemplateValueInput> = Vec::new();
     let mut custom_fields: Vec<CustomFieldInput> = Vec::new();
 
     if flag(matches, "definition-stdin") {
         let raw = frames
             .pop_front()
             .ok_or_else(|| usage("missing definition frame"))?;
-        let parsed = parse_definition_frame(raw.expose_secret(), &template)?;
+        let parsed = parse_definition_frame(raw.expose_secret())?;
         if let Some(value) = parsed.description {
             description = Some(value);
         }
@@ -921,26 +877,16 @@ pub(crate) fn run_create(
         if parsed.expires_at.is_some() {
             expires_at = parsed.expires_at;
         }
-        template_values = parsed.values;
-        custom_fields = parsed.custom_fields;
+        if let Some(values) = parsed.values {
+            custom_fields.extend(values);
+        }
+        custom_fields.extend(parsed.custom_fields);
     } else if flag(matches, "values-stdin") {
         let raw = frames
             .pop_front()
             .ok_or_else(|| usage("missing values frame"))?;
-        template_values = template_values_from_json(&template, raw.expose_secret())?;
+        custom_fields = fields_from_json(raw.expose_secret())?;
     } else if flag(matches, "value-stdin") || flag(matches, "value-stdin-base64") {
-        let required: Vec<_> = template
-            .fields
-            .iter()
-            .filter(|field| field.required)
-            .collect();
-        if required.len() != 1 {
-            return Err(usage(format!(
-                "--value-stdin supports only single-required-value templates; '{}' requires {} fields (use --values-stdin)",
-                template.id,
-                required.len()
-            )));
-        }
         let frame = frames
             .pop_front()
             .ok_or_else(|| usage("missing value frame"))?;
@@ -956,18 +902,23 @@ pub(crate) fn run_create(
         } else {
             frame.expose_secret().to_owned()
         };
-        let field = required[0];
-        let field_type =
-            crate::modules::credential::domain::CredentialFieldType::from_legacy_wire_name(
-                &field.field_type,
-            )
-            .ok_or_else(|| usage("unsupported template field type"))?;
-        template_values.push(TemplateValueInput {
-            key: field.key.clone(),
-            value: field_value_from_frame(field_type, field.sensitive, &text),
+        custom_fields.push(CustomFieldInput {
+            key: "value".to_owned(),
+            label: "Value".to_owned(),
+            description: None,
+            field_type: crate::modules::credential::domain::CredentialFieldType::Secret,
+            required: true,
+            repeatable: false,
+            sensitive: Some(true),
+            validation: ValidationConstraints::default(),
+            value: Some(field_value_from_frame(
+                crate::modules::credential::domain::CredentialFieldType::Secret,
+                true,
+                &text,
+            )),
         });
     } else if interactive {
-        template_values = interactive_values(&template)?;
+        custom_fields.push(interactive_value()?);
     } else {
         return Err(usage(
             "non-interactive creation requires --value-stdin, --values-stdin, or --definition-stdin",
@@ -975,26 +926,25 @@ pub(crate) fn run_create(
     }
 
     // --overwrite: replace the primary value of an existing same-name
-    // credential for single-value templates.
+    // credential when exactly one field was supplied.
     if flag(matches, "overwrite") {
-        let required: Vec<_> = template
-            .fields
-            .iter()
-            .filter(|field| field.required)
-            .collect();
-        if required.len() != 1 || template_values.len() != 1 {
-            return Err(usage("--overwrite supports only single-value templates"));
+        if custom_fields.len() != 1 {
+            return Err(usage("--overwrite requires exactly one field value"));
         }
         let reference = CredentialReference::Name(name.clone());
         let existing = details_for(&service, matches, &reference)?;
-        let update = template_values.remove(0);
+        let update = custom_fields.remove(0);
         let receipt = service
             .update_field(UpdateFieldRequest {
                 vault_id: vault_opt(matches),
                 reference,
                 expected_revision: existing.revision,
                 field_key: update.key,
-                value: MaskedUpdate::Replace(update.value),
+                value: MaskedUpdate::Replace(
+                    update
+                        .value
+                        .ok_or_else(|| usage("--overwrite requires a field value"))?,
+                ),
             })
             .map_err(credential_error)?;
         return mutation_outcome(matches, invocation, &receipt);
@@ -1003,14 +953,12 @@ pub(crate) fn run_create(
     let receipt = service
         .create_credential(CreateCredentialRequest {
             vault_id: vault_opt(matches),
-            template_id: template.id.clone(),
             name,
             description,
             folder: explicit(matches, "folder"),
             tags,
             expires_at,
             rotation_interval_days: None,
-            template_values,
             custom_fields,
         })
         .map_err(credential_error)?;
@@ -1021,15 +969,14 @@ struct DefinitionFrame {
     description: Option<String>,
     tags: Vec<String>,
     expires_at: Option<String>,
-    values: Vec<TemplateValueInput>,
+    values: Option<Vec<CustomFieldInput>>,
     custom_fields: Vec<CustomFieldInput>,
 }
 
-/// Parses a bounded `--definition-stdin` JSON document.
-fn parse_definition_frame(
-    raw: &str,
-    template: &CredentialTemplateDetail,
-) -> Result<DefinitionFrame, AppError> {
+/// Parses a bounded `--definition-stdin` JSON document. The `values` object
+/// maps field keys to inferred inline fields (same inference as
+/// `--values-stdin`); `customFields` carries full field definitions.
+fn parse_definition_frame(raw: &str) -> Result<DefinitionFrame, AppError> {
     const MAX_DEFINITION_BYTES: usize = 1_048_576;
     if raw.len() > MAX_DEFINITION_BYTES {
         return Err(usage("the --definition-stdin frame exceeds 1 MiB"));
@@ -1045,12 +992,8 @@ fn parse_definition_frame(
         }
     }
     let values = match map.get("values") {
-        Some(serde_json::Value::Object(values)) => template_values_from_json(
-            template,
-            &serde_json::Value::Object(values.clone()).to_string(),
-        )?,
-        Some(_) => return Err(usage("'values' must be a JSON object")),
-        None => Vec::new(),
+        Some(values_value) => Some(fields_from_json(&values_value.to_string())?),
+        None => None,
     };
     let mut custom_fields = Vec::new();
     if let Some(entries) = map.get("customFields") {
@@ -1120,192 +1063,6 @@ fn parse_definition_frame(
         custom_fields,
     })
 }
-
-/// `kavrix template list`.
-pub(crate) fn run_template_list(
-    matches: &ArgMatches,
-    invocation: &CommandInvocation,
-    context: &AppContext,
-) -> Result<CommandOutcome, AppError> {
-    // Template metadata is secret-free registry data, but resolving the service
-    // keeps one uniform composition path; unlock is not required.
-    let service = credential::service(context)?;
-    let templates = service.list_templates();
-    if json_requested(matches, invocation.json_requested()) {
-        json_outcome(&json!({
-            "templates": templates
-                .iter()
-                .map(|template| json!({
-                    "id": template.id,
-                    "displayName": template.display_name,
-                    "description": template.description,
-                    "category": template.category,
-                    "schemaVersion": template.schema_version,
-                    "requiredFields": template.required_fields,
-                    "optionalFields": template.optional_fields,
-                    "customFieldsAllowed": template.custom_fields_allowed,
-                }))
-                .collect::<Vec<_>>(),
-        }))
-    } else {
-        let mut output = String::new();
-        for template in &templates {
-            let _ = writeln!(output, "{}\t{}", template.id, template.display_name);
-        }
-        Ok(text_outcome(output))
-    }
-}
-
-/// `kavrix template show <id>`.
-pub(crate) fn run_template_show(
-    matches: &ArgMatches,
-    invocation: &CommandInvocation,
-    context: &AppContext,
-) -> Result<CommandOutcome, AppError> {
-    let id =
-        positional(matches, &["id", "name"]).ok_or_else(|| usage("a template id is required"))?;
-    let service = credential::service(context)?;
-    let detail = service.template_details(id).map_err(credential_error)?;
-    if json_requested(matches, invocation.json_requested()) {
-        json_outcome(&template_detail_json(&detail))
-    } else {
-        let mut output = format!(
-            "{} — {}\n{}\nFields:\n",
-            detail.id, detail.display_name, detail.description
-        );
-        for field in &detail.fields {
-            let _ = writeln!(
-                output,
-                "  {} ({}){}{}",
-                field.key,
-                field.field_type,
-                if field.required { " required" } else { "" },
-                if field.sensitive { " sensitive" } else { "" },
-            );
-        }
-        Ok(text_outcome(output))
-    }
-}
-
-fn template_detail_json(detail: &CredentialTemplateDetail) -> serde_json::Value {
-    json!({
-        "id": detail.id,
-        "displayName": detail.display_name,
-        "description": detail.description,
-        "category": detail.category,
-        "schemaVersion": detail.schema_version,
-        "customFieldsAllowed": detail.custom_fields_allowed,
-        "fields": detail
-            .fields
-            .iter()
-            .map(|field| json!({
-                "key": field.key,
-                "label": field.label,
-                "description": field.description,
-                "type": field.field_type,
-                "required": field.required,
-                "sensitive": field.sensitive,
-                "repeatable": field.repeatable,
-                "copyable": field.copyable,
-                "copyPolicy": field.copy_policy,
-                "revealPolicy": field.reveal_policy,
-                "sortOrder": field.sort_order,
-            }))
-            .collect::<Vec<_>>(),
-    })
-}
-
-/// `kavrix template validate` (`--definition-stdin`).
-pub(crate) fn run_template_validate(
-    matches: &ArgMatches,
-    invocation: &CommandInvocation,
-    context: &AppContext,
-) -> Result<CommandOutcome, AppError> {
-    if !flag(matches, "definition-stdin") {
-        return Err(usage(
-            "template validation requires --definition-stdin with one JSON draft frame",
-        ));
-    }
-    // Draft validation reads only the definition frame; no unlock frames.
-    let mut stdin = std::io::stdin().lock();
-    let frames = crate::commands::init::frames::read_secret_frames(&mut stdin, 1)
-        .map_err(|error| usage(error.message()))?;
-    let raw = frames[0].expose_secret();
-    let value: serde_json::Value = serde_json::from_str(raw)
-        .map_err(|_| usage("the --definition-stdin frame is not valid JSON"))?;
-    let serde_json::Value::Object(map) = value else {
-        return Err(usage("the --definition-stdin frame must be a JSON object"));
-    };
-    let template_id = map
-        .get("templateId")
-        .or_else(|| map.get("template"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| explicit(matches, "template"))
-        .ok_or_else(|| usage("the draft requires a 'templateId'"))?;
-    let service = credential::service(context)?;
-    let template = service
-        .template_details(&template_id)
-        .map_err(credential_error)?;
-    let parsed = parse_definition_frame(raw, &template)?;
-    let result = service.validate_template_draft(TemplateDraftRequest {
-        template_id: template.id.clone(),
-        name: map
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
-        values: parsed.values,
-        custom_fields: parsed.custom_fields,
-    });
-    if json_requested(matches, invocation.json_requested()) {
-        json_outcome(&json!({
-            "templateId": result.template_id,
-            "valid": result.valid,
-            "issues": result
-                .issues
-                .iter()
-                .map(|issue| json!({
-                    "field": issue.field,
-                    "code": issue.code,
-                    "message": issue.message,
-                }))
-                .collect::<Vec<_>>(),
-        }))
-    } else {
-        let mut output = String::new();
-        if result.valid {
-            output.push_str("Draft is valid.\n");
-        } else {
-            for issue in &result.issues {
-                let _ = writeln!(
-                    output,
-                    "{} [{}]: {}",
-                    issue.field, issue.code, issue.message
-                );
-            }
-        }
-        Ok(text_outcome(output))
-    }
-}
-
-/// `kavrix template create|edit|duplicate|remove` — always an honest typed
-/// unsupported failure from the service.
-pub(crate) fn run_template_unsupported(
-    matches: &ArgMatches,
-    context: &AppContext,
-    action: &str,
-) -> Result<CommandOutcome, AppError> {
-    let _ = matches;
-    let service = credential::service(context)?;
-    let result = match action {
-        "edit" => service.update_template(),
-        "remove" => service.remove_template(),
-        _ => service.create_template(),
-    };
-    result.map_err(credential_error)?;
-    Ok(CommandOutcome::silent())
-}
-
 /// `kavrix item history list`.
 pub(crate) fn run_history_list(
     matches: &ArgMatches,

@@ -42,8 +42,7 @@ use crate::modules::credential::domain::{
     FieldValueState, MaskedUpdate,
 };
 use crate::modules::credential::service::{
-    AccessStatus, CredentialService, CredentialTemplateDetail, RevealFieldRequest,
-    RevealedFieldValue, UnlockRequest,
+    AccessStatus, CredentialService, RevealFieldRequest, RevealedFieldValue, UnlockRequest,
 };
 use crate::presentation::terminal::sanitize_control_text;
 use crate::security::secrets::SecretString;
@@ -107,11 +106,6 @@ pub(crate) fn credential_error(error: CredentialError) -> AppError {
         CredentialError::Malformed | CredentialError::Crypto => (
             ErrorCode::SecurityIntegrityFailure,
             "The credential payload is malformed or failed integrity verification.".to_owned(),
-        ),
-        CredentialError::UnsupportedTemplatePersistence => (
-            ErrorCode::UnclassifiedFailure,
-            "User-defined reusable template persistence is not supported by this engine."
-                .to_owned(),
         ),
         CredentialError::Unsupported => (
             ErrorCode::UnclassifiedFailure,
@@ -653,38 +647,44 @@ pub(crate) fn field_value_from_json(
     }
 }
 
-/// Parses a `--values-stdin` JSON object into template value inputs.
-/// Unknown keys fail closed.
-pub(crate) fn template_values_from_json(
-    template: &CredentialTemplateDetail,
+/// Parses a `--values-stdin` JSON object into inline field inputs. Each key
+/// becomes one field whose type is inferred from the JSON value shape:
+/// strings are text, numbers are numbers, booleans are booleans, and arrays
+/// of strings/objects become multiple-text or environment-map fields.
+pub(crate) fn fields_from_json(
     raw: &str,
-) -> Result<Vec<crate::modules::credential::service::TemplateValueInput>, AppError> {
+) -> Result<Vec<crate::modules::credential::service::CustomFieldInput>, AppError> {
     let value: Value = serde_json::from_str(raw)
         .map_err(|_| usage("the --values-stdin frame is not valid JSON"))?;
     let Value::Object(map) = value else {
         return Err(usage("the --values-stdin frame must be a JSON object"));
     };
-    let mut values = Vec::with_capacity(map.len());
+    let mut fields = Vec::with_capacity(map.len());
     for (key, entry) in map {
-        let Some(field) = template.fields.iter().find(|field| field.key == key) else {
-            return Err(usage(format!(
-                "unknown field key '{key}' for template '{}'",
-                template.id
-            )));
+        let field_type = match &entry {
+            Value::String(_) => CredentialFieldType::Text,
+            Value::Number(_) => CredentialFieldType::Number,
+            Value::Bool(_) => CredentialFieldType::Boolean,
+            Value::Array(_) => CredentialFieldType::MultilineText,
+            _ => {
+                return Err(usage(format!(
+                    "unsupported value shape for field '{key}'; use a string, number, boolean, or array"
+                )));
+            }
         };
-        let field_type =
-            CredentialFieldType::from_legacy_wire_name(&field.field_type).ok_or_else(|| {
-                usage(format!(
-                    "unsupported template field type '{}'",
-                    field.field_type
-                ))
-            })?;
-        values.push(crate::modules::credential::service::TemplateValueInput {
+        fields.push(crate::modules::credential::service::CustomFieldInput {
             key: key.clone(),
-            value: field_value_from_json(field_type, field.sensitive, &entry)?,
+            label: key.clone(),
+            description: None,
+            field_type,
+            required: true,
+            repeatable: false,
+            sensitive: None,
+            validation: crate::modules::credential::domain::ValidationConstraints::default(),
+            value: Some(field_value_from_json(field_type, false, &entry)?),
         });
     }
-    Ok(values)
+    Ok(fields)
 }
 
 /// Parses a `--values-stdin` patch object for edits: `"key": value` or
@@ -854,7 +854,7 @@ mod tests {
             ErrorCode::AuthenticationFailed
         );
         assert_eq!(
-            credential_error(CredentialError::UnsupportedTemplatePersistence).code(),
+            credential_error(CredentialError::Unsupported).code(),
             ErrorCode::UnclassifiedFailure
         );
     }

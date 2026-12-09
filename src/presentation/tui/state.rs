@@ -11,7 +11,7 @@ use crate::modules::credential::domain::{
     FieldValueState,
 };
 use crate::modules::credential::folders::FolderTreeNode;
-use crate::modules::credential::service::{CredentialTemplateDetail, CredentialTemplateMetadata};
+
 use crate::modules::credential::tags::TagDetails;
 use crate::modules::key::{KeyOperationReceipt, KeyVerification};
 use crate::modules::note::{NoteFormat, NoteMetadata};
@@ -43,7 +43,7 @@ pub(crate) enum Mode {
     Details,
     /// The search input is being edited.
     Search,
-    /// A create flow (template picker or field form) is active.
+    /// A create flow (inline field form) is active.
     Create,
     /// A confirmation or text-input dialog is active.
     ConfirmDialog,
@@ -493,7 +493,7 @@ pub(crate) const PALETTE_ENTRIES: &[PaletteEntry] = &[
     PaletteEntry {
         action: TuiAction::CreateCredential,
         title: "Create new credential",
-        keywords: "new add template",
+        keywords: "new add",
         key_hint: "n",
     },
     PaletteEntry {
@@ -1044,17 +1044,10 @@ pub(crate) fn filter_palette<'a>(
         .collect()
 }
 
-/// Stage of the credential-create flow.
+/// Stage of the credential-create flow: a single inline-field form.
 #[derive(Debug)]
 pub(crate) enum CreateFlow {
-    /// Built-in template picker.
-    PickTemplate {
-        /// Highlighted template row.
-        index: usize,
-        /// Available templates from `list_templates`.
-        templates: Vec<CredentialTemplateMetadata>,
-    },
-    /// Field form for the selected template.
+    /// Name plus inline fields form.
     FillForm(CreateForm),
 }
 
@@ -1070,10 +1063,11 @@ pub(crate) struct FormEntry {
     pub(crate) buffer: Zeroizing<String>,
 }
 
-/// Create form iterating the template fields.
+/// Create form for one credential composed of inline fields. Starts with a
+/// single required secret `value` field; more fields can be added after
+/// creation with "add field".
 #[derive(Debug)]
 pub(crate) struct CreateForm {
-    pub(crate) template: CredentialTemplateDetail,
     pub(crate) name: String,
     pub(crate) entries: Vec<FormEntry>,
     /// `usize::MAX` selects the credential-name row; otherwise a field index.
@@ -1084,25 +1078,19 @@ impl CreateForm {
     /// Name row focus sentinel.
     pub(crate) const NAME_ROW: usize = usize::MAX;
 
-    /// Builds the form from a template detail; required fields first in schema order.
-    pub(crate) fn new(template: CredentialTemplateDetail) -> Self {
-        let entries = template
-            .fields
-            .iter()
-            .map(|field| FormEntry {
-                key: field.key.clone(),
-                label: field.label.clone(),
-                required: field.required,
-                sensitive: field.sensitive,
-                field_type: CredentialFieldType::from_legacy_wire_name(&field.field_type)
-                    .unwrap_or(CredentialFieldType::Text),
-                buffer: Zeroizing::default(),
-            })
-            .collect();
+    /// Builds the initial form with one required secret value field.
+    #[must_use]
+    pub(crate) fn new() -> Self {
         Self {
-            template,
             name: String::new(),
-            entries,
+            entries: vec![FormEntry {
+                key: "value".to_owned(),
+                label: "Value".to_owned(),
+                required: true,
+                sensitive: true,
+                field_type: CredentialFieldType::Secret,
+                buffer: Zeroizing::default(),
+            }],
             focus: Self::NAME_ROW,
         }
     }
@@ -1799,8 +1787,6 @@ pub(crate) struct AppState {
     /// Bounded page offset into the filtered credential list. Always a
     /// multiple of `PAGE_SIZE` and clamped against the authoritative total.
     pub(crate) offset: usize,
-    /// Template id to display-name map for the list column.
-    pub(crate) template_names: std::collections::BTreeMap<String, String>,
     /// Current interaction mode.
     pub(crate) mode: Mode,
     /// Active modal dialog, when `mode == ConfirmDialog`.
@@ -1861,7 +1847,6 @@ impl AppState {
             search_pending: None,
             total: 0,
             offset: 0,
-            template_names: std::collections::BTreeMap::new(),
             mode: Mode::Normal,
             dialog: None,
             create: None,
@@ -1994,15 +1979,6 @@ impl AppState {
             return palette.return_mode;
         }
         self.mode
-    }
-
-    /// Display name for a template id, falling back to the raw id.
-    #[must_use]
-    pub(crate) fn template_display<'a>(&'a self, template_id: &'a str) -> &'a str {
-        self.template_names
-            .get(template_id.strip_prefix("template.").unwrap_or(template_id))
-            .or_else(|| self.template_names.get(template_id))
-            .map_or(template_id, String::as_str)
     }
 
     /// Sets a sanitized status line.
@@ -2294,21 +2270,11 @@ mod tests {
 
     #[test]
     fn create_form_starts_on_name_row() {
-        let form = CreateForm {
-            template: crate::modules::credential::service::CredentialTemplateDetail {
-                id: "login".to_owned(),
-                display_name: "Login".to_owned(),
-                description: String::new(),
-                category: "test".to_owned(),
-                schema_version: 1,
-                custom_fields_allowed: true,
-                fields: vec![],
-            },
-            name: String::new(),
-            entries: vec![],
-            focus: CreateForm::NAME_ROW,
-        };
+        let form = CreateForm::new();
         assert_eq!(form.focus, CreateForm::NAME_ROW);
+        assert_eq!(form.entries.len(), 1);
+        assert_eq!(form.entries[0].key, "value");
+        assert!(form.entries[0].sensitive);
     }
 
     fn details_with_fields(

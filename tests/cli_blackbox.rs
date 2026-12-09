@@ -1275,13 +1275,13 @@ fn credential_adapter_flags_are_wired_to_the_service() {
     );
     assert!(String::from_utf8_lossy(&show.stdout).contains("flatcred"));
 
-    // `credential list --template` wires the filter through to the service.
+    // `credential list --sort created` wires ordering through to the service.
     let filtered = run_with_frames(
         &[
             "credential",
             "list",
-            "--template",
-            "login",
+            "--sort",
+            "created",
             "--passphrase-stdin",
             "--config-dir",
             &config,
@@ -1291,15 +1291,16 @@ fn credential_adapter_flags_are_wired_to_the_service() {
     );
     assert!(
         filtered.status.success(),
-        "template-filtered list must succeed\nstderr:\n{}",
+        "sorted list must succeed\nstderr:\n{}",
         String::from_utf8_lossy(&filtered.stderr)
     );
     let filtered_json: serde_json::Value =
         serde_json::from_slice(&filtered.stdout).expect("list emits json");
-    assert_eq!(
-        filtered_json["total"].as_u64(),
-        Some(0),
-        "no login-template credentials exist, so the filter must yield an empty page"
+    assert!(
+        filtered_json["total"]
+            .as_u64()
+            .is_some_and(|total| total >= 1),
+        "sorted list must include the created credential"
     );
 
     // `--clear-description` is declared and wired through the edit adapter.
@@ -1547,16 +1548,13 @@ fn credential_field_edit_label_relabels_custom_fields_and_fails_closed() {
     let value_canary = "synthetic-field-value-canary-001";
     let login_password_canary = "synthetic-login-password-canary-001";
 
-    // A login-template credential supplies template-owned fields whose labels
-    // the relabel operation must reject.
+    // An inline-field credential with username and password fields.
     let create = run_with_frames(
         &[
             "credential",
             "create",
             "--name",
             "logincred",
-            "--template",
-            "login",
             "--values-stdin",
             "--passphrase-stdin",
             "--config-dir",
@@ -1572,7 +1570,7 @@ fn credential_field_edit_label_relabels_custom_fields_and_fails_closed() {
     );
     assert!(
         create.status.success(),
-        "login-template credential create must succeed\nstdout:\n{}\nstderr:\n{}",
+        "inline-field credential create must succeed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&create.stdout),
         String::from_utf8_lossy(&create.stderr)
     );
@@ -1654,9 +1652,9 @@ fn credential_field_edit_label_relabels_custom_fields_and_fails_closed() {
     assert_eq!(get_json["label"].as_str(), Some("Renamed notes"));
     assert_eq!(get_json["value"]["state"].as_str(), Some("present"));
 
-    // Template-owned field labels are immutable: the service reports the typed
-    // unsupported outcome as a nonzero exit.
-    let template_relabel = run_with_frames(
+    // Inline fields are relabelable too: username relabels successfully and
+    // keeps its stable key.
+    let username_relabel = run_with_frames(
         &[
             "credential",
             "field",
@@ -1664,7 +1662,7 @@ fn credential_field_edit_label_relabels_custom_fields_and_fails_closed() {
             "logincred",
             "username",
             "--label",
-            "Hijacked label",
+            "Login name",
             "--passphrase-stdin",
             "--config-dir",
             &config,
@@ -1672,19 +1670,11 @@ fn credential_field_edit_label_relabels_custom_fields_and_fails_closed() {
         ],
         &frames_for(pass, &[]),
     );
-    assert_eq!(
-        template_relabel.status.code(),
-        Some(1),
-        "template field relabel must fail with the typed unsupported outcome\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&template_relabel.stdout),
-        String::from_utf8_lossy(&template_relabel.stderr)
-    );
-    let template_envelope = error_envelope(&template_relabel);
-    assert_eq!(
-        template_envelope
-            .pointer("/error/code")
-            .and_then(serde_json::Value::as_str),
-        Some("UNCLASSIFIED_FAILURE")
+    assert!(
+        username_relabel.status.success(),
+        "inline field relabel must succeed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&username_relabel.stdout),
+        String::from_utf8_lossy(&username_relabel.stderr)
     );
 
     // `--label` mixed with a value-update flag is a usage failure (exit 2)
@@ -1759,7 +1749,7 @@ fn credential_field_edit_label_relabels_custom_fields_and_fails_closed() {
         &add_field,
         &relabel,
         &get,
-        &template_relabel,
+        &username_relabel,
         &mixed,
         &legacy_mixed,
     ] {

@@ -17,13 +17,12 @@ use crate::modules::credential::domain::{
     MaskedUpdate, SortDirection, TagMatch, ValidationConstraints,
 };
 use crate::modules::credential::service::{
-    AccessStatus, AddFieldRequest, CopyFieldRequest, CreateCredentialRequest, CredentialListPage,
-    CredentialMutationReceipt, CredentialReference, CredentialService, CredentialTemplateDetail,
-    CredentialTemplateMetadata, CredentialValidationIssue, CustomFieldInput,
-    DuplicateCredentialRequest, FieldValueUpdate, ListCredentialsRequest, RemoveCredentialRequest,
-    RemoveFieldRequest, RenameCredentialRequest, ReorderFieldsRequest, RevealFieldRequest,
-    RevealedFieldValue, TemplateDraftRequest, TemplateValueInput, UpdateCredentialRequest,
-    UpdateCustomFieldLabelRequest, UpdateFieldRequest, VaultSummary,
+    AccessStatus, AddFieldRequest, CopyFieldRequest, CreateCredentialRequest,
+    CredentialDraftRequest, CredentialListPage, CredentialMutationReceipt, CredentialReference,
+    CredentialService, CredentialValidationIssue, CustomFieldInput, DuplicateCredentialRequest,
+    FieldValueUpdate, ListCredentialsRequest, RemoveCredentialRequest, RemoveFieldRequest,
+    RenameCredentialRequest, ReorderFieldsRequest, RevealFieldRequest, RevealedFieldValue,
+    UpdateCredentialRequest, UpdateCustomFieldLabelRequest, UpdateFieldRequest, VaultSummary,
 };
 use crate::security::secrets::SecretString;
 
@@ -87,10 +86,6 @@ pub(crate) fn credential_error(error: CredentialError) -> IpcError {
         CredentialError::Unsupported => ipc_error_named(
             "unsupported",
             "operation is unsupported by the credential projection",
-        ),
-        CredentialError::UnsupportedTemplatePersistence => ipc_error_named(
-            "unsupported",
-            "user-defined reusable template persistence is not supported in this engine",
         ),
         CredentialError::Internal => internal("internal credential service error"),
     }
@@ -423,23 +418,6 @@ impl CustomFieldTransport {
                 Some(value) => Some(value.into_input()?),
                 None => None,
             },
-        })
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct TemplateValueTransport {
-    key: String,
-    value: FieldValueTransport,
-}
-
-impl TemplateValueTransport {
-    fn into_input(self) -> Result<TemplateValueInput, IpcError> {
-        bounded(&self.key, 128, "field key")?;
-        Ok(TemplateValueInput {
-            key: self.key,
-            value: self.value.into_input()?,
         })
     }
 }
@@ -801,102 +779,6 @@ pub(crate) struct DuplicateCheckResponse {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct CredentialTemplateMetadataResponse {
-    id: String,
-    display_name: String,
-    description: String,
-    category: String,
-    schema_version: u32,
-    required_fields: Vec<String>,
-    optional_fields: Vec<String>,
-    custom_fields_allowed: bool,
-}
-
-impl From<&CredentialTemplateMetadata> for CredentialTemplateMetadataResponse {
-    fn from(template: &CredentialTemplateMetadata) -> Self {
-        Self {
-            id: template.id.clone(),
-            display_name: template.display_name.clone(),
-            description: template.description.clone(),
-            category: template.category.clone(),
-            schema_version: template.schema_version,
-            required_fields: template.required_fields.clone(),
-            optional_fields: template.optional_fields.clone(),
-            custom_fields_allowed: template.custom_fields_allowed,
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TemplateListResponse {
-    templates: Vec<CredentialTemplateMetadataResponse>,
-}
-
-// Template field policy flags are independent wire-contract booleans.
-#[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CredentialTemplateFieldDetailResponse {
-    key: String,
-    label: String,
-    description: Option<String>,
-    field_type: String,
-    required: bool,
-    sensitive: bool,
-    repeatable: bool,
-    copyable: bool,
-    copy_policy: String,
-    reveal_policy: String,
-    sort_order: u32,
-    validation: ValidationConstraintsResponse,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct CredentialTemplateDetailResponse {
-    id: String,
-    display_name: String,
-    description: String,
-    category: String,
-    schema_version: u32,
-    custom_fields_allowed: bool,
-    fields: Vec<CredentialTemplateFieldDetailResponse>,
-}
-
-impl From<&CredentialTemplateDetail> for CredentialTemplateDetailResponse {
-    fn from(detail: &CredentialTemplateDetail) -> Self {
-        Self {
-            id: detail.id.clone(),
-            display_name: detail.display_name.clone(),
-            description: detail.description.clone(),
-            category: detail.category.clone(),
-            schema_version: detail.schema_version,
-            custom_fields_allowed: detail.custom_fields_allowed,
-            fields: detail
-                .fields
-                .iter()
-                .map(|field| CredentialTemplateFieldDetailResponse {
-                    key: field.key.clone(),
-                    label: field.label.clone(),
-                    description: field.description.clone(),
-                    field_type: field.field_type.clone(),
-                    required: field.required,
-                    sensitive: field.sensitive,
-                    repeatable: field.repeatable,
-                    copyable: field.copyable,
-                    copy_policy: field.copy_policy.clone(),
-                    reveal_policy: field.reveal_policy.clone(),
-                    sort_order: field.sort_order,
-                    validation: ValidationConstraintsResponse::from(&field.validation),
-                })
-                .collect(),
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct CredentialValidationIssueResponse {
     field: String,
     code: &'static str,
@@ -915,8 +797,7 @@ impl From<&CredentialValidationIssue> for CredentialValidationIssueResponse {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct TemplateValidationResponse {
-    template_id: String,
+pub(crate) struct CredentialValidationResponse {
     valid: bool,
     issues: Vec<CredentialValidationIssueResponse>,
 }
@@ -1055,7 +936,6 @@ fn revealed_response(value: RevealedFieldValue) -> RevealedFieldResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ListTransport {
     query: Option<String>,
-    template_id: Option<String>,
     vault_id: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
@@ -1083,7 +963,6 @@ pub(crate) async fn credential_list(
     let service = state.service.clone();
     let request = request.unwrap_or(ListTransport {
         query: None,
-        template_id: None,
         vault_id: None,
         tags: vec![],
         tag_match: None,
@@ -1106,7 +985,6 @@ pub(crate) async fn credential_list(
         None | Some("name") => CredentialSort::Name,
         Some("createdAt") => CredentialSort::CreatedAt,
         Some("updatedAt") => CredentialSort::UpdatedAt,
-        Some("template") => CredentialSort::Template,
         Some(_) => {
             return Err(ipc_error_named(
                 "validation",
@@ -1140,7 +1018,6 @@ pub(crate) async fn credential_list(
                 vault_id: request.vault_id,
                 case_sensitive: false,
                 query: request.query,
-                template_id: request.template_id,
                 tags: request.tags,
                 tag_match: match request.tag_match.as_deref() {
                     None | Some("all") => TagMatch::All,
@@ -1270,7 +1147,6 @@ pub(crate) async fn credential_duplicate_check(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CreateTransport {
     vault_id: Option<String>,
-    template_id: String,
     name: String,
     description: Option<String>,
     #[serde(default)]
@@ -1278,8 +1154,6 @@ pub(crate) struct CreateTransport {
     folder: Option<String>,
     expires_at: Option<String>,
     rotation_interval_days: Option<u32>,
-    #[serde(default)]
-    values: Vec<TemplateValueTransport>,
     #[serde(default)]
     custom_fields: Vec<CustomFieldTransport>,
 }
@@ -1290,7 +1164,6 @@ pub(crate) async fn credential_create(
     request: CreateTransport,
 ) -> Result<CredentialMutationReceiptResponse, IpcError> {
     bounded(&request.name, 256, "credential name")?;
-    bounded(&request.template_id, 128, "template id")?;
     bounded_optional(request.vault_id.as_ref(), 128, "vault id")?;
     if let Some(description) = &request.description {
         bounded(description, 512, "description")?;
@@ -1302,15 +1175,9 @@ pub(crate) async fn credential_create(
     if let Some(expires) = &request.expires_at {
         bounded(expires, 64, "expiration timestamp")?;
     }
-    bounded_vec(&request.values, 100, "template values")?;
     bounded_vec(&request.custom_fields, 100, "custom fields")?;
     let service = state.service.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let template_values = request
-            .values
-            .into_iter()
-            .map(TemplateValueTransport::into_input)
-            .collect::<Result<Vec<_>, _>>()?;
         let custom_fields = request
             .custom_fields
             .into_iter()
@@ -1319,14 +1186,12 @@ pub(crate) async fn credential_create(
         let receipt = service
             .create_credential(CreateCredentialRequest {
                 vault_id: request.vault_id,
-                template_id: request.template_id,
                 name: request.name,
                 description: request.description,
                 folder: request.folder,
                 tags: request.tags,
                 expires_at: request.expires_at,
                 rotation_interval_days: request.rotation_interval_days,
-                template_values,
                 custom_fields,
             })
             .map_err(credential_error)?;
@@ -1783,89 +1648,35 @@ pub(crate) async fn credential_field_reorder(
     .map_err(|_| internal("credential field reorder task failed"))?
 }
 
-#[tauri::command]
-pub(crate) async fn template_list(
-    state: State<'_, DesktopCredentialState>,
-) -> Result<TemplateListResponse, IpcError> {
-    let service = state.service.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        Ok(TemplateListResponse {
-            templates: service
-                .list_templates()
-                .iter()
-                .map(CredentialTemplateMetadataResponse::from)
-                .collect(),
-        })
-    })
-    .await
-    .map_err(|_| internal("template list task failed"))?
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct TemplateIdRequest {
-    template_id: String,
-}
-
-#[tauri::command]
-pub(crate) async fn template_get(
-    state: State<'_, DesktopCredentialState>,
-    request: TemplateIdRequest,
-) -> Result<CredentialTemplateDetailResponse, IpcError> {
-    bounded(&request.template_id, 128, "template id")?;
-    let service = state.service.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let detail = service
-            .template_details(&request.template_id)
-            .map_err(credential_error)?;
-        Ok(CredentialTemplateDetailResponse::from(&detail))
-    })
-    .await
-    .map_err(|_| internal("template get task failed"))?
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct TemplateValidateTransport {
-    template_id: String,
+pub(crate) struct CredentialValidateDraftTransport {
     name: Option<String>,
-    #[serde(default)]
-    values: Vec<TemplateValueTransport>,
     #[serde(default)]
     custom_fields: Vec<CustomFieldTransport>,
 }
 
 #[tauri::command]
-pub(crate) async fn template_validate(
+pub(crate) async fn credential_validate_draft(
     state: State<'_, DesktopCredentialState>,
-    request: TemplateValidateTransport,
-) -> Result<TemplateValidationResponse, IpcError> {
-    bounded(&request.template_id, 128, "template id")?;
+    request: CredentialValidateDraftTransport,
+) -> Result<CredentialValidationResponse, IpcError> {
     if let Some(name) = &request.name {
         bounded(name, 256, "credential name")?;
     }
-    bounded_vec(&request.values, 100, "template values")?;
     bounded_vec(&request.custom_fields, 100, "custom fields")?;
     let service = state.service.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let values = request
-            .values
-            .into_iter()
-            .map(TemplateValueTransport::into_input)
-            .collect::<Result<Vec<_>, _>>()?;
         let custom_fields = request
             .custom_fields
             .into_iter()
             .map(CustomFieldTransport::into_input)
             .collect::<Result<Vec<_>, _>>()?;
-        let result = service.validate_template_draft(TemplateDraftRequest {
-            template_id: request.template_id,
+        let result = service.validate_draft(CredentialDraftRequest {
             name: request.name,
-            values,
             custom_fields,
         });
-        Ok(TemplateValidationResponse {
-            template_id: result.template_id,
+        Ok(CredentialValidationResponse {
             valid: result.valid,
             issues: result
                 .issues
@@ -1875,45 +1686,8 @@ pub(crate) async fn template_validate(
         })
     })
     .await
-    .map_err(|_| internal("template validate task failed"))?
+    .map_err(|_| internal("credential draft validation task failed"))?
 }
-
-#[tauri::command]
-pub(crate) async fn template_create(
-    state: State<'_, DesktopCredentialState>,
-) -> Result<(), IpcError> {
-    let service = state.service.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        service.create_template().map_err(credential_error)
-    })
-    .await
-    .map_err(|_| internal("template create task failed"))?
-}
-
-#[tauri::command]
-pub(crate) async fn template_update(
-    state: State<'_, DesktopCredentialState>,
-) -> Result<(), IpcError> {
-    let service = state.service.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        service.update_template().map_err(credential_error)
-    })
-    .await
-    .map_err(|_| internal("template update task failed"))?
-}
-
-#[tauri::command]
-pub(crate) async fn template_remove(
-    state: State<'_, DesktopCredentialState>,
-) -> Result<(), IpcError> {
-    let service = state.service.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        service.remove_template().map_err(credential_error)
-    })
-    .await
-    .map_err(|_| internal("template remove task failed"))?
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2047,7 +1821,7 @@ mod tests {
         let locked = credential_error(CredentialError::Locked);
         assert_eq!(locked.category, "authentication");
         assert!(locked.message.contains("locked"));
-        let unsupported = credential_error(CredentialError::UnsupportedTemplatePersistence);
+        let unsupported = credential_error(CredentialError::Unsupported);
         assert_eq!(unsupported.category, "unsupported");
         let denied = credential_error(CredentialError::AuthorizationDenied);
         assert_eq!(denied.category, "authorization-denied");

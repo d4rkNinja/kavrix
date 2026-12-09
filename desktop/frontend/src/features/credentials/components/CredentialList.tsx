@@ -1,14 +1,5 @@
 import { useRef } from "react"
-import {
-  Braces,
-  Database,
-  FileKey,
-  KeyRound,
-  NotebookText,
-  Plus,
-  Terminal,
-  UserRound,
-} from "lucide-react"
+import { KeyRound, Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -27,34 +18,11 @@ import { formatTimestamp } from "@/lib/format"
 import type { CredentialSummary } from "../contracts"
 import { CredentialRowContextMenu, type CredentialRowMenuActions } from "./CredentialRowContextMenu"
 
-/**
- * Credential-type icon. Templates are identified by their stable backend id;
- * an unknown future template keeps the generic key rather than inventing a
- * misleading category.
- */
-function CredentialTypeIcon({ templateId }: { templateId: string }) {
-  const Icon = templateId.includes("database")
-    ? Database
-    : templateId.includes("ssh") || templateId.includes("terminal")
-      ? Terminal
-      : templateId.includes("certificate")
-        ? FileKey
-        : templateId.includes("note")
-          ? NotebookText
-          : templateId.includes("login") || templateId.includes("user")
-            ? UserRound
-            : templateId.includes("environment")
-              ? Braces
-              : KeyRound
-  return <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-}
-
 export function CredentialListItem({
   item,
   selected,
   checked,
   selectionMode,
-  templateLabel,
   tabIndex,
   rowRef,
   onToggleChecked,
@@ -65,7 +33,6 @@ export function CredentialListItem({
   selected: boolean
   checked?: boolean
   selectionMode?: boolean
-  templateLabel?: string
   tabIndex?: number
   rowRef?: (node: HTMLButtonElement | null) => void
   onToggleChecked?: (checked: boolean) => void
@@ -101,12 +68,9 @@ export function CredentialListItem({
         aria-current={selected ? "true" : undefined}
         className="h-auto min-w-0 flex-1 justify-start gap-2 rounded-sm px-1 py-1 text-left font-normal"
       >
-        <CredentialTypeIcon templateId={item.templateId} />
+        <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm" title={item.name}>{item.name}</span>
-          <span className="block truncate text-xs text-muted-foreground" title={templateLabel ?? item.templateId}>
-            {templateLabel ?? item.templateId}
-          </span>
         </span>
         <span className="hidden shrink-0 text-right text-xs text-muted-foreground sm:block">
           <span className="font-technical tabular-nums">{formatTimestamp(item.updatedAt)}</span>
@@ -125,7 +89,6 @@ export function CredentialList({
   selectedId,
   selectionMode,
   checkedIds,
-  templateLabels,
   filtered = false,
   onToggleChecked,
   onSelect,
@@ -138,7 +101,6 @@ export function CredentialList({
   selectedId?: string
   selectionMode?: boolean
   checkedIds?: ReadonlySet<string>
-  templateLabels?: Readonly<Record<string, string>>
   /** Whether a search or organization filter is narrowing the collection. */
   filtered?: boolean
   onToggleChecked?: (item: CredentialSummary, checked: boolean) => void
@@ -235,7 +197,6 @@ export function CredentialList({
           <CredentialListItem
             item={item}
             selected={item.id === selectedId}
-            templateLabel={templateLabels?.[item.templateId]}
             tabIndex={index === tabbableIndex ? 0 : -1}
             rowRef={(node) => {
               if (node) rowRefs.current.set(item.id, node)

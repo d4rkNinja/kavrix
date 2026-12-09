@@ -18,12 +18,6 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "count",
                 "Maximum matches to display.",
             ),
-            crate::commands::support::value(
-                "template",
-                "template",
-                "id",
-                "Filter by built-in template id.",
-            ),
             crate::commands::support::flag(
                 "include-removed",
                 "include-removed",
@@ -33,7 +27,7 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "sort",
                 "sort",
                 "key",
-                "Sort by name, template, created, or updated.",
+                "Sort by name, created, or updated.",
             ),
             crate::commands::support::flag("desc", "desc", "Sort in descending order."),
             crate::commands::support::value(

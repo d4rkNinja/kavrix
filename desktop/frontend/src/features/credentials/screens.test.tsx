@@ -8,12 +8,9 @@ import type {
   CredentialDetails,
   CredentialField,
   CredentialSummary,
-  CredentialTemplateMetadata,
 } from "./contracts"
 import { CredentialsScreen } from "./screens/CredentialsScreen"
 import { UnlockScreen } from "./screens/UnlockScreen"
-import { CredentialTemplatesScreen } from "./screens/CredentialTemplatesScreen"
-import { TemplatePicker } from "./components/TemplatePicker"
 import { SensitiveValue } from "./components/SensitiveValue"
 import { CredentialFieldRenderer } from "./components/CredentialFieldRenderer"
 import { CredentialEditor } from "./components/CredentialEditor"
@@ -95,12 +92,7 @@ function makeService(overrides: Partial<CredentialService> = {}): CredentialServ
     fieldUpdateLabel: vi.fn(),
     fieldRemove: vi.fn(),
     fieldReorder: vi.fn(),
-    templateList: vi.fn(async () => []),
-    templateGet: vi.fn(),
-    templateValidate: vi.fn(),
-    templateCreate: vi.fn(async () => {}),
-    templateUpdate: vi.fn(async () => {}),
-    templateRemove: vi.fn(async () => {}),
+    validateDraft: vi.fn(async () => ({ valid: true, issues: [] })),
     ...overrides,
   }
 }
@@ -110,24 +102,6 @@ describe("credentials screens", () => {
     render(<CredentialsScreen service={makeService()} organizationSelection={{ kind: "all" }} />)
     await waitFor(() => expect(screen.getByText("Router admin")).toBeInTheDocument())
     expect(screen.getByLabelText("Search credentials")).toBeInTheDocument()
-  })
-
-  it("TemplatePicker renders templates grouped by category", () => {
-    const templates: CredentialTemplateMetadata[] = [
-      {
-        id: "login",
-        displayName: "Login",
-        description: "Web login",
-        category: "web",
-        schemaVersion: 1,
-        requiredFields: [],
-        optionalFields: [],
-        customFieldsAllowed: true,
-      },
-    ]
-    render(<TemplatePicker templates={templates} onSelect={() => {}} />)
-    expect(screen.getByText("Login")).toBeInTheDocument()
-    expect(screen.getByText("web")).toBeInTheDocument()
   })
 
   it("offers the create action from the empty credential list", async () => {
@@ -355,15 +329,6 @@ describe("credentials screens", () => {
     expect(screen.getByText(/not syntactically valid/)).toBeInTheDocument()
   })
 
-  it("CredentialTemplatesScreen presents built-in templates as read-only instead of dead actions", async () => {
-    const templateCreate = vi.fn()
-    render(<CredentialTemplatesScreen service={makeService({ templateCreate })} />)
-    expect(
-      await screen.findByText(/Built-in templates are read-only in this engine/i),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "New template" })).not.toBeInTheDocument()
-    expect(templateCreate).not.toHaveBeenCalled()
-  })
   it("CredentialEditor edits sensitive values by explicit replacement without preloading plaintext", async () => {
     const user = userEvent.setup()
     const update = vi.fn(async () => ({
@@ -371,35 +336,11 @@ describe("credentials screens", () => {
       credentialRevision: 1,
       vaultRevision: 1,
     }))
-    const templateGet = vi.fn(async () => ({
-      id: "login",
-      displayName: "Login",
-      description: "Web login",
-      category: "web",
-      schemaVersion: 1,
-      customFieldsAllowed: true,
-      fields: [
-        {
-          key: "password",
-          label: "Password",
-          fieldType: "password" as const,
-          required: true,
-          sensitive: true,
-          repeatable: false,
-          copyable: true,
-          copyPolicy: "confirm" as const,
-          revealPolicy: "confirm" as const,
-          sortOrder: 0,
-          validation: { allowedSchemes: [] },
-        },
-      ],
-    }))
     render(
       <CredentialEditor
         open
-        templates={[]}
         existing={details}
-        service={makeService({ update, templateGet })}
+        service={makeService({ update })}
         onClose={() => {}}
         onSaved={() => {}}
       />,
@@ -435,35 +376,11 @@ describe("credentials screens", () => {
       credentialRevision: 1,
       vaultRevision: 1,
     }))
-    const templateGet = vi.fn(async () => ({
-      id: "login",
-      displayName: "Login",
-      description: "Web login",
-      category: "web",
-      schemaVersion: 1,
-      customFieldsAllowed: true,
-      fields: [
-        {
-          key: "password",
-          label: "Password",
-          fieldType: "password" as const,
-          required: true,
-          sensitive: true,
-          repeatable: false,
-          copyable: true,
-          copyPolicy: "confirm" as const,
-          revealPolicy: "confirm" as const,
-          sortOrder: 0,
-          validation: { allowedSchemes: [] },
-        },
-      ],
-    }))
     render(
       <CredentialEditor
         open
-        templates={[]}
         existing={details}
-        service={makeService({ update, templateGet })}
+        service={makeService({ update })}
         onClose={() => {}}
         onSaved={() => {}}
       />,
@@ -643,7 +560,7 @@ describe("credentials screens", () => {
     expect(screen.queryByRole("button", { name: /Edit label/ })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /Remove field/ })).not.toBeInTheDocument()
     expect(
-      document.querySelector("[title*='fixed by the built-in template schema']"),
+      document.querySelector("[title*='fixed by the stored template schema']"),
     ).not.toBeNull()
   })
 
@@ -735,29 +652,6 @@ describe("credentials screens", () => {
       credentialRevision: 1,
       vaultRevision: 1,
     }))
-    const templateGet = vi.fn(async () => ({
-      id: "login",
-      displayName: "Login",
-      description: "Web login",
-      category: "web",
-      schemaVersion: 1,
-      customFieldsAllowed: true,
-      fields: [
-        {
-          key: "password",
-          label: "Password",
-          fieldType: "password" as const,
-          required: true,
-          sensitive: true,
-          repeatable: false,
-          copyable: true,
-          copyPolicy: "confirm" as const,
-          revealPolicy: "confirm" as const,
-          sortOrder: 0,
-          validation: { allowedSchemes: [] },
-        },
-      ],
-    }))
     const expiring: CredentialDetails = {
       ...details,
       expiresAt: "2025-01-01T00:00:00.000Z",
@@ -766,9 +660,8 @@ describe("credentials screens", () => {
     render(
       <CredentialEditor
         open
-        templates={[]}
         existing={expiring}
-        service={makeService({ update, templateGet })}
+        service={makeService({ update })}
         onClose={() => {}}
         onSaved={() => {}}
       />,
@@ -825,21 +718,11 @@ describe("credentials screens", () => {
   it("CredentialEditor rejects malformed expiration input locally while Rust remains authoritative", async () => {
     const user = userEvent.setup()
     const update = vi.fn()
-    const templateGet = vi.fn(async () => ({
-      id: "login",
-      displayName: "Login",
-      description: "Web login",
-      category: "web",
-      schemaVersion: 1,
-      customFieldsAllowed: true,
-      fields: [],
-    }))
     render(
       <CredentialEditor
         open
-        templates={[]}
         existing={details}
-        service={makeService({ update, templateGet })}
+        service={makeService({ update })}
         onClose={() => {}}
         onSaved={() => {}}
       />,

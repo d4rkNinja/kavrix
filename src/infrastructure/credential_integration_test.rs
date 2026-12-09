@@ -24,10 +24,9 @@ mod tests {
         AddFieldRequest, CreateCredentialRequest, CredentialReference, CredentialService,
         DuplicateCredentialRequest, FieldValueUpdate, ListCredentialsRequest,
         RemoveCredentialRequest, RemoveFieldRequest, RenameCredentialRequest, ReorderFieldsRequest,
-        RevealFieldRequest, RevealedFieldValue, TemplateValueInput, UnlockRequest,
-        UpdateCredentialRequest, UpdateCustomFieldLabelRequest, UpdateFieldRequest,
+        RevealFieldRequest, RevealedFieldValue, UnlockRequest, UpdateCredentialRequest,
+        UpdateCustomFieldLabelRequest, UpdateFieldRequest,
     };
-    use crate::modules::credential::templates::validate_builtin_templates;
     use crate::modules::database::store::{DatabaseStorePort, DatabaseVaultRead};
     use crate::modules::onboarding::service::{
         InitializationRequest, NeverCancelled, OnboardingEngine, StorageSelection,
@@ -132,24 +131,38 @@ mod tests {
     fn login_create(name: &str, password: &str) -> CreateCredentialRequest {
         CreateCredentialRequest {
             vault_id: None,
-            template_id: "login".into(),
             name: name.into(),
             description: Some("synthetic test login".into()),
             folder: None,
             tags: vec!["test".into()],
             expires_at: None,
             rotation_interval_days: None,
-            template_values: vec![
-                TemplateValueInput {
+            custom_fields: vec![
+                crate::modules::credential::service::CustomFieldInput {
                     key: "username".into(),
-                    value: FieldValueInput::Text("alice@example.test".into()),
+                    label: "Username".into(),
+                    description: None,
+                    field_type: CredentialFieldType::Text,
+                    required: false,
+                    repeatable: false,
+                    sensitive: Some(false),
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::Text("alice@example.test".into())),
                 },
-                TemplateValueInput {
+                crate::modules::credential::service::CustomFieldInput {
                     key: "password".into(),
-                    value: FieldValueInput::Secret(SecretString::new(password.to_owned())),
+                    label: "Password".into(),
+                    description: None,
+                    field_type: CredentialFieldType::Password,
+                    required: true,
+                    repeatable: false,
+                    sensitive: Some(true),
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::Secret(SecretString::new(
+                        password.to_owned(),
+                    ))),
                 },
             ],
-            custom_fields: vec![],
         }
     }
 
@@ -238,7 +251,6 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn file_store_credential_crud_reveal_and_revision_guards() {
-        validate_builtin_templates().expect("template registry");
         let fixture = Fixture::new();
         assert!(!fixture.service.status().expect("status").locked);
 
@@ -255,7 +267,7 @@ mod tests {
             .get_credential_details(None, &reference)
             .expect("details");
         assert_eq!(details.name, "example-login");
-        assert_eq!(details.template_id.as_str(), "login");
+        assert_eq!(details.template_id.as_str(), "custom");
         assert!(details.fields.iter().all(|field| !matches!(field.value_state, crate::modules::credential::domain::FieldValueState::Present { redacted: false, .. } if field.sensitive)));
         let debug = format!("{details:?}");
         assert!(!debug.contains("synthetic-password"));
@@ -269,7 +281,7 @@ mod tests {
             vault_id: None,
             case_sensitive,
             query: Some(query.into()),
-            template_id: Some("login".into()),
+
             tags: vec!["test".into()],
             tag_match: TagMatch::All,
             without_tags: false,
@@ -441,7 +453,6 @@ mod tests {
                 vault_id: None,
                 case_sensitive: false,
                 query: None,
-                template_id: None,
                 tags: vec![],
                 tag_match: TagMatch::All,
                 without_tags: false,
@@ -465,25 +476,30 @@ mod tests {
             .service
             .create_credential(CreateCredentialRequest {
                 vault_id: None,
-                template_id: "environment-variables".into(),
                 name: "application-env".into(),
                 description: None,
                 folder: None,
                 tags: vec![],
                 expires_at: None,
                 rotation_interval_days: None,
-                template_values: vec![TemplateValueInput {
+                custom_fields: vec![crate::modules::credential::service::CustomFieldInput {
                     key: "variables".into(),
-                    value: FieldValueInput::EnvironmentMap(vec![
+                    label: "Variables".into(),
+                    description: None,
+                    field_type: CredentialFieldType::EnvironmentMap,
+                    required: true,
+                    repeatable: false,
+                    sensitive: Some(true),
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::EnvironmentMap(vec![
                         crate::modules::credential::domain::EnvironmentMapEntryInput {
                             key: "APP_TOKEN".into(),
                             value: crate::modules::credential::domain::EnvironmentMapValueInput::Secret(
                                 SecretString::new("synthetic-token".to_owned()),
                             ),
                         },
-                    ]),
-                }],
-                custom_fields: vec![crate::modules::credential::service::CustomFieldInput {
+                    ])),
+                }, crate::modules::credential::service::CustomFieldInput {
                     key: "notes".into(),
                     label: "Notes".into(),
                     description: None,
@@ -532,20 +548,25 @@ mod tests {
             .service
             .create_credential(CreateCredentialRequest {
                 vault_id: None,
-                template_id: "generic-secret".into(),
                 name: "field-lifecycle".into(),
                 description: None,
                 folder: None,
                 tags: vec![],
                 expires_at: None,
                 rotation_interval_days: None,
-                template_values: vec![TemplateValueInput {
+                custom_fields: vec![crate::modules::credential::service::CustomFieldInput {
                     key: "value".into(),
-                    value: FieldValueInput::Secret(SecretString::new(
+                    label: "Value".into(),
+                    description: None,
+                    field_type: CredentialFieldType::Secret,
+                    required: true,
+                    repeatable: false,
+                    sensitive: Some(true),
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::Secret(SecretString::new(
                         "synthetic-secret".to_owned(),
-                    )),
+                    ))),
                 }],
-                custom_fields: vec![],
             })
             .expect("create");
         let reference = CredentialReference::Id(created.credential_id.clone());
@@ -606,30 +627,31 @@ mod tests {
             .expect("custom field after relabel");
         assert_eq!(relabeled_field.id, original_field_id);
         assert_eq!(relabeled_field.label, "Secondary API token");
-        assert!(matches!(
-            fixture
-                .service
-                .update_custom_field_label(&UpdateCustomFieldLabelRequest {
-                    vault_id: None,
-                    reference: reference.clone(),
-                    expected_revision: 2,
-                    field_key: "value".into(),
-                    new_label: "Template relabel".into(),
-                }),
-            Err(CredentialError::Unsupported)
-        ));
+        // The primary inline field is relabelable like any other custom
+        // field; the revision moves to 3.
+        let relabeled_primary = fixture
+            .service
+            .update_custom_field_label(&UpdateCustomFieldLabelRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 2,
+                field_key: "value".into(),
+                new_label: "Primary value".into(),
+            })
+            .expect("relabel primary inline field");
+        assert_eq!(relabeled_primary.credential_revision, 3);
 
         let cleared = fixture
             .service
             .update_field(UpdateFieldRequest {
                 vault_id: None,
                 reference: reference.clone(),
-                expected_revision: 2,
+                expected_revision: 3,
                 field_key: "api_token".into(),
                 value: MaskedUpdate::Clear,
             })
             .expect("clear optional custom field");
-        assert_eq!(cleared.credential_revision, 3);
+        assert_eq!(cleared.credential_revision, 4);
         let details = fixture
             .service
             .get_credential_details(None, &reference)
@@ -659,12 +681,12 @@ mod tests {
             .remove_field(&RemoveFieldRequest {
                 vault_id: None,
                 reference: reference.clone(),
-                expected_revision: 3,
+                expected_revision: 4,
                 field_key: "api_token".into(),
                 confirmed: true,
             })
             .expect("remove custom field");
-        assert_eq!(removed.credential_revision, 4);
+        assert_eq!(removed.credential_revision, 5);
         let details = fixture
             .service
             .get_credential_details(None, &reference)
@@ -676,16 +698,37 @@ mod tests {
                 .any(|field| field.key.as_str() == "api_token")
         );
 
+        let added_notes = fixture
+            .service
+            .add_field(AddFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 5,
+                field: crate::modules::credential::service::CustomFieldInput {
+                    key: "notes".into(),
+                    label: "Notes".into(),
+                    description: None,
+                    field_type: CredentialFieldType::MultilineText,
+                    required: false,
+                    repeatable: false,
+                    sensitive: Some(false),
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::Text("synthetic note".to_owned())),
+                },
+            })
+            .expect("add notes field");
+        assert_eq!(added_notes.credential_revision, 6);
+
         let reordered = fixture
             .service
             .reorder_fields(&ReorderFieldsRequest {
                 vault_id: None,
                 reference: reference.clone(),
-                expected_revision: 4,
+                expected_revision: 6,
                 ordered_keys: vec!["notes".into(), "value".into()],
             })
             .expect("reorder active fields");
-        assert_eq!(reordered.credential_revision, 5);
+        assert_eq!(reordered.credential_revision, 7);
         let details = fixture
             .service
             .get_credential_details(None, &reference)
@@ -704,19 +747,6 @@ mod tests {
                 .get_credential_details(Some(foreign_vault), &reference),
             Err(CredentialError::CrossVault)
         ));
-        assert!(matches!(
-            fixture.service.create_template(),
-            Err(CredentialError::UnsupportedTemplatePersistence)
-        ));
-        assert!(matches!(
-            fixture.service.update_template(),
-            Err(CredentialError::UnsupportedTemplatePersistence)
-        ));
-        assert!(matches!(
-            fixture.service.remove_template(),
-            Err(CredentialError::UnsupportedTemplatePersistence)
-        ));
-
         let mut invalid_create = login_create("invalid-expiration", "synthetic-password");
         invalid_create.expires_at = Some("not-a-timestamp".into());
         assert!(matches!(
@@ -743,7 +773,7 @@ mod tests {
     #[test]
     fn create_rejects_active_field_count_bound_before_write() {
         let fixture = Fixture::new();
-        let custom_fields = (0..99)
+        let custom_fields = (0..101)
             .map(
                 |index| crate::modules::credential::service::CustomFieldInput {
                     key: format!("field_{index}"),
@@ -760,17 +790,12 @@ mod tests {
             .collect::<Vec<_>>();
         let result = fixture.service.create_credential(CreateCredentialRequest {
             vault_id: None,
-            template_id: "generic-secret".into(),
             name: "too-many-fields".into(),
             description: None,
             folder: None,
             tags: vec![],
             expires_at: None,
             rotation_interval_days: None,
-            template_values: vec![TemplateValueInput {
-                key: "value".into(),
-                value: FieldValueInput::Secret(SecretString::new("synthetic-secret".to_owned())),
-            }],
             custom_fields,
         });
         assert!(matches!(result, Err(CredentialError::Validation(_))));
@@ -780,7 +805,6 @@ mod tests {
                 vault_id: None,
                 case_sensitive: false,
                 query: None,
-                template_id: None,
                 tags: vec![],
                 tag_match: TagMatch::All,
                 without_tags: false,
@@ -815,78 +839,48 @@ mod tests {
 
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn template_detail_draft_check_vaults_copy_and_structured_paths() {
+    fn draft_validation_copy_and_structured_paths() {
         let fixture = Fixture::new();
 
-        // Built-in template detail is secret-free schema for dynamic forms.
-        let detail = fixture
-            .service
-            .template_details("login")
-            .expect("login template detail");
-        assert_eq!(detail.id, "login");
-        assert_ne!(detail.fields, []);
-        assert!(
-            detail
-                .fields
-                .iter()
-                .any(|field| field.key == "password" && field.required && field.sensitive)
-        );
-        assert!(matches!(
-            fixture.service.template_details("does-not-exist"),
-            Err(CredentialError::NotFound)
-        ));
-        let database_detail = fixture
-            .service
-            .template_details("database")
-            .expect("database template detail");
-        let port_schema = database_detail
-            .fields
-            .iter()
-            .find(|field| field.key == "port")
-            .expect("database port schema");
-        assert_eq!(port_schema.validation.minimum, Some(1.0));
-        assert_eq!(port_schema.validation.maximum, Some(65_535.0));
-        let invalid_port_draft = fixture.service.validate_template_draft(
-            crate::modules::credential::service::TemplateDraftRequest {
-                template_id: "database".into(),
-                name: Some("invalid-port".into()),
-                values: vec![
-                    TemplateValueInput {
-                        key: "host".into(),
-                        value: FieldValueInput::Text("db.internal".into()),
-                    },
-                    TemplateValueInput {
-                        key: "port".into(),
-                        value: FieldValueInput::Number(70_000.0),
-                    },
-                ],
-                custom_fields: vec![],
-            },
-        );
-        assert!(!invalid_port_draft.valid);
-        assert!(
-            invalid_port_draft
-                .issues
-                .iter()
-                .any(|issue| issue.field == "port" && issue.code == "INVALID_VALUE")
-        );
-
-        // Side-effect-free draft validation aggregates sanitized findings.
-        let invalid_draft = fixture.service.validate_template_draft(
-            crate::modules::credential::service::TemplateDraftRequest {
-                template_id: "login".into(),
+        // Draft validation aggregates sanitized findings over inline fields.
+        let invalid_draft = fixture.service.validate_draft(
+            crate::modules::credential::service::CredentialDraftRequest {
                 name: Some("  ".into()),
-                values: vec![
-                    TemplateValueInput {
+                custom_fields: vec![
+                    crate::modules::credential::service::CustomFieldInput {
                         key: "username".into(),
-                        value: FieldValueInput::Text("alice@example.test".into()),
+                        label: "Username".into(),
+                        description: None,
+                        field_type: CredentialFieldType::Text,
+                        required: false,
+                        repeatable: false,
+                        sensitive: Some(false),
+                        validation: ValidationConstraints::default(),
+                        value: Some(FieldValueInput::Text("alice@example.test".into())),
                     },
-                    TemplateValueInput {
-                        key: "not-a-field".into(),
-                        value: FieldValueInput::Text("x".into()),
+                    crate::modules::credential::service::CustomFieldInput {
+                        key: "username".into(),
+                        label: "Username again".into(),
+                        description: None,
+                        field_type: CredentialFieldType::Text,
+                        required: false,
+                        repeatable: false,
+                        sensitive: Some(false),
+                        validation: ValidationConstraints::default(),
+                        value: Some(FieldValueInput::Text("bob@example.test".into())),
+                    },
+                    crate::modules::credential::service::CustomFieldInput {
+                        key: "password".into(),
+                        label: "Password".into(),
+                        description: None,
+                        field_type: CredentialFieldType::Password,
+                        required: true,
+                        repeatable: false,
+                        sensitive: Some(true),
+                        validation: ValidationConstraints::default(),
+                        value: None,
                     },
                 ],
-                custom_fields: vec![],
             },
         );
         assert!(!invalid_draft.valid);
@@ -900,7 +894,7 @@ mod tests {
             invalid_draft
                 .issues
                 .iter()
-                .any(|issue| issue.code == "UNKNOWN_TEMPLATE_FIELD")
+                .any(|issue| issue.code == "DUPLICATE_FIELD_KEY")
         );
         assert!(
             invalid_draft
@@ -911,42 +905,51 @@ mod tests {
         let debug = format!("{invalid_draft:?}");
         assert!(!debug.contains("alice@example.test"));
 
-        let valid_draft = fixture.service.validate_template_draft(
-            crate::modules::credential::service::TemplateDraftRequest {
-                template_id: "login".into(),
+        let valid_draft = fixture.service.validate_draft(
+            crate::modules::credential::service::CredentialDraftRequest {
                 name: Some("draft-login".into()),
-                values: vec![
-                    TemplateValueInput {
+                custom_fields: vec![
+                    crate::modules::credential::service::CustomFieldInput {
                         key: "username".into(),
-                        value: FieldValueInput::Text("alice@example.test".into()),
+                        label: "Username".into(),
+                        description: None,
+                        field_type: CredentialFieldType::Text,
+                        required: false,
+                        repeatable: false,
+                        sensitive: Some(false),
+                        validation: ValidationConstraints::default(),
+                        value: Some(FieldValueInput::Text("alice@example.test".into())),
                     },
-                    TemplateValueInput {
+                    crate::modules::credential::service::CustomFieldInput {
                         key: "password".into(),
-                        value: FieldValueInput::Secret(SecretString::new(
+                        label: "Password".into(),
+                        description: None,
+                        field_type: CredentialFieldType::Password,
+                        required: true,
+                        repeatable: false,
+                        sensitive: Some(true),
+                        validation: ValidationConstraints::default(),
+                        value: Some(FieldValueInput::Secret(SecretString::new(
                             "synthetic-password".to_owned(),
-                        )),
+                        ))),
                     },
                 ],
-                custom_fields: vec![],
             },
         );
         assert!(valid_draft.valid);
-        let empty_custom_draft = fixture.service.validate_template_draft(
-            crate::modules::credential::service::TemplateDraftRequest {
-                template_id: "custom".into(),
-                name: Some("custom-draft".into()),
-                values: vec![],
+        let empty_draft = fixture.service.validate_draft(
+            crate::modules::credential::service::CredentialDraftRequest {
+                name: Some("empty-draft".into()),
                 custom_fields: vec![],
             },
         );
-        assert!(!empty_custom_draft.valid);
+        assert!(!empty_draft.valid);
         assert!(
-            empty_custom_draft
+            empty_draft
                 .issues
                 .iter()
                 .any(|issue| issue.code == "REQUIRED_FIELD_MISSING")
         );
-
         // Vault selector metadata is secret-free and reflects the profile vault.
         let vaults = fixture.service.list_vaults().expect("list vaults");
         assert_eq!(vaults.len(), 1);
@@ -972,9 +975,10 @@ mod tests {
         assert_eq!(report[0].id.as_str(), created.credential_id);
 
         // Legacy structured addressing resolves through context/group names.
+        // New credentials live in the "Custom credential" group.
         let structured = CredentialReference::Structured {
             context: "Default project".into(),
-            service: "Login".into(),
+            service: "Custom credential".into(),
             item: "dup-check".into(),
         };
         let details = fixture
@@ -987,7 +991,7 @@ mod tests {
                 None,
                 &CredentialReference::Structured {
                     context: "missing".into(),
-                    service: "Login".into(),
+                    service: "Custom credential".into(),
                     item: "dup-check".into(),
                 },
             ),
@@ -1130,7 +1134,6 @@ mod tests {
                 vault_id: None,
                 case_sensitive: false,
                 query: None,
-                template_id: None,
                 tags: vec![],
                 tag_match: TagMatch::All,
                 without_tags: false,
@@ -1162,7 +1165,6 @@ mod tests {
                 vault_id: None,
                 case_sensitive: false,
                 query: None,
-                template_id: None,
                 tags: vec![],
                 tag_match: TagMatch::All,
                 without_tags: false,
@@ -1311,7 +1313,6 @@ mod tests {
                 vault_id: None,
                 case_sensitive: false,
                 query: None,
-                template_id: None,
                 tags: vec!["production".into(), "api-key".into()],
                 tag_match: TagMatch::All,
                 without_tags: false,
@@ -1330,7 +1331,6 @@ mod tests {
             vault_id: None,
             case_sensitive: false,
             query: None,
-            template_id: None,
             tags: vec!["production".into(), "missing-tag".into()],
             tag_match: TagMatch::Any,
             without_tags: false,

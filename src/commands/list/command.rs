@@ -11,5 +11,5 @@ pub(crate) fn execute(
     invocation: &CommandInvocation,
     context: &AppContext,
 ) -> Result<CommandOutcome, AppError> {
-    crate::commands::support::credential_ops::run_list(matches, invocation, context, None)
+    crate::commands::support::credential_ops::run_list(matches, invocation, context)
 }

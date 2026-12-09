@@ -141,74 +141,6 @@ function projectSeries(cells: { date: string; count: number }[]) {
 
 
 /* ------------------------------------------------------------------ */
-/* Templates                                                          */
-/* ------------------------------------------------------------------ */
-
-const TEMPLATE_ROWS: Array<[string, string, string, string]> = [
-  ["generic-secret", "Generic secret", "A single sensitive secret with optional notes.", "secret"],
-  ["api-key", "API key", "A service API key and its operational metadata.", "secret"],
-  ["access-token", "Access token", "An OAuth or service access token.", "secret"],
-  ["login", "Login", "Username/password login material with optional URL and TOTP seed.", "identity"],
-  ["database", "Database", "Database host, account, password, and optional connection URI.", "database"],
-  ["connection-string", "Connection string", "A connection URI with optional account material.", "database"],
-  ["environment-variables", "Environment variables", "A named environment-variable map.", "application"],
-  ["oauth-credentials", "OAuth credentials", "OAuth client identifier, client secret, and token material.", "identity"],
-  ["cloud-credentials", "Cloud credentials", "Cloud access-key material and region metadata.", "cloud"],
-  ["ssh-credentials", "SSH credentials", "SSH host, username, and key material.", "identity"],
-  ["certificate", "Certificate", "Certificate material with optional private key and chain.", "certificate"],
-  ["totp-secret", "TOTP secret", "Time-based one-time-password seed and account metadata.", "identity"],
-  ["recovery-codes", "Recovery codes", "One or more account recovery codes.", "recovery"],
-  ["json-credential", "JSON credential", "A structured JSON credential document.", "secret"],
-  ["secure-text", "Secure text", "A sensitive multiline text secret.", "secret"],
-  ["custom", "Custom credential", "A credential composed entirely of inline custom fields.", "custom"],
-]
-
-const TEMPLATE_METADATA = TEMPLATE_ROWS.map(([id, displayName, description, category]) => ({
-  id,
-  displayName,
-  description,
-  category,
-  schemaVersion: 1,
-  requiredFields: ["primary"],
-  optionalFields: ["notes"],
-  customFieldsAllowed: true,
-}))
-
-function templateField(key: string, label: string, sortOrder: number, sensitive: boolean): Request {
-  return {
-    key,
-    label,
-    description: `${label} supplied by the template.`,
-    fieldType: sensitive ? "secret" : "text",
-    required: sortOrder === 0,
-    sensitive,
-    repeatable: false,
-    copyable: true,
-    copyPolicy: sensitive ? "confirm" : "allowed",
-    revealPolicy: sensitive ? "confirm" : "never",
-    sortOrder,
-    validation: { allowedSchemes: [] },
-  }
-}
-
-function templateDetail(templateId: string): Request {
-  const meta = TEMPLATE_METADATA.find((item) => item.id === templateId) ?? TEMPLATE_METADATA[0]
-  return {
-    id: meta.id,
-    displayName: meta.displayName,
-    description: meta.description,
-    category: meta.category,
-    schemaVersion: 1,
-    customFieldsAllowed: true,
-    fields: [
-      templateField("primary", "Primary value", 0, true),
-      templateField("label", "Label", 1, false),
-      templateField("notes", "Notes", 2, false),
-    ],
-  }
-}
-
-/* ------------------------------------------------------------------ */
 /* Credentials                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -684,12 +616,7 @@ const handlers: Record<string, Handler> = {
   credential_field_remove: () => receipt({ credentialId: "cred_router_admin", credentialRevision: 5 }),
   credential_field_reorder: () => receipt({ credentialId: "cred_router_admin", credentialRevision: 5 }),
 
-  template_list: () => ({ templates: TEMPLATE_METADATA }),
-  template_get: (args) => templateDetail(text(request(args).templateId, "environment-variables")),
-  template_validate: (args) => ({ templateId: text(request(args).templateId, "login"), valid: true, issues: [] }),
-  template_create: () => null,
-  template_update: () => null,
-  template_remove: () => null,
+  credential_validate_draft: () => ({ valid: true, issues: [] }),
 
   folder_tree: () => ({ items: FOLDERS.map((item) => ({ folder: item, children: [] })) }),
   folder_list: () => ({ items: FOLDERS }),

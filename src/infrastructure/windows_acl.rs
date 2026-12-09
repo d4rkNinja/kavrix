@@ -21,12 +21,39 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::OnceLock;
 
-/// Current user's SID in `S-...` string form, resolved once per call from
-/// `whoami /user /fo csv /nh`. No caching: group membership changes are rare
-/// but silent staleness would be a wrong-identity enforcement decision.
+/// Builds a helper-process command that never flashes a console window.
+/// The desktop app is a GUI-subsystem binary with no console of its own, so
+/// every console-subsystem helper spawn would otherwise surface a visible
+/// terminal window that opens and closes per ACL operation.
+fn helper_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // CREATE_NO_WINDOW: suppress the console window for this child.
+        command.creation_flags(0x0800_0000);
+    }
+    command
+}
+
+/// Current user's SID in `S-...` string form, resolved once per process
+/// from `whoami /user /fo csv /nh` and cached. The SID is immutable for the
+/// lifetime of a logon session; re-resolving it on every ACL operation
+/// spawned a process per check, which is both slow and visible.
 fn current_user_sid() -> Result<String, String> {
-    let output = Command::new("whoami")
+    static CACHED_SID: OnceLock<String> = OnceLock::new();
+    if let Some(sid) = CACHED_SID.get() {
+        return Ok(sid.clone());
+    }
+    let resolved = resolve_current_user_sid()?;
+    let _ = CACHED_SID.set(resolved.clone());
+    Ok(resolved)
+}
+
+fn resolve_current_user_sid() -> Result<String, String> {
+    let output = helper_command("whoami")
         .args(["/user", "/fo", "csv", "/nh"])
         .output()
         .map_err(|e| format!("resolving current user SID: {}", e.kind()))?;
@@ -54,7 +81,7 @@ fn current_user_sid() -> Result<String, String> {
 /// echoed back, and `icacls` output is never surfaced (it contains paths and
 /// account names).
 fn run_icacls(args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = Command::new("icacls")
+    let output = helper_command("icacls")
         .args(args)
         .output()
         .map_err(|e| format!("invoking icacls: {}", e.kind()))?;
@@ -218,26 +245,36 @@ pub(crate) fn harden_owner_only(path: &Path) -> Result<(), String> {
     let path_str = path.to_str().ok_or("path is not valid Unicode")?;
     let grant = format!("*{sid}:F");
     run_icacls(&[path_str, "/inheritance:r", "/grant:r", grant.as_str()])?;
+    // Convergence loop: each pass re-reads the live DACL, removes every
+    // residual non-owner ACE by SID *and* by the rights-mask form, then
+    // re-grants the owner entry in case a removal pass disturbed it. The
+    // loop exits only on an observed owner-only DACL; anything else after
+    // the bound fails closed with the residual shape named (counts only,
+    // never paths or account names).
     for _ in 0..8 {
         let dacl = read_dacl_sddl(path)?;
         if is_owner_only_dacl(&dacl, &sid) {
             return Ok(());
         }
-        remove_residual_aces(path_str, &dacl, &sid);
+        remove_residual_aces(path_str, &residual_sids(&dacl, &sid));
+        run_icacls(&[path_str, "/grant:r", grant.as_str()])?;
     }
     let dacl = read_dacl_sddl(path)?;
     if is_owner_only_dacl(&dacl, &sid) {
         Ok(())
     } else {
-        Err("hardening did not produce an owner-only DACL".to_owned())
+        let residuals = residual_sids(&dacl, &sid).len();
+        Err(format!(
+            "hardening did not produce an owner-only DACL ({residuals} residual ACE(s) remain)"
+        ))
     }
 }
 
-/// Removes every non-owner ACE named by `dacl`. A removal that fails
-/// (already gone, unresolvable name) is not fatal: the caller re-reads and
-/// either observes owner-only or reports failure.
-fn remove_residual_aces(path_str: &str, dacl: &str, sid: &str) {
-    for residual in residual_sids(dacl, sid) {
+/// Removes every residual non-owner ACE by SID. Removal failures are not
+/// fatal per call: the caller re-reads the DACL, re-grants the owner entry,
+/// and either observes owner-only or reports the residual count.
+fn remove_residual_aces(path_str: &str, residuals: &[String]) {
+    for residual in residuals {
         let target = format!("*{residual}");
         let _ = run_icacls(&[path_str, "/remove", target.as_str()]);
     }
@@ -288,8 +325,11 @@ pub(crate) fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
 /// hardening signal alongside the DACL check, never as a same-object proof.
 /// Returns `None` when the count cannot be determined; callers fail closed.
 pub(crate) fn hard_link_count(path: &Path) -> Option<usize> {
+    // `fs::Metadata::number_of_links` is still unstable on Windows
+    // (`windows_by_handle`, rust#63010), so the count comes from `fsutil`
+    // through the hidden helper so no console window flashes.
     let path_str = path.to_str()?;
-    let output = Command::new("fsutil")
+    let output = helper_command("fsutil")
         .args(["hardlink", "list", path_str])
         .output()
         .ok()?;
@@ -309,7 +349,7 @@ pub(crate) fn pid_is_alive(pid: u32) -> bool {
         return false;
     }
     let filter = format!("PID eq {pid}");
-    let Ok(output) = Command::new("tasklist")
+    let Ok(output) = helper_command("tasklist")
         .args(["/FI", filter.as_str(), "/FO", "CSV", "/NH"])
         .output()
     else {

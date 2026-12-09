@@ -364,16 +364,9 @@ fn render_list(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
             } else {
                 theme.body()
             };
-            Row::new(vec![
-                Cell::from(cell(&text)),
-                Cell::from(cell(state.template_display(item.template_id.as_str()))),
-            ])
-            .style(style)
+            Row::new(vec![Cell::from(cell(&text))]).style(style)
         });
-    frame.render_widget(
-        Table::new(rows, [Constraint::Min(10), Constraint::Length(18)]),
-        inner,
-    );
+    frame.render_widget(Table::new(rows, [Constraint::Min(10)]), inner);
 }
 
 fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect) {
@@ -401,14 +394,7 @@ fn render_details(frame: &mut Frame, state: &AppState, theme: Theme, area: Rect)
     let width = usize::from(inner.width);
     let description = details.description.as_deref().unwrap_or("-");
     let meta = vec![
-        Line::from(truncate(
-            &format!(
-                "Name: {}   Template: {}",
-                cell(&details.name),
-                cell(details.template_id.as_str())
-            ),
-            width,
-        )),
+        Line::from(truncate(&format!("Name: {}", cell(&details.name)), width)),
         Line::from(truncate(
             &format!("Description: {}", cell(description)),
             width,
@@ -628,15 +614,6 @@ fn render_overlays(frame: &mut Frame, state: &AppState, theme: Theme) {
         Mode::Create => {
             if let Some(create) = &state.create {
                 match create {
-                    CreateFlow::PickTemplate { index, templates } => {
-                        let rows: Vec<String> = templates
-                            .iter()
-                            .map(|template| {
-                                format!("{} — {}", template.display_name, template.description)
-                            })
-                            .collect();
-                        render_picker(frame, theme, "New credential · template", &rows, *index);
-                    }
                     CreateFlow::FillForm(form) => render_create_form(frame, theme, form),
                 }
             }
@@ -722,10 +699,7 @@ fn render_create_form(frame: &mut Frame, theme: Theme, form: &super::state::Crea
     );
     frame.render_widget(Clear, area);
     let block = Block::default()
-        .title(truncate(
-            &format!(" New {} ", cell(&form.template.display_name)),
-            usize::from(area.width.saturating_sub(2)),
-        ))
+        .title(cell(" New credential "))
         .border_set(border_set(theme))
         .borders(Borders::ALL)
         .border_style(theme.border(true));

@@ -26,7 +26,7 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
             crate::commands::support::flag(
                 "value-stdin",
                 "value-stdin",
-                "Read the single required template value as one protected stdin frame.",
+                "Read the credential value as one protected stdin frame.",
             ),
             crate::commands::support::flag(
                 "values-stdin",

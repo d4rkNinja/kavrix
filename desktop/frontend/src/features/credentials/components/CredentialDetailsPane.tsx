@@ -55,8 +55,8 @@ import type { CredentialActionKind, CredentialActionTarget } from "./CredentialA
 import { CustomFieldBuilder, createCustomFieldDraft, type CustomFieldDraft } from "./CustomFieldBuilder"
 
 /**
- * Label editing for inline custom fields. Template-owned labels belong to the
- * shared schema and are protected: the control is disabled with an explicit
+ * Label editing for inline fields. Fields stored from a legacy template
+ * group keep their fixed labels: the control is disabled with an explicit
  * reason rather than hidden, so the protection is discoverable. The stable
  * machine key is always visible and never editable; only the display label
  * changes, and the parent credential revision precondition is sent so stale
@@ -234,7 +234,7 @@ export function CredentialField({
             className="text-xs text-muted-foreground"
             title={
               field.origin === "template"
-                ? "Template field labels are fixed by the built-in template schema and cannot be edited."
+                ? "This field's label is fixed by the stored template schema and cannot be edited."
                 : undefined
             }
           >
@@ -668,7 +668,6 @@ export function CredentialDetailsPane({
         </TabsContent>
         <TabsContent value="details">
           <DetailList columns={3} className="border-t pt-4 text-xs">
-            <DetailItem mono label="Template" value={`${credential.templateId} v${credential.templateVersion}`} />
             <DetailItem mono label="Revision" value={String(credential.revision)} />
             <DetailItem mono label="Created" value={formatTimestamp(credential.createdAt)} />
             <DetailItem mono label="Updated" value={formatTimestamp(credential.updatedAt)} />

@@ -118,11 +118,6 @@ const SecureNotesScreen = lazy(() =>
     default: module.SecureNotesScreen,
   })),
 )
-const CredentialTemplatesScreen = lazy(() =>
-  import("@/features/credentials/screens/CredentialTemplatesScreen").then((module) => ({
-    default: module.CredentialTemplatesScreen,
-  })),
-)
 const SecurityScreen = lazy(() =>
   import("@/features/security/screens/SecurityScreen").then((module) => ({
     default: module.SecurityScreen,
@@ -607,7 +602,6 @@ function UnlockedWorkspace({
     if (command === "credentials-dashboard") credentials("dashboard")
     else if (command === "credentials-all") credentials("credentials")
     else if (command === "notes") credentials("notes")
-    else if (command === "templates") credentials("templates")
     else if (command === "projects-dashboard") projects("dashboard")
     else if (command === "projects-all") projects("inventory")
     else if (command === "usage") selectManagement("usage")
@@ -636,9 +630,7 @@ function UnlockedWorkspace({
         ? "Dashboard"
         : credentialSection === "notes"
           ? "Secure Notes"
-          : credentialSection === "templates"
-            ? "Templates"
-            : organizationSelection.kind === "folder"
+          : organizationSelection.kind === "folder"
               ? `Credentials / ${organizationSelection.folder.name}`
               : organizationSelection.kind === "tag"
                 ? `Credentials / ${organizationSelection.tag.name}`
@@ -780,8 +772,6 @@ function UnlockedWorkspace({
                     />
                   ) : credentialSection === "notes" ? (
                     <SecureNotesScreen service={noteService} />
-                  ) : credentialSection === "templates" ? (
-                    <CredentialTemplatesScreen service={credentialService} />
                   ) : (
                     <CredentialsScreen
                       service={credentialService}

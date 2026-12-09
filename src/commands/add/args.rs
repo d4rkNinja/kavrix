@@ -29,12 +29,6 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "Replace an existing credential explicitly.",
             ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
-            crate::commands::support::value(
-                "template",
-                "template",
-                "id",
-                "Built-in template id (default generic-secret).",
-            ),
             crate::commands::support::flag(
                 "values-stdin",
                 "values-stdin",

@@ -94,12 +94,7 @@ function makeService(items: CredentialSummary[], overrides: Partial<CredentialSe
     fieldUpdateLabel: vi.fn(),
     fieldRemove: vi.fn(),
     fieldReorder: vi.fn(),
-    templateList: vi.fn(async () => []),
-    templateGet: vi.fn(),
-    templateValidate: vi.fn(),
-    templateCreate: vi.fn(async () => {}),
-    templateUpdate: vi.fn(async () => {}),
-    templateRemove: vi.fn(async () => {}),
+    validateDraft: vi.fn(async () => ({ valid: true, issues: [] })),
     ...overrides,
   }
 }

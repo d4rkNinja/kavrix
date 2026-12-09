@@ -1984,7 +1984,7 @@ fn start_reference_picker(org: &OrgServices, state: &mut AppState, draft: Variab
         vault_id: None,
         case_sensitive: false,
         query: None,
-        template_id: None,
+
         tags: Vec::new(),
         tag_match: TagMatch::Any,
         without_tags: false,

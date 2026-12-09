@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { CSSProperties } from "react"
-import { Check, ChevronDown, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus, GitMerge, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, NotebookText, Settings2, Tag as TagIcon, Trash2 } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Folder as FolderIcon, FolderInput, FolderPlus, GitMerge, Inbox, KeyRound, LayoutDashboard, NotebookText, Settings2, Tag as TagIcon, Trash2 } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -67,7 +67,7 @@ const REMOVE_STRATEGY_OPTIONS: Array<{ value: FolderRemoveStrategy; label: strin
 ]
 
 /** Credentials-mode destinations. Dashboard is the mode's landing page. */
-export type CredentialSection = "dashboard" | "credentials" | "notes" | "templates"
+export type CredentialSection = "dashboard" | "credentials" | "notes"
 
 export type OrganizationSelection =
   | { kind: "all" }
@@ -432,9 +432,6 @@ export function OrganizationSidebar({
           </Button>
           <Button type="button" variant={section === "notes" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Secure Notes" onClick={() => onSectionChange("notes")}>
             <NotebookText className="size-4" aria-hidden="true" /> <span className="truncate">Secure Notes</span>
-          </Button>
-          <Button type="button" variant={section === "templates" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Templates" onClick={() => onSectionChange("templates")}>
-            <LayoutTemplate className="size-4" aria-hidden="true" /> <span className="truncate">Templates</span>
           </Button>
         </div>
       </div>

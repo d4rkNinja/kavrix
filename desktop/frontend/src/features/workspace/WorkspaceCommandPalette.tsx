@@ -1,4 +1,4 @@
-import { Activity, FileText, FolderKanban, KeyRound, LayoutDashboard, Lock, Plus, Settings2, ShieldCheck, StickyNote } from "lucide-react"
+import { Activity, FolderKanban, KeyRound, LayoutDashboard, Lock, Plus, Settings2, ShieldCheck, StickyNote } from "lucide-react"
 
 import {
   CommandDialog,
@@ -14,7 +14,6 @@ export type WorkspaceCommand =
   | "credentials-dashboard"
   | "credentials-all"
   | "notes"
-  | "templates"
   | "projects-dashboard"
   | "projects-all"
   | "usage"
@@ -27,7 +26,6 @@ const navigation: { id: WorkspaceCommand; label: string; icon: typeof LayoutDash
   { id: "credentials-dashboard", label: "Credentials dashboard", icon: LayoutDashboard },
   { id: "credentials-all", label: "All credentials", icon: KeyRound },
   { id: "notes", label: "Secure notes", icon: StickyNote },
-  { id: "templates", label: "Credential templates", icon: FileText },
   { id: "projects-dashboard", label: "Projects dashboard", icon: LayoutDashboard },
   { id: "projects-all", label: "All projects", icon: FolderKanban },
   { id: "usage", label: "Usage", icon: Activity },

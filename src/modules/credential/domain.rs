@@ -430,7 +430,9 @@ pub(crate) struct ValidationConstraints {
     pub allowed_schemes: Vec<String>,
 }
 
-/// Whether a field came from its template or was added inline to the item.
+/// Whether a field was added inline to the item or comes from the stored
+/// group template embedded in the legacy wire format. Existing vaults may
+/// contain template fields; new credentials only create inline fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FieldOrigin {
     Template,
@@ -586,7 +588,6 @@ pub(crate) enum CredentialSort {
     Name,
     CreatedAt,
     UpdatedAt,
-    Template,
 }
 
 /// Sort direction.
@@ -636,9 +637,6 @@ pub(crate) enum CredentialError {
     /// Encrypted payload or persisted record is malformed/corrupt.
     #[error("credential payload is malformed or corrupt")]
     Malformed,
-    /// User-defined reusable template persistence is intentionally unsupported.
-    #[error("user-defined reusable template persistence is not supported in this engine")]
-    UnsupportedTemplatePersistence,
     /// Operation is outside the simplified Vault-to-Credential projection.
     #[error("operation is unsupported by the credential projection")]
     Unsupported,

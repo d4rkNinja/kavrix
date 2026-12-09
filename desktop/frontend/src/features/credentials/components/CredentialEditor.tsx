@@ -22,27 +22,40 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import type {
-  CredentialDetails,
-  CredentialTemplateDetail,
-  CredentialTemplateMetadata,
-  FieldValueInput,
-} from "../contracts"
+import type { CredentialDetails, FieldValueInput } from "../contracts"
 import type { CredentialService } from "../service"
 import { createTauriOrganizationService } from "@/features/organization"
 import { FolderPicker } from "@/features/organization/components/FolderPicker"
 import { TagPicker } from "@/features/organization/components/TagPicker"
 import { CredentialFieldRenderer } from "./CredentialFieldRenderer"
-import { CustomFieldBuilder, type CustomFieldDraft } from "./CustomFieldBuilder"
-import { TemplatePicker } from "./TemplatePicker"
+import {
+  CustomFieldBuilder,
+  createCustomFieldDraft,
+  type CustomFieldDraft,
+} from "./CustomFieldBuilder"
 
 /** Canonical timestamp shape enforced authoritatively in Rust; mirrored for UX feedback only. */
 const CANONICAL_TIMESTAMP_SHAPE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 
-/** Two-stage editor: template selection, then a schema-driven value form. */
+/** Seeds the create form with one required secret value field. */
+function seededValueField(): CustomFieldDraft {
+  return {
+    ...createCustomFieldDraft(),
+    key: "value",
+    label: "Value",
+    fieldType: "secret",
+    required: true,
+    sensitive: true,
+  }
+}
+
+/**
+ * Credential editor. Creating composes a credential from inline fields in
+ * the custom-field builder; editing updates metadata and stored field values
+ * (legacy template fields are shown read-only for values).
+ */
 export function CredentialEditor({
   open,
-  templates,
   existing,
   vaultId,
   service,
@@ -51,7 +64,6 @@ export function CredentialEditor({
   onDirtyChange,
 }: {
   open: boolean
-  templates: CredentialTemplateMetadata[]
   existing: CredentialDetails | null
   vaultId?: string
   service: CredentialService
@@ -60,8 +72,6 @@ export function CredentialEditor({
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const editing = existing !== null
-  const [templateId, setTemplateId] = useState<string | null>(null)
-  const [detail, setDetail] = useState<CredentialTemplateDetail | null>(null)
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
   const organizationService = useMemo(() => createTauriOrganizationService(), [])
@@ -81,8 +91,6 @@ export function CredentialEditor({
     if (!open) {
       return
     }
-    setTemplateId(editing ? existing.templateId : null)
-    setDetail(null)
     setName(editing ? existing.name : "")
     setDescription(editing ? (existing.description ?? "") : "")
     setTags(editing ? existing.tags : [])
@@ -95,7 +103,7 @@ export function CredentialEditor({
     )
     setValues({})
     setClearedKeys(new Set())
-    setCustomFields([])
+    setCustomFields(editing ? [] : [seededValueField()])
     setError(null)
     dirty.current = false
   }, [open, editing, existing])
@@ -107,62 +115,32 @@ export function CredentialEditor({
     onDirtyChange?.(open && dirty.current)
   }) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!templateId) {
-      return
-    }
-    let cancelled = false
-    service
-      .templateGet(templateId)
-      .then((result) => {
-        if (!cancelled) {
-          setDetail(result)
-        }
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : "Template lookup failed.")
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [templateId, service])
-
-  const sortedFields = useMemo(
-    () => (detail ? detail.fields.slice().sort((a, b) => a.sortOrder - b.sortOrder) : []),
-    [detail],
-  )
-
   const renderFields = useMemo(() => {
-    const schemaKeys = new Set(sortedFields.map((field) => field.key))
-    const existingCustomFields =
-      editing && existing
-        ? existing.fields
-            .filter((field) => field.origin === "custom" && !schemaKeys.has(field.key))
-            .map((field) => ({
-              key: field.key,
-              label: field.label,
-              description: field.description,
-              fieldType: field.fieldType,
-              required: field.required,
-              sensitive: field.sensitive,
-              repeatable: field.repeatable,
-              copyable: field.copyable,
-              copyPolicy: field.copyPolicy,
-              revealPolicy: field.revealPolicy,
-              sortOrder: field.sortOrder,
-            }))
-        : []
-    return [...sortedFields, ...existingCustomFields].sort(
-      (left, right) => left.sortOrder - right.sortOrder,
-    )
-  }, [editing, existing, sortedFields])
+    if (!editing || !existing) {
+      return []
+    }
+    return existing.fields
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((field) => ({
+        key: field.key,
+        label: field.label,
+        description: field.description,
+        fieldType: field.fieldType,
+        required: field.required,
+        sensitive: field.sensitive,
+        repeatable: field.repeatable,
+        copyable: field.copyable,
+        copyPolicy: field.copyPolicy,
+        revealPolicy: field.revealPolicy,
+        sortOrder: field.sortOrder,
+      }))
+  }, [editing, existing])
 
   function clearDraftValues() {
     setValues({})
     setClearedKeys(new Set())
-    setCustomFields([])
+    setCustomFields(editing ? [] : [seededValueField()])
   }
 
   function attemptClose() {
@@ -262,21 +240,6 @@ export function CredentialEditor({
           fieldUpdates: [...replacements, ...clearOnly],
         })
       } else {
-        const explicitValues = Object.entries(values)
-          .filter((entry): entry is [string, FieldValueInput] => entry[1] !== undefined)
-          .map(([key, value]) => ({ key, value }))
-        for (const field of sortedFields) {
-          if (
-            field.fieldType === "boolean" &&
-            field.required &&
-            values[field.key] === undefined
-          ) {
-            explicitValues.push({
-              key: field.key,
-              value: { kind: "boolean", flag: false },
-            })
-          }
-        }
         const customInputs = customFields
           .filter((field) => field.key.trim().length > 0)
           .map((field) => ({
@@ -290,10 +253,8 @@ export function CredentialEditor({
             validation: field.validation,
             ...(field.value ? { value: field.value } : {}),
           }))
-        const validation = await service.templateValidate({
-          templateId: templateId ?? "",
+        const validation = await service.validateDraft({
           name,
-          values: explicitValues,
           customFields: customInputs,
         })
         if (!validation.valid) {
@@ -311,7 +272,6 @@ export function CredentialEditor({
         }
         await service.create({
           vaultId,
-          templateId: templateId ?? "",
           name,
           description: description || undefined,
           tags,
@@ -320,7 +280,6 @@ export function CredentialEditor({
           ...(rotationDays.trim().length > 0
             ? { rotationIntervalDays: Number(rotationDays.trim()) }
             : {}),
-          values: explicitValues,
           customFields: customInputs,
         })
       }
@@ -344,18 +303,10 @@ export function CredentialEditor({
             <DialogDescription>
               {editing
                 ? `Editing ${existing.name} (revision ${existing.revision}).`
-                : "Choose a template, then fill in its fields."}
+                : "Name the credential and add its fields."}
             </DialogDescription>
           </DialogHeader>
           <div className="dialog-scroll">
-          {!editing && templateId === null ? (
-            <TemplatePicker
-              appearance="plain"
-              templates={templates}
-              selectedId={templateId ?? undefined}
-              onSelect={setTemplateId}
-            />
-          ) : (
             <div className="grid gap-3">
               <div className="grid gap-1">
                 <Label htmlFor="cred-name">Name</Label>
@@ -461,7 +412,7 @@ export function CredentialEditor({
                   <CredentialFieldRenderer
                     fieldKey={field.key}
                     fieldType={field.fieldType}
-                    mode={editing ? "edit" : "create"}
+                    mode="edit"
                     sensitive={field.sensitive}
                     required={field.required}
                     repeatable={field.repeatable}
@@ -478,28 +429,26 @@ export function CredentialEditor({
                       }
                     }}
                   />
-                  {editing ? (
-                    <div className="flex justify-end">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          dirty.current = true
-                          setValues((current) => ({ ...current, [field.key]: undefined }))
-                          setClearedKeys((current) => new Set(current).add(field.key))
-                        }}
-                      >
-                        Clear stored value
-                      </Button>
-                    </div>
-                  ) : null}
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        dirty.current = true
+                        setValues((current) => ({ ...current, [field.key]: undefined }))
+                        setClearedKeys((current) => new Set(current).add(field.key))
+                      }}
+                    >
+                      Clear stored value
+                    </Button>
+                  </div>
                 </div>
               ))}
-              {!editing && detail?.customFieldsAllowed ? (
+              {!editing ? (
                 <CustomFieldBuilder
                   fields={customFields}
-                  existingKeys={sortedFields.map((field) => field.key)}
+                  existingKeys={[]}
                   onChange={(next) => {
                     dirty.current = true
                     setCustomFields(next)
@@ -512,29 +461,14 @@ export function CredentialEditor({
                 </Alert>
               ) : null}
             </div>
-          )}
           </div>
           <DialogFooter>
-            {!editing && templateId !== null ? (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  clearDraftValues()
-                  setTemplateId(null)
-                }}
-              >
-                Back
-              </Button>
-            ) : null}
             <Button type="button" variant="outline" onClick={attemptClose}>
               Cancel
             </Button>
-            {(editing || templateId !== null) && (
-              <Button type="button" disabled={busy || name.trim().length === 0} onClick={() => void submit()}>
-                {busy ? "Saving…" : editing ? "Save changes" : "Create"}
-              </Button>
-            )}
+            <Button type="button" disabled={busy || name.trim().length === 0} onClick={() => void submit()}>
+              {busy ? "Saving…" : editing ? "Save changes" : "Create"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

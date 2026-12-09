@@ -11,7 +11,6 @@ import type {
   CredentialListPage,
   CredentialListRequest,
   CredentialSummary,
-  CredentialTemplateMetadata,
 } from "../contracts"
 import type { CredentialService } from "../service"
 import type { CredentialUsageReader } from "../usage"
@@ -63,14 +62,6 @@ export function CredentialsScreen({
   const [query, setQuery] = useState("")
   const [submittedQuery, setSubmittedQuery] = useState("")
   const [page, setPage] = useState<CredentialListPage | null>(null)
-  const [templates, setTemplates] = useState<CredentialTemplateMetadata[]>([])
-  const templateLabels = useMemo(
-    () =>
-      Object.fromEntries(
-        templates.map((template) => [template.id, template.displayName]),
-      ) as Record<string, string>,
-    [templates],
-  )
   const [selected, setSelected] = useState<CredentialSummary | null>(null)
   const [details, setDetails] = useState<CredentialDetails | null>(null)
   // Below the lg breakpoint the list and the detail pane share one column, so
@@ -142,13 +133,6 @@ export function CredentialsScreen({
   useEffect(() => {
     void refresh()
   }, [refresh])
-
-  useEffect(() => {
-    service
-      .templateList()
-      .then(setTemplates)
-      .catch(() => setTemplates([]))
-  }, [service])
 
   useEffect(() => {
     setFilters((current) => {
@@ -344,18 +328,14 @@ export function CredentialsScreen({
   // An empty list has two very different causes: an empty vault (offer
   // creation) or filters that matched nothing (offer to clear them). The
   // organization selection is cleared from the sidebar, so only the search
-  // and template filters are cleared here.
+  // filter is cleared here.
   const listFiltered = Boolean(
-    submittedQuery || filters.templateId || organizationSelection.kind !== "all",
+    submittedQuery || organizationSelection.kind !== "all",
   )
   function clearSearchFilters() {
     setQuery("")
     setSubmittedQuery("")
-    setFilters((current) => {
-      const next = { ...current, offset: 0 }
-      delete next.templateId
-      return next
-    })
+    setFilters((current) => ({ ...current, offset: 0 }))
   }
 
   return (
@@ -371,16 +351,11 @@ export function CredentialsScreen({
                 : "All Credentials"
         }
         query={query}
-        templateId={filters.templateId}
         sort={filters.sort ?? "name"}
         direction={filters.direction ?? "ascending"}
-        templates={templates}
         refreshing={loadingList}
         selectionMode={selectionMode}
         onQueryChange={setQuery}
-        onTemplateChange={(value) =>
-          setFilters((f) => ({ ...f, templateId: value, offset: 0 }))
-        }
         onSortChange={(sort, direction) =>
           setFilters((f) => ({ ...f, sort, direction, offset: 0 }))
         }
@@ -420,7 +395,6 @@ export function CredentialsScreen({
               selectedId={selected?.id}
               selectionMode={selectionMode}
               checkedIds={checkedIds}
-              templateLabels={templateLabels}
               onToggleChecked={(item, checked) =>
                 setCheckedIds((current) => {
                   const next = new Set(current)
@@ -500,7 +474,6 @@ export function CredentialsScreen({
       </div>
       <CredentialEditor
         open={editorOpen}
-        templates={templates}
         existing={editorExisting}
         vaultId={activeVaultId}
         service={service}

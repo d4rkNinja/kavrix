@@ -9,7 +9,6 @@ import type {
   CredentialDetails,
   CredentialListPage,
   CredentialSummary,
-  CredentialTemplateMetadata,
   RevealedFieldValue,
 } from "./contracts"
 
@@ -158,20 +157,18 @@ describe("credential service contract parsing", () => {
     })
   })
 
-  it("parses template metadata lists", async () => {
-    const meta: CredentialTemplateMetadata = {
-      id: "login",
-      displayName: "Login",
-      description: "d",
-      category: "web",
-      schemaVersion: 1,
-      requiredFields: ["username", "password"],
-      optionalFields: [],
-      customFieldsAllowed: true,
-    }
-    const service = makeService({ template_list: { templates: [meta] } })
-    expect((await service.templateList())[0].id).toBe("login")
+  it("parses draft validation results", async () => {
+    const service = makeService({
+      credential_validate_draft: {
+        valid: false,
+        issues: [{ field: "name", code: "INVALID_NAME", message: "bad name" }],
+      },
+    })
+    const result = await service.validateDraft({ name: "x" })
+    expect(result.valid).toBe(false)
+    expect(result.issues[0].code).toBe("INVALID_NAME")
   })
+
   it("parses an explicit empty reveal without inventing a value", async () => {
     const service = makeService({
       credential_reveal_field: { kind: "empty" },
@@ -211,8 +208,8 @@ describe("credential service contract parsing", () => {
       if (command === "credential_vaults") {
         return { vaults: [] }
       }
-      if (command === "template_list") {
-        return { templates: [] }
+      if (command === "credential_validate_draft") {
+        return { valid: true, issues: [] }
       }
       throw new Error(`unexpected ${command}`)
     })
@@ -222,10 +219,12 @@ describe("credential service contract parsing", () => {
     })
     await service.status()
     await service.vaults()
-    await service.templateList()
+    await service.validateDraft({ name: "x" })
     expect(invokeFn).toHaveBeenNthCalledWith(1, "credential_status")
     expect(invokeFn).toHaveBeenNthCalledWith(2, "credential_vaults")
-    expect(invokeFn).toHaveBeenNthCalledWith(3, "template_list")
+    expect(invokeFn).toHaveBeenNthCalledWith(3, "credential_validate_draft", {
+      request: { name: "x" },
+    })
   })
 
   it("sends field label updates to the typed relabel command and parses receipts strictly", async () => {
@@ -270,36 +269,6 @@ describe("credential service contract parsing", () => {
         newLabel: "x",
       }),
     ).rejects.toMatchObject({ code: "MALFORMED_RESPONSE" })
-  })
-
-  it("rejects template details using a field type outside the shared vocabulary", async () => {
-    const service = makeService({
-      template_get: {
-        id: "login",
-        displayName: "Login",
-        description: "d",
-        category: "web",
-        schemaVersion: 1,
-        customFieldsAllowed: true,
-        fields: [
-          {
-            key: "password",
-            label: "Password",
-            fieldType: "invented-type",
-            required: true,
-            sensitive: true,
-            repeatable: false,
-            copyable: true,
-            copyPolicy: "confirm",
-            revealPolicy: "confirm",
-            sortOrder: 0,
-          },
-        ],
-      },
-    })
-    await expect(service.templateGet("login")).rejects.toMatchObject({
-      code: "MALFORMED_RESPONSE",
-    })
   })
 
 })

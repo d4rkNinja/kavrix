@@ -9,10 +9,12 @@ mod tests {
     use crate::infrastructure::crypto::RustCryptoPrimitives;
     use crate::infrastructure::filesystem::LocalProtectedFileSystem;
     use crate::infrastructure::storage::LocalDatabaseStoreFactory;
-    use crate::modules::credential::domain::{CredentialError, FieldValueInput};
+    use crate::modules::credential::domain::{
+        CredentialError, CredentialFieldType, FieldValueInput, ValidationConstraints,
+    };
     use crate::modules::credential::legacy::LegacyFolder;
     use crate::modules::credential::service::{
-        CreateCredentialRequest, CredentialService, TemplateValueInput, UnlockRequest,
+        CreateCredentialRequest, CredentialService, CustomFieldInput, UnlockRequest,
     };
     use crate::modules::migration::{
         ApplyMigrationRequest, ConflictKind, ConflictSeverity, FolderSource, MigrationError,
@@ -131,26 +133,38 @@ mod tests {
     fn login_create(name: &str) -> CreateCredentialRequest {
         CreateCredentialRequest {
             vault_id: None,
-            template_id: "login".into(),
             name: name.into(),
             description: None,
             folder: None,
             tags: vec!["Direct".into(), "direct".into()],
             expires_at: None,
             rotation_interval_days: None,
-            template_values: vec![
-                TemplateValueInput {
+            custom_fields: vec![
+                CustomFieldInput {
                     key: "username".into(),
-                    value: FieldValueInput::Text("alice@example.test".into()),
+                    label: "Username".into(),
+                    description: None,
+                    field_type: CredentialFieldType::Text,
+                    required: false,
+                    repeatable: false,
+                    sensitive: Some(false),
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::Text("alice@example.test".into())),
                 },
-                TemplateValueInput {
+                CustomFieldInput {
                     key: "password".into(),
-                    value: FieldValueInput::Secret(SecretString::new(
+                    label: "Password".into(),
+                    description: None,
+                    field_type: CredentialFieldType::Password,
+                    required: true,
+                    repeatable: false,
+                    sensitive: Some(true),
+                    validation: ValidationConstraints::default(),
+                    value: Some(FieldValueInput::Secret(SecretString::new(
                         "synthetic-password".to_owned(),
-                    )),
+                    ))),
                 },
             ],
-            custom_fields: vec![],
         }
     }
 

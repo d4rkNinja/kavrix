@@ -30,8 +30,7 @@ use crate::modules::credential::service::{
     AddFieldRequest, CopyFieldRequest, CreateCredentialRequest, CredentialListPage,
     CredentialReference, CredentialService, CustomFieldInput, DuplicateCredentialRequest,
     ListCredentialsRequest, RemoveCredentialRequest, RenameCredentialRequest, RevealFieldRequest,
-    RevealedFieldValue, TemplateValueInput, UpdateCredentialRequest, UpdateCustomFieldLabelRequest,
-    UpdateFieldRequest,
+    RevealedFieldValue, UpdateCredentialRequest, UpdateCustomFieldLabelRequest, UpdateFieldRequest,
 };
 use crate::modules::credential::tags::{CreateTagRequest, TagService, UpdateTagRequest};
 use crate::modules::environment::EnvironmentService;
@@ -160,11 +159,6 @@ pub(crate) fn run(
         TerminalGuard::enter().map_err(|error| AppError::unclassified(error.to_string()))?;
     let status = service.status().map_err(|error| app_error(&error))?;
     let mut state = AppState::new(status.vault_id.clone());
-    state.template_names = service
-        .list_templates()
-        .iter()
-        .map(|template| (template.id.clone(), template.display_name.clone()))
-        .collect();
     refresh_list_and_details(service, &mut state);
     refresh_org(org, &mut state);
     refresh_security(org, &mut state);
@@ -286,7 +280,6 @@ fn fetch_page(
         } else {
             Some(state.query.clone())
         },
-        template_id: None,
         tags: state.org.tag_filter.clone(),
         tag_match: if state.org.tag_match_all {
             TagMatch::All
@@ -1155,7 +1148,7 @@ fn dispatch(
             refresh_list_and_details(service, state);
             state.set_status("Refreshed.", false);
         }
-        TuiAction::CreateCredential => start_create(service, state),
+        TuiAction::CreateCredential => start_create(state),
         TuiAction::RenameCredential => start_rename(state),
         TuiAction::EditDescription => start_edit_description(state),
         TuiAction::DuplicateCredential => start_duplicate(state),
@@ -1845,17 +1838,9 @@ fn change_page(service: &CredentialService, state: &mut AppState, step: PageStep
     );
 }
 
-fn start_create(service: &CredentialService, state: &mut AppState) {
-    let templates = service.list_templates();
-    if templates.is_empty() {
-        state.set_status("No templates available.", true);
-    } else {
-        state.create = Some(CreateFlow::PickTemplate {
-            index: 0,
-            templates,
-        });
-        state.mode = Mode::Create;
-    }
+fn start_create(state: &mut AppState) {
+    state.create = Some(CreateFlow::FillForm(super::state::CreateForm::new()));
+    state.mode = Mode::Create;
 }
 
 /// Opens the rename dialog for the selected credential. The authoritative
@@ -3794,34 +3779,6 @@ fn handle_create_key(service: &CredentialService, state: &mut AppState, key: Key
         return;
     };
     match flow {
-        CreateFlow::PickTemplate {
-            mut index,
-            templates,
-        } => match key.code {
-            KeyCode::Esc => state.mode = Mode::Normal,
-            KeyCode::Char('j') | KeyCode::Down => {
-                index = (index + 1).min(templates.len().saturating_sub(1));
-                state.create = Some(CreateFlow::PickTemplate { index, templates });
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                index = index.saturating_sub(1);
-                state.create = Some(CreateFlow::PickTemplate { index, templates });
-            }
-            KeyCode::Enter => {
-                let id = templates[index].id.clone();
-                match service.template_details(&id) {
-                    Ok(detail) => {
-                        state.create =
-                            Some(CreateFlow::FillForm(super::state::CreateForm::new(detail)));
-                    }
-                    Err(error) => {
-                        state.set_status(error.to_string(), true);
-                        state.mode = Mode::Normal;
-                    }
-                }
-            }
-            _ => state.create = Some(CreateFlow::PickTemplate { index, templates }),
-        },
         CreateFlow::FillForm(mut form) => {
             let row_count = form.entries.len() + 1; // name row + field rows
             let focus_row = if form.focus == super::state::CreateForm::NAME_ROW {
@@ -3887,34 +3844,50 @@ fn submit_create(
     state: &mut AppState,
     form: super::state::CreateForm,
 ) {
-    let mut values = Vec::new();
-    for entry in &form.entries {
-        if entry.buffer.is_empty() {
-            continue;
-        }
-        match input_from_text(entry.field_type, entry.sensitive, &entry.buffer) {
-            Ok(input) => values.push(TemplateValueInput {
+    let fields = form
+        .entries
+        .iter()
+        .filter(|entry| !entry.buffer.is_empty())
+        .map(|entry| {
+            Ok(CustomFieldInput {
                 key: entry.key.clone(),
-                value: input,
-            }),
-            Err(error) => {
-                state.set_status(format!("{}: {}", entry.label, error), true);
-                state.create = Some(CreateFlow::FillForm(form));
-                return;
-            }
+                label: entry.label.clone(),
+                description: None,
+                field_type: entry.field_type,
+                required: entry.required,
+                repeatable: false,
+                sensitive: Some(entry.sensitive),
+                validation: crate::modules::credential::domain::ValidationConstraints::default(),
+                value: Some(input_from_text(
+                    entry.field_type,
+                    entry.sensitive,
+                    &entry.buffer,
+                )?),
+            })
+        })
+        .collect::<Result<Vec<CustomFieldInput>, CredentialError>>();
+    let fields = match fields {
+        Ok(fields) => fields,
+        Err(error) => {
+            state.set_status(error.to_string(), true);
+            state.create = Some(CreateFlow::FillForm(form));
+            return;
         }
+    };
+    if fields.is_empty() {
+        state.set_status("Enter a value for at least one field.", true);
+        state.create = Some(CreateFlow::FillForm(form));
+        return;
     }
     match service.create_credential(CreateCredentialRequest {
         vault_id: None,
-        template_id: form.template.id.clone(),
         name: form.name.clone(),
         description: None,
         folder: None,
         tags: vec![],
         expires_at: None,
         rotation_interval_days: None,
-        template_values: values,
-        custom_fields: vec![],
+        custom_fields: fields,
     }) {
         Ok(receipt) => {
             state.mode = Mode::Normal;
@@ -3930,7 +3903,6 @@ fn submit_create(
         }
     }
 }
-
 /// Converts an authorized reveal into a single display buffer. The buffer is
 /// held as `SecretString` so `Debug`/logging cannot leak it.
 fn revealed_to_secret(value: &RevealedFieldValue) -> SecretString {

@@ -28,14 +28,11 @@ import {
   type CredentialRemoveRequest,
   type CredentialRenameRequest,
   type CredentialRevealFieldRequest,
+  type CredentialDraftValidateRequest,
   type CredentialSummary,
-  type CredentialTemplateDetail,
-  type CredentialTemplateFieldDetail,
-  type CredentialTemplateMetadata,
   type CredentialUnlockRequest,
   type CredentialUpdateRequest,
   type RevealedFieldValue,
-  type TemplateValidateRequest,
   type VaultSummary,
 } from "./contracts"
 
@@ -731,174 +728,13 @@ function parseRevealed(
   throw malformedResponse(operation)
 }
 
-function parseTemplateMetadata(
-  value: unknown,
-  operation: string,
-): CredentialTemplateMetadata {
-  const record = requireRecord(value, operation)
-  requireAllowedKeys(
-    record,
-    [
-      "id",
-      "displayName",
-      "description",
-      "category",
-      "schemaVersion",
-      "requiredFields",
-      "optionalFields",
-      "customFieldsAllowed",
-    ],
-    operation,
-  )
-  return {
-    id: requireString(record, "id", operation, 128),
-    displayName: requireString(record, "displayName", operation, 256),
-    description: requireString(record, "description", operation, 512),
-    category: requireString(record, "category", operation, 128),
-    schemaVersion: requireCount(record, "schemaVersion", operation, 1000),
-    requiredFields: requireStringArray(record, "requiredFields", operation, 100),
-    optionalFields: requireStringArray(record, "optionalFields", operation, 100),
-    customFieldsAllowed: requireBoolean(record, "customFieldsAllowed", operation),
-  }
-}
-
-function parseTemplateList(
-  value: unknown,
-  operation: string,
-): CredentialTemplateMetadata[] {
-  assertNoSecretResponseKeys(value, operation)
-  const record = requireRecord(value, operation)
-  requireAllowedKeys(record, ["templates"], operation)
-  if (!Array.isArray(record.templates) || record.templates.length > 128) {
-    throw malformedResponse(operation)
-  }
-  return record.templates.map((item) => parseTemplateMetadata(item, operation))
-}
-
-function parseTemplateFieldDetail(
-  value: unknown,
-  operation: string,
-): CredentialTemplateFieldDetail {
-  const record = requireRecord(value, operation)
-  requireAllowedKeys(
-    record,
-    [
-      "key",
-      "label",
-      "description",
-      "fieldType",
-      "required",
-      "sensitive",
-      "repeatable",
-      "copyable",
-      "copyPolicy",
-      "revealPolicy",
-      "sortOrder",
-      "validation",
-    ],
-    operation,
-  )
-  const validation = requireRecord(record.validation, operation)
-  requireAllowedKeys(
-    validation,
-    ["minLength", "maxLength", "pattern", "minimum", "maximum", "allowedSchemes"],
-    operation,
-  )
-  return {
-    key: requireString(record, "key", operation, 128),
-    label: requireString(record, "label", operation, 256),
-    ...(optionalString(record, "description", operation, 512) === undefined
-      ? {}
-      : { description: optionalString(record, "description", operation, 512) }),
-    fieldType: requireFieldType(record.fieldType, operation),
-    required: requireBoolean(record, "required", operation),
-    sensitive: requireBoolean(record, "sensitive", operation),
-    repeatable: requireBoolean(record, "repeatable", operation),
-    copyable: requireBoolean(record, "copyable", operation),
-    copyPolicy: (() => {
-      const value = requireString(record, "copyPolicy", operation, 32)
-      if (value !== "allowed" && value !== "confirm" && value !== "never") {
-        throw malformedResponse(operation)
-      }
-      return value
-    })(),
-    revealPolicy: (() => {
-      const value = requireString(record, "revealPolicy", operation, 32)
-      if (value !== "never" && value !== "confirm" && value !== "timed") {
-        throw malformedResponse(operation)
-      }
-      return value
-    })(),
-    sortOrder: requireCount(record, "sortOrder", operation, 10_000),
-    validation: {
-      ...(optionalCount(validation, "minLength", operation) === undefined
-        ? {}
-        : { minLength: optionalCount(validation, "minLength", operation) }),
-      ...(optionalCount(validation, "maxLength", operation) === undefined
-        ? {}
-        : { maxLength: optionalCount(validation, "maxLength", operation) }),
-      ...(optionalString(validation, "pattern", operation, 64) === undefined
-        ? {}
-        : { pattern: optionalString(validation, "pattern", operation, 64) }),
-      ...(optionalFiniteNumber(validation, "minimum", operation) === undefined
-        ? {}
-        : { minimum: optionalFiniteNumber(validation, "minimum", operation) }),
-      ...(optionalFiniteNumber(validation, "maximum", operation) === undefined
-        ? {}
-        : { maximum: optionalFiniteNumber(validation, "maximum", operation) }),
-      allowedSchemes: requireStringArray(
-        validation,
-        "allowedSchemes",
-        operation,
-        16,
-        32,
-      ),
-    },
-  }
-}
-
-function parseTemplateDetail(
-  value: unknown,
-  operation: string,
-): CredentialTemplateDetail {
-  assertNoSecretResponseKeys(value, operation)
-  const record = requireRecord(value, operation)
-  requireAllowedKeys(
-    record,
-    [
-      "id",
-      "displayName",
-      "description",
-      "category",
-      "schemaVersion",
-      "customFieldsAllowed",
-      "fields",
-    ],
-    operation,
-  )
-  if (!Array.isArray(record.fields) || record.fields.length > 128) {
-    throw malformedResponse(operation)
-  }
-  return {
-    id: requireString(record, "id", operation, 128),
-    displayName: requireString(record, "displayName", operation, 256),
-    description: requireString(record, "description", operation, 512),
-    category: requireString(record, "category", operation, 128),
-    schemaVersion: requireCount(record, "schemaVersion", operation, 1000),
-    customFieldsAllowed: requireBoolean(record, "customFieldsAllowed", operation),
-    fields: record.fields.map((item) =>
-      parseTemplateFieldDetail(item, operation),
-    ),
-  }
-}
-
 function parseDraftValidation(
   value: unknown,
   operation: string,
 ): CredentialDraftValidation {
   assertNoSecretResponseKeys(value, operation)
   const record = requireRecord(value, operation)
-  requireAllowedKeys(record, ["templateId", "valid", "issues"], operation)
+  requireAllowedKeys(record, ["valid", "issues"], operation)
   if (!Array.isArray(record.issues) || record.issues.length > 128) {
     throw malformedResponse(operation)
   }
@@ -912,7 +748,6 @@ function parseDraftValidation(
     }
   })
   return {
-    templateId: requireString(record, "templateId", operation, 128),
     valid: requireBoolean(record, "valid", operation),
     issues,
   }
@@ -1011,14 +846,9 @@ export interface CredentialService {
   fieldReorder: (
     request: CredentialFieldReorderRequest,
   ) => Promise<CredentialMutationReceipt>
-  templateList: () => Promise<CredentialTemplateMetadata[]>
-  templateGet: (templateId: string) => Promise<CredentialTemplateDetail>
-  templateValidate: (
-    request: TemplateValidateRequest,
+  validateDraft: (
+    request: CredentialDraftValidateRequest,
   ) => Promise<CredentialDraftValidation>
-  templateCreate: () => Promise<void>
-  templateUpdate: () => Promise<void>
-  templateRemove: () => Promise<void>
 }
 
 export interface CredentialServiceDependencies {
@@ -1139,30 +969,12 @@ export function createTauriCredentialService(
         request,
         parseReceipt,
       ),
-    templateList: () =>
+    validateDraft: (request) =>
       invokeOperation(
-        CREDENTIAL_OPERATIONS.templateList,
-        undefined,
-        parseTemplateList,
-      ),
-    templateGet: (templateId) =>
-      invokeOperation(
-        CREDENTIAL_OPERATIONS.templateGet,
-        { templateId },
-        parseTemplateDetail,
-      ),
-    templateValidate: (request) =>
-      invokeOperation(
-        CREDENTIAL_OPERATIONS.templateValidate,
+        CREDENTIAL_OPERATIONS.validateDraft,
         request,
         parseDraftValidation,
       ),
-    templateCreate: () =>
-      invokeUnitOperation(CREDENTIAL_OPERATIONS.templateCreate),
-    templateUpdate: () =>
-      invokeUnitOperation(CREDENTIAL_OPERATIONS.templateUpdate),
-    templateRemove: () =>
-      invokeUnitOperation(CREDENTIAL_OPERATIONS.templateRemove),
   }
 }
 

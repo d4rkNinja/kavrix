@@ -28,17 +28,54 @@ use crate::modules::credential::domain::{
     validate_field_key, validate_label, validate_name, validate_opaque_id, validate_tag,
 };
 use crate::modules::credential::legacy::{
-    LegacyFieldDefinition, LegacyItem, LegacyStoredFieldValue, StructuredVaultPayload,
-    empty_field_value, instantiate_template_group, missing_field_value, parse_structured_payload,
+    LegacyFieldDefinition, LegacyGroup, LegacyItem, LegacyStoredFieldValue, LegacyTemplate,
+    StructuredVaultPayload, empty_field_value, missing_field_value, parse_structured_payload,
     present_value_from_input, project_credential, structured_payload_to_value,
     validate_structured_payload,
 };
 use crate::modules::credential::organization::{
     descendant_folder_ids, ensure_tag_ids, folder_index, resolve_tag_ids,
 };
-use crate::modules::credential::templates::{
-    BUILTIN_TEMPLATES, builtin_template, validate_builtin_templates,
-};
+/// Legacy group identifier for credentials created without a template.
+/// The storage format requires every item to reference a group carrying an
+/// embedded template object; new credentials use this single zero-field
+/// group shape so stored data stays byte-compatible with existing vaults.
+pub(crate) const CUSTOM_GROUP_ID: &str = "service.template.custom.v1";
+/// Legacy template identifier stored on template-less items.
+pub(crate) const CUSTOM_TEMPLATE_ID: &str = "template.custom";
+/// Display name of the template-less group.
+const CUSTOM_GROUP_NAME: &str = "Custom credential";
+
+/// Builds the zero-field group every new credential belongs to.
+fn custom_group(vault_id: &str, timestamp: &str) -> LegacyGroup {
+    LegacyGroup {
+        id: CUSTOM_GROUP_ID.to_owned(),
+        vault_id: vault_id.to_owned(),
+        project_context_id: "project.default".to_owned(),
+        name: CUSTOM_GROUP_NAME.to_owned(),
+        slug: None,
+        aliases: Vec::new(),
+        description: Some("A credential composed entirely of inline fields.".to_owned()),
+        icon: None,
+        color_token: None,
+        tags: Vec::new(),
+        notes: Vec::new(),
+        template: LegacyTemplate {
+            id: CUSTOM_TEMPLATE_ID.to_owned(),
+            name: CUSTOM_GROUP_NAME.to_owned(),
+            version: 1,
+            fields: Vec::new(),
+            created_at: timestamp.to_owned(),
+            updated_at: timestamp.to_owned(),
+        },
+        sort_order: 1,
+        revision: 0,
+        created_at: timestamp.to_owned(),
+        updated_at: timestamp.to_owned(),
+        archived_at: None,
+        deleted_at: None,
+    }
+}
 use crate::modules::database::anchor::{
     logical_anchor_from_bootstrap, observed_anchor_metadata, publish_current_anchor,
     same_anchor_metadata, verify_current_anchor_exact,
@@ -236,12 +273,6 @@ pub(crate) enum CredentialReference {
     },
 }
 
-/// One template-field value supplied at creation time.
-pub(crate) struct TemplateValueInput {
-    pub key: String,
-    pub value: FieldValueInput,
-}
-
 /// Inline custom-field definition and optional initial value.
 pub(crate) struct CustomFieldInput {
     pub key: String,
@@ -268,17 +299,16 @@ impl std::fmt::Debug for CustomFieldInput {
     }
 }
 
-/// Create request.
+/// Create request. Credentials are composed entirely of inline fields;
+/// there is no template selection.
 pub(crate) struct CreateCredentialRequest {
     pub vault_id: Option<String>,
-    pub template_id: String,
     pub name: String,
     pub description: Option<String>,
     pub folder: Option<String>,
     pub tags: Vec<String>,
     pub expires_at: Option<String>,
     pub rotation_interval_days: Option<u32>,
-    pub template_values: Vec<TemplateValueInput>,
     pub custom_fields: Vec<CustomFieldInput>,
 }
 
@@ -296,7 +326,6 @@ pub(crate) struct ListCredentialsRequest {
     pub query: Option<String>,
     /// Match the query exactly instead of case-insensitively.
     pub case_sensitive: bool,
-    pub template_id: Option<String>,
     pub tags: Vec<String>,
     pub tag_match: TagMatch,
     pub without_tags: bool,
@@ -471,61 +500,16 @@ pub(crate) struct ReorderFieldsRequest {
     pub ordered_keys: Vec<String>,
 }
 
-/// Public immutable template metadata.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CredentialTemplateMetadata {
-    pub id: String,
-    pub display_name: String,
-    pub description: String,
-    pub category: String,
-    pub schema_version: u32,
-    pub required_fields: Vec<String>,
-    pub optional_fields: Vec<String>,
-    pub custom_fields_allowed: bool,
-}
-
-/// Secret-free built-in template field schema for dynamic interface forms.
-#[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // Field schema bits mirror independent legacy policy flags.
-pub(crate) struct CredentialTemplateFieldDetail {
-    pub key: String,
-    pub label: String,
-    pub description: Option<String>,
-    pub field_type: String,
-    pub required: bool,
-    pub sensitive: bool,
-    pub repeatable: bool,
-    pub copyable: bool,
-    pub copy_policy: String,
-    pub reveal_policy: String,
-    pub sort_order: u32,
-    pub validation: ValidationConstraints,
-}
-
-/// Full secret-free built-in template definition.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct CredentialTemplateDetail {
-    pub id: String,
-    pub display_name: String,
-    pub description: String,
-    pub category: String,
-    pub schema_version: u32,
-    pub custom_fields_allowed: bool,
-    pub fields: Vec<CredentialTemplateFieldDetail>,
-}
-
 /// Side-effect-free draft validation request. Secret-bearing values are used
 /// only for validation inside this call and are never persisted.
-pub(crate) struct TemplateDraftRequest {
-    pub template_id: String,
+pub(crate) struct CredentialDraftRequest {
     pub name: Option<String>,
-    pub values: Vec<TemplateValueInput>,
     pub custom_fields: Vec<CustomFieldInput>,
 }
 
-impl std::fmt::Debug for TemplateDraftRequest {
+impl std::fmt::Debug for CredentialDraftRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("TemplateDraftRequest(<redacted>)")
+        formatter.write_str("CredentialDraftRequest(<redacted>)")
     }
 }
 
@@ -540,7 +524,6 @@ pub(crate) struct CredentialValidationIssue {
 /// Aggregated side-effect-free draft validation result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CredentialDraftValidation {
-    pub template_id: String,
     pub valid: bool,
     pub issues: Vec<CredentialValidationIssue>,
 }
@@ -989,7 +972,6 @@ impl CredentialService {
     /// Unlocks owner access for this invocation-scoped service instance.
     #[allow(clippy::too_many_lines)] // Sequential unlock stages keep fail-closed authentication ordering explicit.
     pub(crate) fn unlock(&self, request: &UnlockRequest) -> Result<AccessStatus, CredentialError> {
-        validate_builtin_templates()?;
         if request.passphrase.expose_secret().len() > 1_048_576 {
             return Err(CredentialError::Authentication);
         }
@@ -1522,80 +1504,13 @@ impl CredentialService {
         operation(&payload)
     }
 
-    /// Lists immutable built-in template metadata.
-    #[must_use]
-    #[allow(clippy::unused_self)] // Service-method shape keeps the interface contract uniform.
-    pub(crate) fn list_templates(&self) -> Vec<CredentialTemplateMetadata> {
-        BUILTIN_TEMPLATES
-            .iter()
-            .map(|template| CredentialTemplateMetadata {
-                id: template.id.to_owned(),
-                display_name: template.display_name.to_owned(),
-                description: template.description.to_owned(),
-                category: template.category.to_owned(),
-                schema_version: template.schema_version,
-                required_fields: template
-                    .fields
-                    .iter()
-                    .filter(|field| field.required)
-                    .map(|field| field.key.to_owned())
-                    .collect(),
-                optional_fields: template
-                    .fields
-                    .iter()
-                    .filter(|field| !field.required)
-                    .map(|field| field.key.to_owned())
-                    .collect(),
-                custom_fields_allowed: template.custom_fields_allowed,
-            })
-            .collect()
-    }
-
-    /// Returns the full secret-free field schema of one built-in template for
-    /// dynamic interface forms. Returns `NotFound` for unknown identifiers.
-    #[allow(clippy::unused_self)] // Service-method shape keeps the interface contract uniform.
-    pub(crate) fn template_details(
-        &self,
-        template_id: &str,
-    ) -> Result<CredentialTemplateDetail, CredentialError> {
-        if template_id.is_empty() || template_id.len() > 64 {
-            return Err(invalid("template identifier is outside bounds"));
-        }
-        let template = builtin_template(template_id).ok_or(CredentialError::NotFound)?;
-        Ok(CredentialTemplateDetail {
-            id: template.id.to_owned(),
-            display_name: template.display_name.to_owned(),
-            description: template.description.to_owned(),
-            category: template.category.to_owned(),
-            schema_version: template.schema_version,
-            custom_fields_allowed: template.custom_fields_allowed,
-            fields: template
-                .fields
-                .iter()
-                .map(|field| CredentialTemplateFieldDetail {
-                    key: field.key.to_owned(),
-                    label: field.label.to_owned(),
-                    description: field.description.map(str::to_owned),
-                    field_type: field.field_type.legacy_wire_name().to_owned(),
-                    required: field.required,
-                    sensitive: field.sensitive,
-                    repeatable: field.repeatable,
-                    copyable: field.copyable,
-                    copy_policy: field.copy_policy.wire_name().to_owned(),
-                    reveal_policy: field.reveal_policy.wire_name().to_owned(),
-                    sort_order: field.sort_order,
-                    validation: field.validation.constraints(),
-                })
-                .collect(),
-        })
-    }
-
-    /// Side-effect-free validation of a create draft. All findings are
-    /// aggregated and sanitized; nothing is decrypted or persisted.
+    /// Side-effect-free validation of a create draft composed of inline
+    /// fields. All findings are aggregated and sanitized; nothing is
+    /// decrypted or persisted.
     #[allow(clippy::too_many_lines)] // One cohesive aggregation pass keeps finding coverage explicit.
-    pub(crate) fn validate_template_draft(
+    pub(crate) fn validate_draft(
         &self,
-        request: TemplateDraftRequest,
+        request: CredentialDraftRequest,
     ) -> CredentialDraftValidation {
         const DRAFT_TIMESTAMP: &str = "1970-01-01T00:00:00.000Z";
         let mut issues = Vec::new();
@@ -1608,95 +1523,21 @@ impl CredentialService {
                 message,
             });
         }
-        let Some(template) = builtin_template(&request.template_id) else {
-            issues.push(CredentialValidationIssue {
-                field: "templateId".to_owned(),
-                code: "TEMPLATE_NOT_FOUND",
-                message: "the template is not a registered built-in template".to_owned(),
-            });
-            return CredentialDraftValidation {
-                template_id: request.template_id,
-                valid: false,
-                issues,
-            };
-        };
-        if template.id == "custom" && request.custom_fields.is_empty() {
+        if request.custom_fields.is_empty() {
             issues.push(CredentialValidationIssue {
                 field: "customFields".to_owned(),
                 code: "REQUIRED_FIELD_MISSING",
-                message: "custom credentials require at least one inline custom field".to_owned(),
+                message: "a credential requires at least one field".to_owned(),
             });
         }
-        if template.fields.len() + request.custom_fields.len() > MAX_CREDENTIAL_FIELDS {
+        if request.custom_fields.len() > MAX_CREDENTIAL_FIELDS {
             issues.push(CredentialValidationIssue {
                 field: "customFields".to_owned(),
                 code: "INVALID_FIELD_DEFINITION",
                 message: "credential exceeds the active field count bound".to_owned(),
             });
         }
-        if !request.custom_fields.is_empty() && !template.custom_fields_allowed {
-            issues.push(CredentialValidationIssue {
-                field: "customFields".to_owned(),
-                code: "CUSTOM_FIELDS_NOT_ALLOWED",
-                message: "this template does not allow custom fields".to_owned(),
-            });
-        }
-        let group = instantiate_template_group(template, "vault.draft", DRAFT_TIMESTAMP);
         let mut seen_keys = std::collections::BTreeSet::new();
-        for value in request.values {
-            if validate_field_key(&value.key).is_err() {
-                issues.push(CredentialValidationIssue {
-                    field: value.key.clone(),
-                    code: "INVALID_FIELD_KEY",
-                    message: "the field key is malformed".to_owned(),
-                });
-                continue;
-            }
-            if !seen_keys.insert(value.key.clone()) {
-                issues.push(CredentialValidationIssue {
-                    field: value.key.clone(),
-                    code: "DUPLICATE_FIELD_KEY",
-                    message: "the field key is supplied more than once".to_owned(),
-                });
-                continue;
-            }
-            let Some(definition) = group
-                .template
-                .fields
-                .iter()
-                .find(|field| field.stable_key == value.key)
-            else {
-                issues.push(CredentialValidationIssue {
-                    field: value.key.clone(),
-                    code: "UNKNOWN_TEMPLATE_FIELD",
-                    message: "the template does not declare this field key".to_owned(),
-                });
-                continue;
-            };
-            if let Err(error) =
-                present_value_from_input(definition, value.value, self.crypto.as_ref())
-            {
-                issues.push(CredentialValidationIssue {
-                    field: value.key.clone(),
-                    code: "INVALID_VALUE",
-                    message: sanitized_issue_message(&error),
-                });
-            }
-        }
-        for field in &group.template.fields {
-            if field.required
-                && !seen_keys.contains(&field.stable_key)
-                && !issues
-                    .iter()
-                    .any(|issue| issue.field == field.stable_key && issue.code == "INVALID_VALUE")
-            {
-                issues.push(CredentialValidationIssue {
-                    field: field.stable_key.clone(),
-                    code: "REQUIRED_FIELD_MISSING",
-                    message: "a required template field has no value".to_owned(),
-                });
-            }
-        }
         for field in request.custom_fields {
             if validate_field_key(&field.key).is_err() {
                 issues.push(CredentialValidationIssue {
@@ -1706,17 +1547,11 @@ impl CredentialService {
                 });
                 continue;
             }
-            if group
-                .template
-                .fields
-                .iter()
-                .any(|template_field| template_field.stable_key == field.key)
-                || !seen_keys.insert(field.key.clone())
-            {
+            if !seen_keys.insert(field.key.clone()) {
                 issues.push(CredentialValidationIssue {
                     field: field.key.clone(),
                     code: "DUPLICATE_FIELD_KEY",
-                    message: "the field key conflicts with another field".to_owned(),
+                    message: "the field key is supplied more than once".to_owned(),
                 });
                 continue;
             }
@@ -1751,31 +1586,10 @@ impl CredentialService {
             }
         }
         CredentialDraftValidation {
-            template_id: request.template_id,
             valid: issues.is_empty(),
             issues,
         }
     }
-
-    /// User-defined reusable templates are not persistence-supported in this
-    /// milestone. This fails closed as a typed unsupported error.
-    #[allow(clippy::unused_self)] // Service-method shape keeps the interface contract uniform.
-    pub(crate) fn create_template(&self) -> Result<(), CredentialError> {
-        Err(CredentialError::UnsupportedTemplatePersistence)
-    }
-
-    /// Built-in templates are immutable.
-    #[allow(clippy::unused_self)] // Service-method shape keeps the interface contract uniform.
-    pub(crate) fn update_template(&self) -> Result<(), CredentialError> {
-        Err(CredentialError::UnsupportedTemplatePersistence)
-    }
-
-    /// Built-in templates cannot be removed.
-    #[allow(clippy::unused_self)] // Service-method shape keeps the interface contract uniform.
-    pub(crate) fn remove_template(&self) -> Result<(), CredentialError> {
-        Err(CredentialError::UnsupportedTemplatePersistence)
-    }
-
     fn custom_definition(
         input: &CustomFieldInput,
         crypto: &dyn CryptoPrimitives,
@@ -1890,7 +1704,7 @@ impl CredentialService {
         details.tags = names;
     }
 
-    /// Creates one credential item and any internally managed template group.
+    /// Creates one credential item composed of inline fields.
     #[allow(clippy::too_many_lines)] // Creation validates and materializes one cohesive legacy item transactionally.
     pub(crate) fn create_credential(
         &self,
@@ -1910,18 +1724,10 @@ impl CredentialService {
         {
             return Err(invalid("rotation interval is outside bounds"));
         }
-        let Some(template) = builtin_template(&request.template_id) else {
-            return Err(CredentialError::NotFound);
-        };
-        if template.id == "custom" && request.custom_fields.is_empty() {
-            return Err(invalid(
-                "custom credentials require at least one inline custom field",
-            ));
+        if request.custom_fields.is_empty() {
+            return Err(invalid("a credential requires at least one inline field"));
         }
-        if !template.custom_fields_allowed && !request.custom_fields.is_empty() {
-            return Err(invalid("this template does not allow custom fields"));
-        }
-        if template.fields.len() + request.custom_fields.len() > MAX_CREDENTIAL_FIELDS {
+        if request.custom_fields.len() > MAX_CREDENTIAL_FIELDS {
             return Err(invalid("credential exceeds the active field count bound"));
         }
         let item_id = fresh_uuid(self.crypto.as_ref(), "item_")?;
@@ -1933,69 +1739,18 @@ impl CredentialService {
                 if !payload
                     .groups
                     .iter()
-                    .any(|group| group.id == template.legacy_group_id())
+                    .any(|group| group.id == CUSTOM_GROUP_ID)
                 {
-                    payload.groups.push(instantiate_template_group(
-                        template,
-                        &payload.vault_id,
-                        timestamp,
-                    ));
+                    payload
+                        .groups
+                        .push(custom_group(&payload.vault_id, timestamp));
                 }
-                let group_index = payload
-                    .groups
-                    .iter()
-                    .position(|group| group.id == template.legacy_group_id())
-                    .ok_or(CredentialError::Internal)?;
-                let mut item_template_values = Vec::new();
-                let mut supplied_keys = std::collections::BTreeSet::new();
-                for supplied in &request.template_values {
-                    validate_field_key(&supplied.key)?;
-                    if !supplied_keys.insert(supplied.key.clone()) {
-                        return Err(CredentialError::DuplicateFieldKey);
-                    }
-                }
-                let mut value_inputs = request.template_values;
-                for definition in template.fields {
-                    let position = value_inputs
-                        .iter()
-                        .position(|input| input.key == definition.key);
-                    let input = position.map(|position| value_inputs.remove(position));
-                    let value = if let Some(input) = input {
-                        present_value_from_input(
-                            &group_definition(&payload.groups[group_index], definition.key)?,
-                            input.value,
-                            crypto,
-                        )?
-                    } else if definition.required {
-                        return Err(invalid("required template field is missing"));
-                    } else {
-                        missing_field_value()
-                    };
-                    item_template_values.push(LegacyStoredFieldValue {
-                        field_id: template.legacy_field_id(definition.key),
-                        stable_key: definition.key.to_owned(),
-                        value,
-                        updated_at: timestamp.to_owned(),
-                    });
-                }
-                if !value_inputs.is_empty() {
-                    return Err(invalid(
-                        "template value key is not defined by the selected template",
-                    ));
-                }
-
                 let mut custom_definitions = Vec::new();
                 let mut custom_values = Vec::new();
-                let mut custom_keys = template
-                    .fields
-                    .iter()
-                    .map(|field| field.key.to_owned())
-                    .collect::<std::collections::BTreeSet<_>>();
+                let mut custom_keys = std::collections::BTreeSet::new();
                 let mut custom_inputs = request.custom_fields;
                 for (index, input) in custom_inputs.drain(..).enumerate() {
-                    if custom_keys.contains(input.key.as_str())
-                        || !custom_keys.insert(input.key.clone())
-                    {
+                    if !custom_keys.insert(input.key.clone()) {
                         return Err(CredentialError::DuplicateFieldKey);
                     }
                     let mut definition = Self::custom_definition(&input, crypto, timestamp)?;
@@ -2029,16 +1784,16 @@ impl CredentialService {
                     version: 1,
                     id: item_id.clone(),
                     vault_id: payload.vault_id.clone(),
-                    group_id: template.legacy_group_id(),
+                    group_id: CUSTOM_GROUP_ID.to_owned(),
                     folder_id,
                     tag_ids,
-                    template_id: template.legacy_template_id(),
+                    template_id: CUSTOM_TEMPLATE_ID.to_owned(),
                     title: request.name.clone(),
                     slug: None,
                     aliases: vec![],
                     subtitle: request.description.clone(),
-                    template_version: template.schema_version,
-                    template_values: item_template_values,
+                    template_version: 1,
+                    template_values: vec![],
                     item_fields: custom_definitions,
                     item_values: custom_values,
                     archived_field_values: vec![],
@@ -2162,16 +1917,6 @@ impl CredentialService {
                 if !request.include_removed && item.deleted_at.is_some() {
                     continue;
                 }
-                if let Some(template) = &request.template_id {
-                    let wanted = if template.starts_with("template.") {
-                        template.clone()
-                    } else {
-                        format!("template.{template}")
-                    };
-                    if item.template_id != wanted {
-                        continue;
-                    }
-                }
                 if let Some(folder_ids) = &folder_ids
                     && !item.folder_id.as_deref().is_some_and(|folder| {
                         folder_ids.iter().any(|candidate| candidate == folder)
@@ -2221,7 +1966,6 @@ impl CredentialService {
                 CredentialSort::Name => rows.sort_by(|a, b| a.name.cmp(&b.name)),
                 CredentialSort::CreatedAt => rows.sort_by(|a, b| a.created_at.cmp(&b.created_at)),
                 CredentialSort::UpdatedAt => rows.sort_by(|a, b| a.updated_at.cmp(&b.updated_at)),
-                CredentialSort::Template => rows.sort_by(|a, b| a.template_id.cmp(&b.template_id)),
             }
             if request.direction == SortDirection::Descending {
                 rows.reverse();
@@ -2521,14 +2265,6 @@ impl CredentialService {
                     return Err(CredentialError::Conflict);
                 }
                 let group = Self::group_for_item(payload, &item)?.clone();
-                if let Some(template) = item
-                    .template_id
-                    .strip_prefix("template.")
-                    .and_then(builtin_template)
-                    && !template.custom_fields_allowed
-                {
-                    return Err(invalid("this template does not allow custom fields"));
-                }
                 if group.template.fields.len() + item.item_fields.len() >= MAX_CREDENTIAL_FIELDS {
                     return Err(invalid("credential exceeds the active field count bound"));
                 }
@@ -2961,19 +2697,6 @@ fn summary(details: &CredentialDetails) -> CredentialSummary {
         deleted_at: details.deleted_at.clone(),
         expires_at: details.expires_at.clone(),
     }
-}
-
-fn group_definition(
-    group: &crate::modules::credential::legacy::LegacyGroup,
-    key: &str,
-) -> Result<LegacyFieldDefinition, CredentialError> {
-    group
-        .template
-        .fields
-        .iter()
-        .find(|field| field.stable_key == key)
-        .cloned()
-        .ok_or(CredentialError::NotFound)
 }
 
 fn find_field<'a>(

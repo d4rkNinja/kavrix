@@ -17,8 +17,9 @@ use crate::infrastructure::filesystem::LocalProtectedFileSystem;
 use crate::infrastructure::storage::LocalDatabaseStoreFactory;
 use crate::modules::activity::UsageService;
 use crate::modules::credential::domain::FieldValueInput;
+use crate::modules::credential::domain::{CredentialFieldType, ValidationConstraints};
 use crate::modules::credential::service::{
-    CreateCredentialRequest, CredentialService, TemplateValueInput, UnlockRequest,
+    CreateCredentialRequest, CredentialService, CustomFieldInput, UnlockRequest,
 };
 use crate::modules::environment::EnvironmentService;
 use crate::modules::execution::ExecutionService;
@@ -159,20 +160,25 @@ impl ProbeFixture {
             service
                 .create_credential(CreateCredentialRequest {
                     vault_id: None,
-                    template_id: "generic-secret".into(),
                     name: "ipc-probe-credential".into(),
                     description: None,
                     folder: None,
                     tags: vec![],
                     expires_at: None,
                     rotation_interval_days: None,
-                    template_values: vec![TemplateValueInput {
+                    custom_fields: vec![CustomFieldInput {
                         key: "value".into(),
-                        value: FieldValueInput::Secret(SecretString::new(
+                        label: "Value".into(),
+                        description: None,
+                        field_type: CredentialFieldType::Secret,
+                        required: true,
+                        repeatable: false,
+                        sensitive: Some(true),
+                        validation: ValidationConstraints::default(),
+                        value: Some(FieldValueInput::Secret(SecretString::new(
                             CREDENTIAL_SECRET.to_owned(),
-                        )),
+                        ))),
                     }],
-                    custom_fields: vec![],
                 })
                 .expect("create probe credential")
         });
