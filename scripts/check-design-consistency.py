@@ -174,14 +174,13 @@ RAW_COLOR_RE = re.compile(
 # token in feature code means a token change silently misses that screen.
 PAGE_INSET_RE = re.compile(r"px-\(--spacing-page-x\)|mx-\(--spacing-page-x\)")
 # Data-driven color values are not theme literals: user-chosen tag colors
-# (operations.ts palette, tag-color.ts parsing, the manager's label map),
-# the atmosphere's Carbon mirror, and the project-icon color input's
-# placeholder. Everything else must derive through index.css tokens.
+# (operations.ts palette, tag-color.ts parsing, the manager's label map)
+# and the project-icon color input's placeholder. Everything else must
+# derive through index.css tokens.
 RAW_COLOR_EXEMPT_PREFIXES = (
     "features/organization/operations.ts",
     "features/organization/tag-color.ts",
     "features/organization/components/TagManagerDialog.tsx",
-    "features/workspace/mode-switch-atmosphere.tsx",
 )
 RAW_COLOR_EXEMPT_LINES = ('placeholder="#2563eb"',)
 # Vendored chat-era primitives with no production consumer carry upstream

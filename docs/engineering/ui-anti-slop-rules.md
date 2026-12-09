@@ -146,9 +146,9 @@ characters.
   utilities, banned motion/decoration utilities, arbitrary pixel type sizes,
   and literal TUI colors outside the theme (AS-001..AS-020).
 - AS-021..AS-041 are structural rules verified in review against this
-  document and `docs/engineering/ui-review-checklist.md`. Dashboard and
-  workspace-transition changes are reviewed against AS-029..AS-041 in
-  addition to the general rules.
+  document and `docs/engineering/ui-review-checklist.md`. Dashboard
+  changes and the workspace mode-switch fade (`mode-switch.tsx`) are
+  reviewed against AS-029..AS-041 in addition to the general rules.
 - Frontend lint/typecheck/tests and Rust clippy/tests remain mandatory gates.
 - A violation is either fixed or recorded as a documented limitation with
   the owning feature ID; it is never silently waived.

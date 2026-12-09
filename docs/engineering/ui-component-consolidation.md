@@ -143,10 +143,11 @@ surface under decision 2; do not import it for new work.
   token-colored thumb, transparent track, no arrow buttons) for WebView2 and
   provides the Firefox `scrollbar-color` fallback; the Base UI `ScrollArea`
   thumb now uses the same muted-foreground treatment.
-- **Workspace mode swap:** Credentials/Projects switches run through the
-  View Transitions API (`lib/with-view-transition.ts`) with a 200ms
-  directional slide and fade of the whole workspace panel; reduced motion
-  and browsers without the API switch instantly.
+- **Workspace mode swap (superseded, see sixth pass):** Credentials/Projects
+  switches once ran through the View Transitions API with a directional
+  slide. That mechanism, the staged overlay, and the dot-matrix atmosphere
+  were removed together; the switch is now an immediate commit plus one
+  short panel fade (`features/workspace/mode-switch.tsx`).
 
 ## Fourth pass (2026-12-06): dashboards
 
@@ -179,15 +180,13 @@ Shared dashboard inventory (implemented):
 - `format.ts` - `formatCount`, `formatDay`, `formatDuration`,
   `formatTimestamp`, `percentChange` (null when there is no comparison).
 
-Transition components (implemented in
-`features/workspace/workspace-transition.tsx`):
+Transition components (historical; superseded by the sixth pass below):
 
-- `WorkspaceTransitionOverlay` - decorative, `aria-hidden`, no text or DOM
-  copy; stages disengagement, scan, reconstruction, complete.
-- `WorkspaceTransitionControl` - Cinematic / Minimal / Off preference.
-- `useWorkspaceTransition`, `useWorkspaceTransitionPreference`, and
-  `usePrefersReducedMotion` - choreography, local preference, and live OS
-  reduced-motion watching.
+- `WorkspaceTransitionOverlay` was a decorative, `aria-hidden` staged wipe
+  (disengagement, scan, reconstruction, complete). Removed.
+- `WorkspaceTransitionControl` and `useWorkspaceTransition` choreographed
+  the commit behind timers. Removed: every switch now commits immediately,
+  so there is no preference to choreograph and no timer to clear.
 
 TUI (implemented in `src/presentation/tui/`):
 
@@ -291,14 +290,12 @@ second animation library. The scan is CSS-only and reduced-motion aware.
   own full-width row, and the workspace transition preference control was
   retired: Appearance → Motion and the OS reduced-motion preference are the
   single motion authority. Collapsed navigation audits at 0 axe violations.
-- **Mode-switch atmosphere:** `components/gradient-ascii/` now contains a
-  lightweight SVG implementation retained behind the historical module name.
-  `features/workspace/mode-switch-atmosphere.tsx` mounts it full-window only
-  during a Credentials/Projects switch plus a short linger. It is lazy-loaded,
-  pointer-transparent, `aria-hidden`, auto-unmounts, and renders nothing under
-  reduced motion or motion off. It is strictly monochrome, uses live semantic
-  tokens without page-local hex fallbacks, and has no canvas, WebGL context,
-  animation loop, glow, or grain. No security action depends on it.
+- **Mode-switch atmosphere (removed in the sixth pass):** the full-window
+  dot-matrix overlay that mounted during a Credentials/Projects switch was
+  decorative only and made the most frequent navigation in the app feel
+  heavy. It, its SVG component, and its linger timer were deleted along
+  with the staged wipe/scanline overlay and the directional View
+  Transition slide. No security action depended on any of them.
 - **Command palette:** the shell exposes a real Ctrl/Cmd+K palette for actual
   navigation, project creation, and vault locking. `CommandDialog` now owns
   the required `cmdk` context internally; palette entries are not decorative.
@@ -339,6 +336,23 @@ second animation library. The scan is CSS-only and reduced-motion aware.
   four recorded values are genuinely parallel. The horizontal review rows in
   execution confirmation and onboarding review intentionally remain compact
   confirmation rows rather than technical metadata.
+
+## Sixth pass: mode-switch animation redo
+
+- **One mechanism, immediate commit:** every Credentials/Projects switch
+  commits at once (`use-vault-mode.ts` is plain state again). The staged
+  wipe/scanline overlay, the full-window dot-matrix atmosphere, and the
+  directional View Transitions slide were all removed; they stacked four
+  animations on the most frequent navigation in the app and hid the commit
+  behind timers.
+- **The fresh animation:** pointer switches play a single 150ms opacity
+  fade on the incoming panel (`ModeSwitchPanel` in
+  `features/workspace/mode-switch.tsx`, keyed by mode in `App.tsx`, tokens
+  `--motion-fast`/`--ease-enter`). A second switch mid-fade remounts and
+  replays cleanly; nothing can be dropped or stuck.
+- **Keyboard gets no animation:** arrow/Home/End switches skip the fade so
+  focus and content land together. Reduced/off motion removes the fade via
+  the `data-motion` kill rules and the OS reduced-motion media query.
 - **Empty and loading states:** credential details, secure-note detail and
   hidden content, template selection/filtered-empty, storage profile/vault
   empty states, and template preview selection use `Empty`. Template

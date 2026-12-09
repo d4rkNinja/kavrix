@@ -22,7 +22,9 @@ const SEGMENTS = [
  *
  * Credentials and Projects are different workspaces over the same vault
  * session, so this is a full-width segmented control, not a table filter.
- * It is a real tablist and renders no counts it cannot verify.
+ * It is a real tablist and renders no counts it cannot verify. Every path
+ * commits immediately; pointer switches play the panel fade, keyboard
+ * switches do not animate at all (see `requestMode` callers in App.tsx).
  */
 export function ModeSwitcher({
   mode,
@@ -31,7 +33,7 @@ export function ModeSwitcher({
   mode: VaultMode
   /**
    * Returns true when the mode switched immediately. The second argument
-   * marks keyboard-initiated requests, which commit without choreography.
+   * marks keyboard-initiated requests, which skip the panel fade.
    */
   onRequestMode: (next: VaultMode, initiatedByKeyboard?: boolean) => boolean
 }) {

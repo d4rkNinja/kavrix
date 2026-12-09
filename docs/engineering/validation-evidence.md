@@ -409,8 +409,10 @@ Host: Windows 10.0.26300 development machine. Branch `main-rust`, uncommitted wo
 - Desktop dashboard source exists under
   `desktop/frontend/src/features/dashboard/` with typed contracts mirroring the
   Rust serialization. Both dashboards (Credentials, Projects) are wired as
-  their mode's landing destination, and the workspace transition preference
-  lives in `features/workspace/workspace-transition.tsx`.
+  their mode's landing destination. The former staged workspace transition
+  (`workspace-transition.tsx`) was later removed: mode switches commit
+  immediately and pointer switches play one short panel fade
+  (`features/workspace/mode-switch.tsx`).
 - TUI dashboard and terminal transition: **not present in this tree**. The TUI
   provides the usage view (executions, events, active tab, aggregate
   statistics) and project screens, but no analytics dashboard and no

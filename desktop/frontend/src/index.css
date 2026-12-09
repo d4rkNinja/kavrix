@@ -479,19 +479,6 @@
     height: var(--matrix-dot);
     width: var(--matrix-dot);
 }
-@utility gradient-ascii-container {
-    position: relative;
-    overflow: hidden;
-    width: 100%;
-    height: 100%;
-}
-@utility gradient-ascii-canvas {
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-}
 @utility outcome-segment {
     width: var(--share);
 }
@@ -623,112 +610,28 @@
 }
 
 /*
- * Full-screen Credentials/Projects swap. On a committed mode change the
- * browser snapshots the workspace panel, so the outgoing workspace leaves
- * quickly while the incoming one settles in behind it; the tab bar stays put.
- * The direction attribute is set by withViewTransition for the swap's
- * duration. Only the panel animates: crossfading the root would double-expose
- * the sidebar and tab bar along with it.
+ * Credentials/Projects workspace switch: one short opacity fade on the
+ * incoming panel (see mode-switch.tsx). No slide, no staging, no overlay —
+ * the commit lands immediately and the fade only explains the swap.
+ * Reduced/off motion kills it through the data-motion rules below; the
+ * media query here covers the OS preference on its own.
  */
-.vault-mode-panel {
-  view-transition-name: vault-mode-panel;
+.mode-switch-enter {
+  animation: mode-switch-enter var(--motion-fast) var(--ease-enter) both;
 }
 
-/* The snapshots slide, so keep them inside the panel instead of over the chrome. */
-::view-transition-group(vault-mode-panel) {
-  overflow: clip;
-}
-
-/* The chrome is identical in both snapshots; a short root crossfade keeps the
- * tab selection from freezing for the duration of the panel animation. */
-::view-transition-old(root) {
-  animation-duration: 120ms;
-}
-
-::view-transition-new(root) {
-  animation-duration: 160ms;
-}
-
-::view-transition-old(vault-mode-panel) {
-  animation: vault-mode-out-left 160ms cubic-bezier(0.4, 0, 1, 1) both;
-}
-
-::view-transition-new(vault-mode-panel) {
-  animation: vault-mode-in-right var(--motion-normal) var(--ease-enter) 40ms both;
-}
-
-:root[data-view-transition-direction="back"]::view-transition-old(vault-mode-panel) {
-  animation-name: vault-mode-out-right;
-}
-
-:root[data-view-transition-direction="back"]::view-transition-new(vault-mode-panel) {
-  animation-name: vault-mode-in-left;
-}
-
-@keyframes vault-mode-out-left {
-  to {
-    opacity: 0;
-    transform: translateX(-2.5rem);
-  }
-}
-
-@keyframes vault-mode-in-right {
+@keyframes mode-switch-enter {
   from {
     opacity: 0;
-    transform: translateX(2.5rem);
   }
-}
-
-@keyframes vault-mode-out-right {
   to {
-    opacity: 0;
-    transform: translateX(2.5rem);
-  }
-}
-
-@keyframes vault-mode-in-left {
-  from {
-    opacity: 0;
-    transform: translateX(-2.5rem);
+    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(vault-mode-panel),
-  ::view-transition-new(vault-mode-panel) {
+  .mode-switch-enter {
     animation: none;
-  }
-}
-
-/* Lightweight workspace atmosphere: a static SVG dot field plus one bounded
-   hairline scan. It exists only while the transition component is mounted. */
-.matrix-atmosphere-scan {
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  width: 1px;
-  background: var(--foreground);
-  opacity: 0.32;
-  transform: translateX(-1rem);
-  animation: matrix-atmosphere-scan 460ms cubic-bezier(0.4, 0, 0.2, 1) both;
-}
-
-@keyframes matrix-atmosphere-scan {
-  to {
-    transform: translateX(calc(100vw + 1rem));
-  }
-}
-
-:root[data-motion="off"] .matrix-atmosphere-scan,
-:root[data-motion="reduced"] .matrix-atmosphere-scan {
-  animation: none;
-  opacity: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .matrix-atmosphere-scan {
-    animation: none;
-    opacity: 0;
   }
 }
 
@@ -779,98 +682,5 @@
   }
 }
 
-/*
- * Workspace transition: a short, controlled digital scan.
- *
- * The overlay is a single quiet wipe and one hairline scanline, never a grid,
- * glow, text, DOM copy, or captured pixels. The full pass is under 400 ms and
- * the commit runs independently of animation (see workspace-transition.tsx).
- */
-.kavrix-transition {
-  background: color-mix(in oklab, var(--background) 88%, transparent);
-}
-
-.kavrix-transition[data-stage="scan"],
-.kavrix-transition[data-stage="reconstruction"] {
-  background: var(--background);
-}
-
-.kavrix-transition-wipe {
-  background: var(--background);
-  opacity: 0;
-  transform: translateX(-100%);
-}
-
-.kavrix-transition[data-stage="scan"] .kavrix-transition-wipe {
-  opacity: 1;
-  animation: kavrix-wipe-in 120ms ease-out forwards;
-}
-
-.kavrix-transition[data-stage="reconstruction"] .kavrix-transition-wipe {
-  opacity: 1;
-  transform: translateX(0);
-  animation: kavrix-wipe-out var(--motion-exit) var(--ease-exit) forwards;
-}
-
-.kavrix-transition-scanline {
-  top: 0;
-  height: 1px;
-  background: var(--foreground);
-  opacity: 0;
-  animation: kavrix-scanline 220ms linear forwards;
-}
-
-@keyframes kavrix-scanline {
-  from {
-    transform: translateY(0);
-    opacity: 0;
-  }
-  15% {
-    opacity: 0.35;
-  }
-  to {
-    transform: translateY(70vh);
-    opacity: 0;
-  }
-}
-
-@keyframes kavrix-wipe-in {
-  to {
-    transform: translateX(0);
-  }
-}
-
-@keyframes kavrix-wipe-out {
-  to {
-    transform: translateX(100%);
-  }
-}
-
-/* Content stays still; only the outgoing/incoming panels crossfade. */
-[data-workspace-stage="disengagement"] {
-  opacity: 0.55;
-  transition: opacity 80ms ease;
-}
-
-[data-workspace-stage="scan"] {
-  opacity: 0;
-}
-
-[data-workspace-stage="reconstruction"] > * {
-  animation: kavrix-reconstruct var(--motion-exit) var(--ease-enter) both;
-}
-
-@keyframes kavrix-reconstruct {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .kavrix-transition {
-    display: none;
-  }
-}
+/* The staged wipe/scanline overlay is gone: the workspace switch is a
+   single immediate commit plus the panel fade above (mode-switch.tsx). */

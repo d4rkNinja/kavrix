@@ -67,19 +67,14 @@ import { ExecutionDetailSheet } from "@/features/projects/components/ExecutionDe
 import { ModeSwitcher } from "@/features/workspace/ModeSwitcher"
 import { ProjectNavigation, type ProjectsDestination } from "@/features/workspace/ProjectNavigation"
 import { VaultSelector } from "@/features/workspace/VaultSelector"
-import {
-  WorkspaceTransitionOverlay,
-  useWorkspaceTransition,
-  workspaceTransitionPreference,
-} from "@/features/workspace/workspace-transition"
 import { useProjectInventory } from "@/features/workspace/use-project-inventory"
 import { useVaultMode, type VaultMode } from "@/features/workspace/use-vault-mode"
-import { ModeSwitchAtmosphere } from "@/features/workspace/mode-switch-atmosphere"
+import { ModeSwitchPanel } from "@/features/workspace/mode-switch"
 import {
   WorkspaceCommandPalette,
   type WorkspaceCommand,
 } from "@/features/workspace/WorkspaceCommandPalette"
-import { useAppearance } from "@/features/appearance/context"
+
 
 // Mutually exclusive startup and workspace screens are split out of the shell
 // bundle. Only the phase the user can actually enter is downloaded.
@@ -426,13 +421,9 @@ function UnlockedWorkspace({
   const [pendingProject, setPendingProject] = useState<{ name: string; usage: boolean } | null>(null)
   const [selectedExecutionId, setSelectedExecutionId] = useState<string | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
-  // Appearance → Motion and the OS reduced-motion preference are the single
-  // motion authority: full uses the cinematic pass, reduced uses the short
-  // scan only, and off commits immediately.
-  const { config: appearance, osReducedMotion } = useAppearance()
-  const transition = useWorkspaceTransition(
-    workspaceTransitionPreference(appearance.motion, osReducedMotion),
-  )
+  // Keyboard switches skip the panel fade so focus and content land together.
+  // Pointer switches play it; reduced/off motion removes it in CSS.
+  const [animateNextSwitch, setAnimateNextSwitch] = useState(true)
   // Set when Usage navigates into a project: keeps the project-selection
   // effect from falling back to the first project before the inventory loads.
   const requestedProject = useRef<string | null>(null)
@@ -491,16 +482,14 @@ function UnlockedWorkspace({
   function selectMode(next: VaultMode, initiatedByKeyboard = false) {
     if (next === mode) return true
     if (dirty) {
-      requestMode(next, true, false)
+      requestMode(next, true)
       return false
     }
-    // The mode swap is the transition's midpoint. The overlay finishes on its
-    // own timers, independently of any dashboard data still loading.
-    // Keyboard switches commit immediately without choreography or the
-    // view transition, so focus and selection never diverge.
-    transition.run(() => requestMode(next, false, !initiatedByKeyboard), {
-      keyboard: initiatedByKeyboard,
-    })
+    // The commit is immediate on every path. Pointer switches fade the
+    // incoming panel; keyboard switches skip the fade so focus and content
+    // land together (see mode-switch.tsx).
+    setAnimateNextSwitch(!initiatedByKeyboard)
+    requestMode(next, false)
     return true
   }
 
@@ -532,12 +521,11 @@ function UnlockedWorkspace({
       setPendingProject({ name: projectName, usage: true })
       return
     }
-    transition.run(() => {
-      requestMode("projects", false)
-      setSelectedProject(projectName)
-      setProjectsDestination("workspace")
-      setManagement("usage", "projects")
-    })
+    setAnimateNextSwitch(true)
+    requestMode("projects", false)
+    setSelectedProject(projectName)
+    setProjectsDestination("workspace")
+    setManagement("usage", "projects")
     if (isMobile) setOpenMobile(false)
   }
 
@@ -731,16 +719,11 @@ function UnlockedWorkspace({
           <div
             id="vault-workspace-panel"
             className="flex min-h-0 flex-1 flex-col"
-            data-workspace-stage={transition.stage ?? undefined}
           >
             <Suspense fallback={<WorkspaceFallback />}>
-              <ViewTransition
-                key={
-                  management ??
-                  (mode === "credentials"
-                    ? `credentials-${credentialSection}`
-                    : `projects-${projectsDestination}-${selectedProject}`)
-                }
+              <ModeSwitchPanel
+                key={mode}
+                animated={animateNextSwitch}
                 className="flex min-h-0 flex-1 flex-col"
               >
                 {management === "usage" ? (
@@ -825,11 +808,9 @@ function UnlockedWorkspace({
                     }}
                   />
                 )}
-              </ViewTransition>
+              </ModeSwitchPanel>
             </Suspense>
           </div>
-          <WorkspaceTransitionOverlay stage={transition.stage} />
-          <ModeSwitchAtmosphere active={transition.stage !== null} />
         </div>
       </SidebarInset>
 
@@ -873,15 +854,14 @@ function UnlockedWorkspace({
             <AlertDialogCancel>Stay here</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                transition.run(() => {
-                  confirmSwitch()
-                  if (pendingProject) {
-                    setSelectedProject(pendingProject.name)
-                    setProjectsDestination("workspace")
-                    if (pendingProject.usage) setManagement("usage", "projects")
-                  }
-                  setPendingProject(null)
-                })
+                setAnimateNextSwitch(true)
+                confirmSwitch()
+                if (pendingProject) {
+                  setSelectedProject(pendingProject.name)
+                  setProjectsDestination("workspace")
+                  if (pendingProject.usage) setManagement("usage", "projects")
+                }
+                setPendingProject(null)
               }}
             >
               Discard and switch

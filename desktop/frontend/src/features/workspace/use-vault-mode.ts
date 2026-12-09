@@ -1,7 +1,4 @@
 import { useCallback, useState } from "react"
-import { flushSync } from "react-dom"
-
-import { withViewTransition } from "@/lib/with-view-transition"
 
 export type VaultMode = "credentials" | "projects"
 
@@ -11,36 +8,27 @@ export type VaultMode = "credentials" | "projects"
  * Switching never changes the unlocked profile or vault: it only chooses which
  * workspace panel is mounted. When the current panel reports unsaved changes,
  * the switch is parked in `pendingMode` until the user confirms discarding.
- * Pointer-initiated switches commit through the View Transitions API so the
- * whole workspace swaps as one directional animation. Keyboard-initiated
- * switches commit immediately: the user is already operating at input speed,
- * and focus must never land on a tab whose panel has not committed yet.
+ * Every switch commits immediately; the incoming panel's short fade lives in
+ * the remounted panel wrapper (see `mode-switch.tsx`), never in this hook,
+ * so state can never wait on choreography.
  */
 export function useVaultMode(initial: VaultMode = "credentials") {
   const [mode, setMode] = useState<VaultMode>(initial)
   const [pendingMode, setPendingMode] = useState<VaultMode | null>(null)
 
-  const commitMode = useCallback((next: VaultMode, animated = true) => {
-    const apply = () =>
-      flushSync(() => {
-        setMode(next)
-        setPendingMode(null)
-      })
-    if (animated) {
-      withViewTransition(apply, next === "projects" ? "forward" : "back")
-    } else {
-      apply()
-    }
+  const commitMode = useCallback((next: VaultMode) => {
+    setMode(next)
+    setPendingMode(null)
   }, [])
 
   const requestMode = useCallback(
-    (next: VaultMode, dirty: boolean, animated = true): boolean => {
+    (next: VaultMode, dirty: boolean): boolean => {
       if (next === mode) return true
       if (dirty) {
         setPendingMode(next)
         return false
       }
-      commitMode(next, animated)
+      commitMode(next)
       return true
     },
     [commitMode, mode],
