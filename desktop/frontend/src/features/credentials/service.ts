@@ -306,7 +306,14 @@ function parseAccessStatus(
   const record = requireRecord(value, operation)
   requireAllowedKeys(
     record,
-    ["locked", "profileId", "databaseId", "vaultId"],
+    [
+      "locked",
+      "profileId",
+      "databaseId",
+      "vaultId",
+      "storageKind",
+      "storageLocation",
+    ],
     operation,
   )
   return {
@@ -320,6 +327,12 @@ function parseAccessStatus(
     ...(optionalString(record, "vaultId", operation, 128) === undefined
       ? {}
       : { vaultId: optionalString(record, "vaultId", operation, 128) }),
+    ...(optionalString(record, "storageKind", operation, 128) === undefined
+      ? {}
+      : { storageKind: optionalString(record, "storageKind", operation, 128) }),
+    ...(optionalString(record, "storageLocation", operation, 4096) === undefined
+      ? {}
+      : { storageLocation: optionalString(record, "storageLocation", operation, 4096) }),
   }
 }
 

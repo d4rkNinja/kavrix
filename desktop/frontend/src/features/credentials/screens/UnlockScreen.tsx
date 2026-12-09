@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { ChevronDown } from "lucide-react"
+import { ChevronDown, Eye, EyeOff } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -9,6 +9,12 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { LockMatrix } from "@/components/matrix/matrix"
@@ -19,21 +25,40 @@ import { CredentialServiceError, type CredentialService } from "../service"
 export function UnlockScreen({
   service,
   vaultId,
+  storageKind,
+  storageLocation,
   onUnlocked,
   onForgotPassphrase,
+  onStartOver,
 }: {
   service: CredentialService
   /** Vault selected for this unlock; credential operations stay scoped to it. */
   vaultId?: string
+  /** "local" | "mongodb" for the stored profile this unlock targets. */
+  storageKind?: string
+  /**
+   * Non-secret stored location (local data-file path, or database/collection).
+   * Shown so the user can tell which vault on disk this unlock belongs to.
+   */
+  storageLocation?: string
   onUnlocked: (status: CredentialAccessStatus) => void
   /** Opens the recovery-based master passphrase reset flow when provided. */
   onForgotPassphrase?: () => void
+  /**
+   * Routes to setup for a new profile when the stored vault cannot be opened
+   * (lost passphrase, or data left by an older installation). Setup itself
+   * refuses to overwrite the existing profile; discarding old data stays a
+   * separate, explicit decision there.
+   */
+  onStartOver?: () => void
 }) {
   const [passphrase, setPassphrase] = useState("")
+  const [showPassphrase, setShowPassphrase] = useState(false)
   const [mongoUri, setMongoUri] = useState("")
   const [showConnection, setShowConnection] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [authFailures, setAuthFailures] = useState(0)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -49,8 +74,11 @@ export function UnlockScreen({
       setMongoUri("")
       onUnlocked(status)
     } catch (cause) {
-      setError(
+      const isAuthFailure =
         cause instanceof CredentialServiceError && cause.category === "authentication"
+      if (isAuthFailure) setAuthFailures((count) => count + 1)
+      setError(
+        isAuthFailure
           ? "Unlock failed. Check the passphrase and try again."
           : cause instanceof Error
             ? cause.message
@@ -86,19 +114,54 @@ export function UnlockScreen({
                 Vault {shortId(vaultId)}
               </p>
             ) : null}
+            {storageLocation ? (
+              <p
+                className="font-technical pt-1 text-xs break-all text-muted-foreground"
+                title={storageLocation}
+              >
+                Stored vault: {storageLocation}
+                {storageKind === "mongodb" ? " (remote database)" : ""}
+              </p>
+            ) : (
+              <p className="pt-1 text-xs leading-5 text-muted-foreground">
+                This unlocks the vault stored on this computer. If the
+                passphrase does not work, use the options below the form.
+              </p>
+            )}
           </header>
           <form onSubmit={submit} className="grid gap-4">
             <div className="grid gap-1.5">
               <Label htmlFor="unlock-passphrase">Master passphrase</Label>
-              <Input
-                id="unlock-passphrase"
-                type="password"
-                value={passphrase}
-                onChange={(event) => setPassphrase(event.target.value)}
-                autoComplete="current-password"
-                autoFocus
-                required
-              />
+              <InputGroup>
+                <InputGroupInput
+                  id="unlock-passphrase"
+                  type={showPassphrase ? "text" : "password"}
+                  value={passphrase}
+                  onChange={(event) => setPassphrase(event.target.value)}
+                  autoComplete="current-password"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoFocus
+                  required
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    type="button"
+                    size="icon-xs"
+                    aria-label={showPassphrase ? "Hide passphrase" : "Show passphrase"}
+                    aria-pressed={showPassphrase}
+                    disabled={busy}
+                    onClick={() => setShowPassphrase((current) => !current)}
+                  >
+                    {showPassphrase ? (
+                      <EyeOff aria-hidden="true" />
+                    ) : (
+                      <Eye aria-hidden="true" />
+                    )}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
             </div>
 
             <Collapsible open={showConnection} onOpenChange={setShowConnection}>
@@ -165,6 +228,29 @@ export function UnlockScreen({
               </div>
             ) : null}
           </form>
+          {onStartOver ? (
+            <div className="mt-6 border-t pt-4">
+              <p className="text-xs leading-5 text-muted-foreground">
+                {authFailures > 0
+                  ? "Still locked out? The vault above keeps its own passphrase. "
+                  : "Not your vault, or you don't remember its passphrase? "}
+                You can set up a new vault instead. Setup never overwrites
+                the stored vault above; it stays on disk until you remove it
+                yourself in Settings.
+              </p>
+              <div className="mt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={onStartOver}
+                >
+                  Set up a new vault instead
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

@@ -53,6 +53,13 @@ export interface CredentialAccessStatus {
   profileId?: string
   databaseId?: string
   vaultId?: string
+  /** "local" | "mongodb" for the resolved profile; absent when unresolved. */
+  storageKind?: string
+  /**
+   * Non-secret storage location of the resolved profile: a local data-file
+   * path, or "database/collection" for MongoDB. Never a URI or credential.
+   */
+  storageLocation?: string
 }
 
 export interface CredentialUnlockRequest {

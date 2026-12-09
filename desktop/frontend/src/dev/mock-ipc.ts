@@ -579,9 +579,9 @@ const SECURITY_STATUS = {
 const handlers: Record<string, Handler> = {
   onboarding_status: () => ({ state: "configured", canInitialize: false, profileId: PROFILE_ID }),
 
-  credential_status: () => ({ locked: false, profileId: PROFILE_ID, databaseId: DATABASE, vaultId: VAULT }),
+  credential_status: () => ({ locked: false, profileId: PROFILE_ID, databaseId: DATABASE, vaultId: VAULT, storageKind: "local", storageLocation: "/Users/preview/.kavrix/kavrix.db" }),
   credential_lock: () => null,
-  credential_unlock: () => ({ locked: false, profileId: PROFILE_ID, databaseId: DATABASE, vaultId: VAULT }),
+  credential_unlock: () => ({ locked: false, profileId: PROFILE_ID, databaseId: DATABASE, vaultId: VAULT, storageKind: "local", storageLocation: "/Users/preview/.kavrix/kavrix.db" }),
   credential_vaults: () => ({ vaults: [{ id: VAULT, databaseId: DATABASE, createdAt: NOW }] }),
   credential_list: () => ({
     items: CREDENTIALS.map(credentialSummary),

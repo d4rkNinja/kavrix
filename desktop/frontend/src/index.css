@@ -519,18 +519,29 @@
     }
 }
 
-/* One-shot dot assembly for the vault lock mark: identity, not data. */
+/* Looping dot assembly for the vault lock mark: a hardware bounce (fast
+   steps-eased rise, slow fall), one dot per step of the fall in sequence,
+   identity only, never lock state. The loop pauses from 80% so the sweep
+   rests before repeating. */
 .matrix-lock-dot {
     opacity: 0.16;
-    animation: matrix-lock-in 360ms steps(1, end) both;
+    animation: matrix-lock-in 3200ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
     animation-delay: var(--delay, 0ms);
 }
 @keyframes matrix-lock-in {
-    to {
+    0% {
+        opacity: 0.16;
+    }
+    70% {
+        opacity: 1;
+    }
+    80%,
+    100% {
         opacity: 1;
     }
 }
-:root[data-motion="off"] .matrix-lock-dot {
+:root[data-motion="off"] .matrix-lock-dot,
+:root[data-motion="reduced"] .matrix-lock-dot {
     animation: none;
     opacity: 1;
 }

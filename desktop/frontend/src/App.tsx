@@ -149,7 +149,7 @@ type Phase =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "onboarding" }
-  | { kind: "locked"; vaultId?: string }
+  | { kind: "locked"; vaultId?: string; storageKind?: string; storageLocation?: string }
   | { kind: "unlocked"; status: CredentialAccessStatus }
 
 type ManagementView = "usage" | "security" | "settings"
@@ -250,7 +250,15 @@ function AppContent() {
           settle({ kind: "onboarding" })
           return
         }
-        settle(access.locked ? { kind: "locked" } : { kind: "unlocked", status: access })
+        settle(
+          access.locked
+            ? {
+                kind: "locked",
+                storageKind: access.storageKind,
+                storageLocation: access.storageLocation,
+              }
+            : { kind: "unlocked", status: access },
+        )
       } catch (cause) {
         // A failing backend is not evidence that the vault is unconfigured.
         // Never route an existing installation into onboarding on an error.
@@ -323,7 +331,18 @@ function AppContent() {
             key={unlockNonce}
             service={credentialService}
             vaultId={phase.vaultId}
+            storageKind={phase.storageKind}
+            storageLocation={phase.storageLocation}
             onForgotPassphrase={() => setForgotOpen(true)}
+            onStartOver={() => {
+              // Escape hatch from a locked installation the user cannot open
+              // (lost passphrase, or a vault left over from an older install).
+              // Setup still refuses to overwrite the existing profile, so this
+              // only routes there; abandoning the old data stays an explicit,
+              // separate decision in the profile settings.
+              setPhase({ kind: "loading" })
+              setPhase({ kind: "onboarding" })
+            }}
             onUnlocked={(status) => setPhase({ kind: "unlocked", status })}
           />
           <RecoveryResetDialog

@@ -695,8 +695,8 @@ describe("credentials screens", () => {
       />,
     )
     expect(screen.getByText(/vault_2/)).toBeInTheDocument()
-    await user.type(screen.getByLabelText(/passphrase/i), "correct horse")
-    await user.click(screen.getByRole("button", { name: /unlock/i }))
+    await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
+    await user.click(screen.getByRole("button", { name: /^unlock$/i }))
     await waitFor(() => expect(unlock).toHaveBeenCalledTimes(1))
     expect(unlock).toHaveBeenCalledWith(
       expect.objectContaining({ vaultId: "vault_2" }),
@@ -707,12 +707,47 @@ describe("credentials screens", () => {
     const user = userEvent.setup()
     const unlock = vi.fn(async () => ({ locked: false }))
     render(<UnlockScreen service={makeService({ unlock })} onUnlocked={() => {}} />)
-    await user.type(screen.getByLabelText(/passphrase/i), "correct horse")
-    await user.click(screen.getByRole("button", { name: /unlock/i }))
+    await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
+    await user.click(screen.getByRole("button", { name: /^unlock$/i }))
     await waitFor(() => expect(unlock).toHaveBeenCalledTimes(1))
     expect(unlock).toHaveBeenCalledWith(
       expect.not.objectContaining({ vaultId: expect.anything() }),
     )
+  })
+
+  it("UnlockScreen shows the stored vault location and the eye toggle reveals the passphrase", async () => {
+    const user = userEvent.setup()
+    render(
+      <UnlockScreen
+        service={makeService({})}
+        storageKind="local"
+        storageLocation="C:\\Users\\alex\\AppData\\Roaming\\Kavrix\\kavrix.vault"
+        onUnlocked={() => {}}
+      />,
+    )
+    expect(screen.getByText(/Stored vault:/)).toBeInTheDocument()
+    const input = screen.getByLabelText("Master passphrase")
+    expect(input).toHaveAttribute("type", "password")
+    await user.click(screen.getByRole("button", { name: "Show passphrase" }))
+    expect(input).toHaveAttribute("type", "text")
+    await user.click(screen.getByRole("button", { name: "Hide passphrase" }))
+    expect(input).toHaveAttribute("type", "password")
+  })
+
+  it("UnlockScreen offers starting over when the stored vault cannot be opened", async () => {
+    const user = userEvent.setup()
+    const onStartOver = vi.fn()
+    render(
+      <UnlockScreen
+        service={makeService({})}
+        onUnlocked={() => {}}
+        onStartOver={onStartOver}
+      />,
+    )
+    await user.click(
+      screen.getByRole("button", { name: "Set up a new vault instead" }),
+    )
+    expect(onStartOver).toHaveBeenCalledTimes(1)
   })
 
   it("CredentialEditor rejects malformed expiration input locally while Rust remains authoritative", async () => {

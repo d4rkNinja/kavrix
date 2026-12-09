@@ -496,6 +496,8 @@ pub(crate) struct AccessStatusResponse {
     profile_id: Option<String>,
     database_id: Option<String>,
     vault_id: Option<String>,
+    storage_kind: Option<String>,
+    storage_location: Option<String>,
 }
 
 impl From<&AccessStatus> for AccessStatusResponse {
@@ -505,6 +507,8 @@ impl From<&AccessStatus> for AccessStatusResponse {
             profile_id: status.profile_id.clone(),
             database_id: status.database_id.clone(),
             vault_id: status.vault_id.clone(),
+            storage_kind: status.storage_kind.clone(),
+            storage_location: status.storage_location.clone(),
         }
     }
 }

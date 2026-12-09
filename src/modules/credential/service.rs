@@ -251,12 +251,20 @@ pub(crate) struct SnapshotMutationContext {
 }
 
 /// Secret-free access status.
+///
+/// `storage_kind`/`storage_location` name where the resolved profile's data
+/// lives so the unlock screen can tell the user which vault on disk a locked
+/// installation belongs to (local file path, or Mongo database/collection).
+/// The location is routing metadata only: no URI, credentials, or key
+/// material ever travels in this struct.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AccessStatus {
     pub locked: bool,
     pub profile_id: Option<String>,
     pub database_id: Option<String>,
     pub vault_id: Option<String>,
+    pub storage_kind: Option<String>,
+    pub storage_location: Option<String>,
 }
 
 /// Credential reference by opaque id or exact active name.
@@ -1085,22 +1093,77 @@ impl CredentialService {
     }
 
     /// Returns secret-free lock/routing status.
+    ///
+    /// When locked, the profile is still resolved from the registry so the
+    /// caller can show which stored vault this installation points at. A
+    /// malformed or missing registry resolves to no routing (all `None`)
+    /// rather than an error: status probes run before any passphrase exists
+    /// and must never fail just because there is nothing to unlock yet.
     pub(crate) fn status(&self) -> Result<AccessStatus, CredentialError> {
         let guard = self.state.lock().map_err(|_| CredentialError::Internal)?;
-        Ok(match guard.as_ref() {
-            Some(state) => AccessStatus {
+        if let Some(state) = guard.as_ref() {
+            let (storage_kind, storage_location) = match &state.routing {
+                StorageRouting::File { data_file } => {
+                    (Some("local".to_owned()), Some(data_file.clone()))
+                }
+                StorageRouting::MongoDb {
+                    database,
+                    database_collection,
+                    ..
+                } => (
+                    Some("mongodb".to_owned()),
+                    Some(format!("{database}/{database_collection}")),
+                ),
+            };
+            return Ok(AccessStatus {
                 locked: false,
                 profile_id: Some(state.profile_id.clone()),
                 database_id: Some(state.database_id.clone()),
                 vault_id: Some(state.vault_id.clone()),
+                storage_kind,
+                storage_location,
+            });
+        }
+        // Locked: still resolve the profile so callers can show which stored
+        // vault this installation points at. Any resolution failure degrades
+        // to no routing rather than an error (see the doc comment above).
+        let resolved = (|| -> Option<(String, String, String)> {
+            let registry_file = registry_path(None).ok()?;
+            let registry = read_registry(self.fs.as_ref(), &registry_file).ok()?;
+            let profile = resolve_profile(&registry, None).ok()?;
+            let (kind, location) = match &profile.storage {
+                crate::modules::profile::registry::ProfileStorage::File { data_file } => {
+                    ("local", data_file.clone())
+                }
+                crate::modules::profile::registry::ProfileStorage::MongoDb {
+                    database,
+                    database_collection,
+                    ..
+                } => ("mongodb", format!("{database}/{database_collection}")),
+            };
+            Some((profile.id.clone(), kind.to_owned(), location))
+        })();
+        Ok(
+            if let Some((profile_id, storage_kind, storage_location)) = resolved {
+                AccessStatus {
+                    locked: true,
+                    profile_id: Some(profile_id),
+                    database_id: None,
+                    vault_id: None,
+                    storage_kind: Some(storage_kind),
+                    storage_location: Some(storage_location),
+                }
+            } else {
+                AccessStatus {
+                    locked: true,
+                    profile_id: None,
+                    database_id: None,
+                    vault_id: None,
+                    storage_kind: None,
+                    storage_location: None,
+                }
             },
-            None => AccessStatus {
-                locked: true,
-                profile_id: None,
-                database_id: None,
-                vault_id: None,
-            },
-        })
+        )
     }
 
     pub(crate) fn assert_vault_scope(

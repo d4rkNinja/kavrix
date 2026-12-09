@@ -266,11 +266,12 @@ export function DotGridLoader({
 }
 
 /**
- * Vault lock mark: a one-shot dot assembly in the shape of a padlock.
+ * Vault lock mark: a looping dot assembly in the shape of a padlock.
  *
  * Purely presentational identity, so it is hidden from assistive technology;
  * it never encodes lock state (that comes from the engine status elsewhere).
- * The animation runs once on mount and is disabled under reduced motion.
+ * The dots sweep in a hardware-bounce loop (see `.matrix-lock-dot`) and the
+ * animation stops entirely under reduced/off motion.
  */
 const LOCK_GLYPH = [
   "..###..",
