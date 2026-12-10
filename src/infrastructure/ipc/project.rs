@@ -22,6 +22,7 @@ use crate::security::secrets::SecretString;
 
 use super::credential::{bounded, bounded_optional, credential_error};
 use super::tauri::{IpcError, deserialize_optional_secret_string, internal};
+use super::updater::DesktopExecutionActivity;
 
 pub struct DesktopProjectState {
     credential: Arc<CredentialService>,
@@ -31,6 +32,7 @@ pub struct DesktopProjectState {
     roots: Arc<crate::infrastructure::project_roots::FsProjectRootResolver>,
     usage: Arc<UsageService>,
     execution: Arc<ExecutionService>,
+    activity: DesktopExecutionActivity,
 }
 
 impl DesktopProjectState {
@@ -43,6 +45,7 @@ impl DesktopProjectState {
         roots: Arc<crate::infrastructure::project_roots::FsProjectRootResolver>,
         usage: Arc<UsageService>,
         execution: Arc<ExecutionService>,
+        activity: DesktopExecutionActivity,
     ) -> Self {
         Self {
             credential,
@@ -52,6 +55,7 @@ impl DesktopProjectState {
             roots,
             usage,
             execution,
+            activity,
         }
     }
 }
@@ -709,7 +713,7 @@ pub(crate) async fn environment_import_preview(
             .map_err(credential_error)?;
         let total = preview.variables.len();
         let conflict_count = preview.variables.iter().filter(|v| v.conflict).count();
-        Ok(json!({"valid":preview.valid,"errors":preview.errors,"variables":preview.variables.iter().map(|v|json!({"name":v.name,"action":v.action,"conflict":v.conflict,"sensitive":v.sensitive})).collect::<Vec<_>>(),"total":total,"newCount":total-conflict_count,"existingCount":conflict_count,"conflictCount":conflict_count}))
+        Ok(json!({"valid":preview.valid,"errors":preview.errors,"variables":preview.variables.iter().map(|v|json!({"name":v.name,"action":v.action,"conflict":v.conflict,"sensitive":v.sensitive,"empty":v.empty})).collect::<Vec<_>>(),"total":total,"newCount":total-conflict_count,"existingCount":conflict_count,"conflictCount":conflict_count}))
     })
     .await
     .map_err(|_| internal("environment import preview task failed"))?
@@ -922,6 +926,7 @@ pub(crate) struct UsageListTransport {
     credential_id: Option<String>,
     execution_id: Option<String>,
     agent_id: Option<String>,
+    event_type: Option<String>,
     since: Option<String>,
     until: Option<String>,
     cursor: Option<String>,
@@ -935,11 +940,11 @@ pub(crate) async fn usage_list(
 ) -> Result<Value, IpcError> {
     let service = state.usage.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let request=request.unwrap_or(UsageListTransport{vault_id:None,project_id:None,environment_id:None,credential_id:None,execution_id:None,agent_id:None,since:None,until:None,cursor:None,limit:None,executions:None});
-        let list=UsageListRequest{vault_id:request.vault_id,project_id:request.project_id,environment_id:request.environment_id,credential_id:request.credential_id,execution_id:request.execution_id,agent_id:request.agent_id,since:request.since,until:request.until,cursor:request.cursor,limit:request.limit.unwrap_or(50)};
+        let request=request.unwrap_or(UsageListTransport{vault_id:None,project_id:None,environment_id:None,credential_id:None,execution_id:None,agent_id:None,event_type:None,since:None,until:None,cursor:None,limit:None,executions:None});
+        let list=UsageListRequest{vault_id:request.vault_id,project_id:request.project_id,environment_id:request.environment_id,credential_id:request.credential_id,execution_id:request.execution_id,agent_id:request.agent_id,event_type:request.event_type,since:request.since,until:request.until,cursor:request.cursor,limit:request.limit.unwrap_or(50)};
         if request.executions.unwrap_or(false) {
             let rows=service.list_executions(&list).map_err(credential_error)?;
-            Ok(json!({"items":rows.iter().map(|r|json!({"id":r.id,"correlationId":r.correlation_id,"projectId":r.project_id,"projectName":r.project_name,"environmentNames":r.environment_names,"executable":r.executable,"status":r.status,"requestedAt":r.requested_at,"startedAt":r.started_at,"completedAt":r.completed_at,"durationMs":r.duration_ms,"exitCode":r.exit_code,"failureClassification":r.failure_classification,"profileId":r.profile_id,"agentId":r.agent_id,"requestSource":r.request_source,"runConfigurationId":r.run_configuration_id,"conflictStrategy":r.conflict_strategy,"overriddenVariableCount":r.overridden_variable_count})).collect::<Vec<_>>() }))
+            Ok(json!({"items":rows.iter().map(|r|json!({"id":r.id,"correlationId":r.correlation_id,"projectId":r.project_id,"projectName":r.project_name,"environmentNames":r.environment_names,"executable":r.executable,"status":r.status,"requestedAt":r.requested_at,"startedAt":r.started_at,"completedAt":r.completed_at,"durationMs":r.duration_ms,"exitCode":r.exit_code,"failureClassification":r.failure_classification,"profileId":r.profile_id,"agentId":r.agent_id,"requestSource":r.request_source,"runConfigurationId":r.run_configuration_id,"runConfigurationName":r.run_configuration_name,"conflictStrategy":r.conflict_strategy,"overriddenVariableCount":r.overridden_variable_count,"authorizedVariableCount":r.authorized_variable_count,"deliveredVariableCount":r.delivered_variable_count,"credentialReferenceCount":r.credential_reference_count})).collect::<Vec<_>>() }))
         } else {
             let page=service.list_events(&list).map_err(credential_error)?;
             Ok(json!({"items":page.events,"nextCursor":page.next_cursor}))
@@ -967,6 +972,36 @@ fn execution_details(
     let details = service
         .get_execution(vault_id, execution_id)
         .map_err(credential_error)?;
+    let credential_references = details
+        .credential_references
+        .iter()
+        .map(|(credential_id, credential_revision, field_key)| {
+            json!({"credentialId":credential_id,"credentialRevision":credential_revision,"fieldKey":field_key})
+        })
+        .collect::<Vec<_>>();
+    let timeline = details
+        .timeline
+        .iter()
+        .map(|event| {
+            json!({
+                "id": event.id,
+                "executionId": event.execution_id,
+                "sequence": event.sequence,
+                "eventType": event.event_type,
+                "resourceType": event.resource_type,
+                "resourceId": event.resource_id,
+                "projectId": event.project_id,
+                "environmentId": event.environment_id,
+                "credentialId": event.credential_id,
+                "vaultId": event.vault_id,
+                "profileId": event.profile_id,
+                "agentId": event.agent_id,
+                "status": event.status,
+                "timestamp": event.timestamp,
+                "metadata": event.metadata
+            })
+        })
+        .collect::<Vec<_>>();
     let summary = &details.summary;
     Ok(json!({
         "execution": {
@@ -987,37 +1022,23 @@ fn execution_details(
             "agentId": summary.agent_id,
             "requestSource": summary.request_source,
             "runConfigurationId": summary.run_configuration_id,
+            "runConfigurationName": summary.run_configuration_name,
             "conflictStrategy": summary.conflict_strategy,
-            "overriddenVariableCount": summary.overridden_variable_count
-        },
-        "arguments": details.arguments,
-        "workingDirectory": details.working_directory,
-        "environmentIds": details.environment_ids,
-        "environmentRevisions": details.environment_revisions,
-        "credentialReferences": details.credential_references.iter().map(|(credential_id, credential_revision, field_key)| json!({"credentialId":credential_id,"credentialRevision":credential_revision,"fieldKey":field_key})).collect::<Vec<_>>(),
-        "authorizedVariableCount": details.authorized_variable_count,
-        "deliveredVariableCount": details.delivered_variable_count,
-        "terminationReason": details.termination_reason,
-        "cleanupOutcome": details.cleanup_outcome,
-        "processId": details.process_id,
-        "runnerProcessId": details.runner_process_id,
-        "timeline": details.timeline.iter().map(|event| json!({
-            "id": event.id,
-            "executionId": event.execution_id,
-            "sequence": event.sequence,
-            "eventType": event.event_type,
-            "resourceType": event.resource_type,
-            "resourceId": event.resource_id,
-            "projectId": event.project_id,
-            "environmentId": event.environment_id,
-            "credentialId": event.credential_id,
-            "vaultId": event.vault_id,
-            "profileId": event.profile_id,
-            "agentId": event.agent_id,
-            "status": event.status,
-            "timestamp": event.timestamp,
-            "metadata": event.metadata
-        })).collect::<Vec<_>>()
+            "overriddenVariableCount": summary.overridden_variable_count,
+            "authorizedVariableCount": details.authorized_variable_count,
+            "deliveredVariableCount": details.delivered_variable_count,
+            "credentialReferenceCount": summary.credential_reference_count,
+            "arguments": &details.arguments,
+            "workingDirectory": &details.working_directory,
+            "environmentIds": &details.environment_ids,
+            "environmentRevisions": &details.environment_revisions,
+            "credentialReferences": credential_references,
+            "terminationReason": &details.termination_reason,
+            "cleanupOutcome": &details.cleanup_outcome,
+            "processId": details.process_id,
+            "runnerProcessId": details.runner_process_id,
+            "timeline": timeline
+        }
     }))
 }
 
@@ -1065,6 +1086,7 @@ pub(crate) struct AnalyticsTransport {
     project_id: Option<String>,
     environment_id: Option<String>,
     agent_id: Option<String>,
+    outcome: Option<String>,
     forecast_metric: Option<String>,
     forecast_threshold: Option<u64>,
 }
@@ -1078,6 +1100,7 @@ impl AnalyticsTransport {
         bounded_optional(self.project_id.as_ref(), 256, "project id")?;
         bounded_optional(self.environment_id.as_ref(), 256, "environment id")?;
         bounded_optional(self.agent_id.as_ref(), 256, "agent id")?;
+        bounded_optional(self.outcome.as_ref(), 32, "outcome")?;
         bounded_optional(self.forecast_metric.as_ref(), 32, "forecast metric")?;
         Ok(())
     }
@@ -1090,6 +1113,7 @@ impl AnalyticsTransport {
             project_id: self.project_id,
             environment_id: self.environment_id,
             agent_id: self.agent_id,
+            outcome: self.outcome,
             forecast_metric: self.forecast_metric,
             forecast_threshold: self.forecast_threshold,
         }
@@ -1214,7 +1238,9 @@ pub(crate) async fn execution_run(
 ) -> Result<Value, IpcError> {
     let managed = execution_request(&state, request, true)?;
     let service = state.execution.clone();
+    let activity = state.activity.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _active_execution = activity.track();
         let result=service.run_managed(managed).map_err(credential_error)?;
         Ok(json!({"executionId":result.execution_id,"status":result.status,"exitCode":result.exit_code,"stdout":result.stdout.as_ref().map(|v|crate::shared::text::sanitize_control_text(&String::from_utf8_lossy(v.as_slice()))),"stderr":result.stderr.as_ref().map(|v|crate::shared::text::sanitize_control_text(&String::from_utf8_lossy(v.as_slice()))),"timedOut":result.timed_out,"outputLimit":result.output_limit,"durationMs":result.duration_ms}))
     }).await.map_err(|_|internal("execution task failed"))?

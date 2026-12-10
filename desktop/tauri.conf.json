@@ -7,8 +7,14 @@
   "build": {
     "frontendDist": "frontend/dist",
     "devUrl": "http://localhost:1420",
-    "beforeDevCommand": "npm --prefix desktop/frontend run dev -- --port 1420",
-    "beforeBuildCommand": "npm --prefix desktop/frontend run build",
+    "beforeDevCommand": {
+      "script": "npm run dev -- --port 1420",
+      "cwd": "frontend"
+    },
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "frontend"
+    },
     "removeUnusedCommands": true
   },
   "app": {
@@ -47,7 +53,20 @@
       "nsis": {
         "installerHooks": "./windows/hooks.nsh"
       }
-    }
+    },
+    "createUpdaterArtifacts": true
   },
-  "plugins": {}
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/d4rkNinja/kavrix/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "allowDowngrades": false,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

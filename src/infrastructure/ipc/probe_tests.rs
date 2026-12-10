@@ -231,6 +231,7 @@ impl ProbeFixture {
                 roots,
                 usage,
                 execution,
+                super::updater::DesktopExecutionActivity::default(),
             ))
             .invoke_handler(credential_organization_invoke_handler())
             .build(tauri::generate_context!(
@@ -1087,7 +1088,7 @@ fn raw_ipc_project_environment_and_usage_probes() {
         json!({
             "project":"ipc-project",
             "environment":"customer-demo",
-            "content":"CANARY_VAR=replacement\nNEW_VAR=value\n"
+            "content":"CANARY_VAR=replacement\nNEW_VAR=\n"
         }),
         "preview dotenv import",
     );
@@ -1095,6 +1096,11 @@ fn raw_ipc_project_environment_and_usage_probes() {
     assert_eq!(preview["total"].as_u64(), Some(2));
     assert_eq!(preview["conflictCount"].as_u64(), Some(1));
     assert_eq!(preview["newCount"].as_u64(), Some(1));
+    let previewed_new = preview["variables"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == "NEW_VAR"))
+        .expect("NEW_VAR preview row");
+    assert_eq!(previewed_new["empty"], true);
 
     expect_error(
         &fixture,
@@ -1413,7 +1419,14 @@ fn raw_ipc_project_environment_and_usage_probes() {
         detail["execution"]["runConfigurationId"],
         run_configuration_id
     );
+    assert_eq!(detail["execution"]["runConfigurationName"], "frontend");
     assert_eq!(detail["execution"]["conflictStrategy"], "reject");
+    assert!(detail["execution"]["arguments"].is_array());
+    assert!(detail["execution"]["credentialReferences"].is_array());
+    assert!(detail["execution"]["timeline"].is_array());
+    assert!(detail["execution"]["authorizedVariableCount"].is_number());
+    assert!(detail["execution"]["deliveredVariableCount"].is_number());
+    assert!(detail["execution"]["credentialReferenceCount"].is_number());
 
     // Update + duplicate + remove keep exactly one default.
     expect_success(
@@ -1511,6 +1524,22 @@ fn raw_ipc_project_environment_and_usage_probes() {
         "list executions",
     );
     assert_eq!(usage["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(usage["items"][0]["runConfigurationName"], "frontend");
+    assert!(usage["items"][0]["authorizedVariableCount"].is_number());
+    assert!(usage["items"][0]["deliveredVariableCount"].is_number());
+    assert!(usage["items"][0]["credentialReferenceCount"].is_number());
+    let started_events = expect_success(
+        &fixture,
+        "usage_list",
+        json!({"eventType":"process-started"}),
+        "filter usage events by type",
+    );
+    assert!(started_events["items"].as_array().is_some_and(|items| {
+        !items.is_empty()
+            && items
+                .iter()
+                .all(|event| event["eventType"] == "process-started")
+    }));
     let stats = expect_success(&fixture, "usage_stats", json!({}), "usage statistics");
     assert_eq!(stats["totalExecutions"].as_u64(), Some(1));
 }

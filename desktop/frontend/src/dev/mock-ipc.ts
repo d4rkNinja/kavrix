@@ -598,8 +598,12 @@ const EXECUTIONS = [
     startedAt: "2026-12-05T10:15:00Z",
     requestSource: "desktop",
     runConfigurationId: "runconfig_preview_1",
+    runConfigurationName: "Preview build",
     conflictStrategy: "reject",
     overriddenVariableCount: 0,
+    authorizedVariableCount: 3,
+    deliveredVariableCount: 3,
+    credentialReferenceCount: 1,
   },
   {
     id: "exec_2",
@@ -613,6 +617,9 @@ const EXECUTIONS = [
     durationMs: 9210,
     exitCode: 101,
     failureClassification: "child-exit",
+    authorizedVariableCount: 2,
+    deliveredVariableCount: 2,
+    credentialReferenceCount: 0,
   },
 ]
 
@@ -620,7 +627,7 @@ const USAGE_EVENTS = EXECUTIONS.map((execution, index) => ({
   id: `event_${index + 1}`,
   executionId: execution.id,
   sequence: index + 1,
-  eventType: "execution",
+  eventType: index === 0 ? "process-started" : "process-exited",
   resourceType: "execution",
   resourceId: execution.id,
   projectId: execution.projectId,
@@ -801,6 +808,16 @@ const SECURITY_STATUS = {
 /* ------------------------------------------------------------------ */
 
 const handlers: Record<string, Handler> = {
+  updater_status: () => ({
+    currentVersion: "0.1.0", applicationName: "Kavrix", identifier: "app.kavrix.desktop",
+    releaseChannel: "development", buildProfile: "debug", targetOs: "windows", targetArch: "x86_64",
+    configured: false, phase: "idle", lastCheckedAt: null, lastError: null, update: null,
+    downloaded: false, downloadedBytes: 0, totalBytes: null, activeExecutions: 0, restartRequired: false,
+  }),
+  updater_check: (args) => handlers.updater_status(args),
+  updater_download: () => { throw { category: "configuration", message: "Signed updater support is not configured in the browser preview." } },
+  updater_install: () => { throw { category: "configuration", message: "Signed updater support is not configured in the browser preview." } },
+  updater_restart: () => undefined,
   onboarding_status: () => ({ state: "configured", canInitialize: false, profileId: PROFILE_ID }),
   onboarding_defaults: () => ({
     profileId: "default",
@@ -1155,9 +1172,9 @@ const handlers: Record<string, Handler> = {
     valid: true,
     errors: [],
     variables: [
-      { name: "DATABASE_URL", action: "update", conflict: true, sensitive: true },
-      { name: "NEW_SETTING", action: "create", conflict: false, sensitive: false },
-      { name: "EXTRA_FLAG", action: "create", conflict: false, sensitive: false },
+      { name: "DATABASE_URL", action: "update", conflict: true, sensitive: true, empty: false },
+      { name: "NEW_SETTING", action: "create", conflict: false, sensitive: false, empty: false },
+      { name: "EXTRA_FLAG", action: "create", conflict: false, sensitive: false, empty: false },
     ],
     total: 3,
     newCount: 2,

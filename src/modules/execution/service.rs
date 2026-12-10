@@ -399,13 +399,9 @@ fn update_record_status(
     usage: &UsageService,
     vault_id: Option<&str>,
     execution_id: &str,
-    mutate: impl FnOnce(&mut ExecutionRecord),
+    mutate: impl FnMut(&mut ExecutionRecord),
 ) {
-    if let Ok(mut record) = usage.read_execution_record(vault_id, execution_id) {
-        mutate(&mut record);
-        record.revision = record.revision.saturating_add(1);
-        let _ = usage.upsert_execution(vault_id, record);
-    }
+    let _ = usage.update_execution(vault_id, execution_id, mutate);
 }
 
 impl ExecutionService {
@@ -613,6 +609,138 @@ impl ExecutionService {
         Ok((working_directory, source))
     }
 
+    /// Best-effort encrypted evidence for an authorization refusal. The
+    /// refusal itself remains authoritative; recording must never turn it
+    /// into a success or a different error. Only errors produced after the
+    /// project/environment selection was validated are recorded here.
+    #[allow(clippy::too_many_lines)] // Denial evidence is one coherent encrypted record construction; splitting it would obscure the lifecycle invariant.
+    fn record_authorization_denial(&self, request: &ManagedRunRequest, error: &CredentialError) {
+        let classification = match error {
+            CredentialError::ConfirmationRequired => "confirmation-required",
+            CredentialError::AuthorizationDenied => "authorization-denied",
+            _ => return,
+        };
+        let configuration = match &request.run_configuration_id {
+            Some(reference) => match self.run_configurations.resolve_for_execution(
+                request.vault_id.as_deref(),
+                &request.project,
+                reference,
+            ) {
+                Ok(configuration) => Some(configuration),
+                Err(_) => return,
+            },
+            None => None,
+        };
+        let executable = configuration
+            .as_ref()
+            .map_or_else(|| request.executable.clone(), |c| c.executable.clone());
+        let arguments = configuration
+            .as_ref()
+            .map_or_else(|| request.arguments.clone(), |c| c.arguments.clone());
+        let environments = configuration
+            .as_ref()
+            .map_or_else(|| request.environments.clone(), |c| c.environments.clone());
+        let conflict_strategy = request
+            .conflict_strategy
+            .or_else(|| {
+                configuration
+                    .as_ref()
+                    .and_then(|c| c.conflict_strategy.as_deref())
+                    .and_then(ExecutionConflictStrategy::from_wire)
+            })
+            .unwrap_or_default();
+        let Ok(project) = self
+            .projects
+            .get(request.vault_id.as_deref(), &request.project)
+        else {
+            return;
+        };
+        let Ok(selection) = resolve_environment_selection(&project.environments, &environments)
+        else {
+            return;
+        };
+        let working_directory = self
+            .resolve_working_directory(
+                request,
+                &project.summary,
+                configuration
+                    .as_ref()
+                    .and_then(|c| c.working_directory.as_deref()),
+                &selection.working_directory_segments,
+            )
+            .map(|(path, _)| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let Ok(timestamp) = now_timestamp() else {
+            return;
+        };
+        let (Ok(execution_id), Ok(correlation_id)) = (opaque_id("exec_"), opaque_id("corr_"))
+        else {
+            return;
+        };
+        let credential_references = self
+            .environments
+            .credential_references_until_authorization_boundary(
+                request.vault_id.as_deref(),
+                &request.project,
+                &selection.canonical_references,
+                request.confirmed,
+                conflict_strategy,
+            )
+            .unwrap_or_default();
+        let record = ExecutionRecord {
+            id: execution_id.clone(),
+            correlation_id,
+            vault_id: project.summary.vault_id.clone(),
+            profile_id: request.profile_id.clone(),
+            database_id: None,
+            project_id: project.summary.id.clone(),
+            project_name: project.summary.name.clone(),
+            environment_ids: selection.ids,
+            environment_names: selection.names,
+            environment_revisions: selection.revisions,
+            // References reached before the authorization boundary are evidence
+            // of what was requested, not what was delivered; delivery remains zero.
+            credential_references,
+            requester: "local-user".into(),
+            request_source: request.request_source.clone(),
+            agent_id: request.agent_id.clone(),
+            working_directory,
+            executable,
+            arguments,
+            process_id: None,
+            runner_process_id: std::process::id(),
+            status: "denied".into(),
+            requested_at: timestamp.clone(),
+            started_at: None,
+            completed_at: Some(timestamp),
+            duration_ms: None,
+            authorized_variable_count: 0,
+            delivered_variable_count: 0,
+            run_configuration_id: configuration.as_ref().map(|c| c.id.clone()),
+            run_configuration_name: configuration.as_ref().map(|c| c.name.clone()),
+            overridden_variable_count: 0,
+            conflict_strategy: Some(conflict_strategy.as_wire().to_owned()),
+            exit_code: None,
+            failure_classification: Some(classification.into()),
+            termination_reason: Some("authorization".into()),
+            cleanup_outcome: Some("not-needed".into()),
+            revision: 0,
+        };
+        let _ = self.usage.upsert_execution_with_event(
+            request.vault_id.as_deref(),
+            record,
+            "execution-denied",
+            "execution",
+            Some(execution_id.clone()),
+            Some(execution_id),
+            Some(project.summary.id.clone()),
+            None,
+            None,
+            "denied",
+            Some(serde_json::json!({"reason": classification})),
+        );
+    }
+
     /// Produces the secret-free dry-run projection. No child is spawned, no
     /// usage record is written, and only identities, counts, and source kinds
     /// leave this method.
@@ -675,7 +803,13 @@ impl ExecutionService {
         &self,
         request: ManagedRunRequest,
     ) -> Result<ManagedRunResult, CredentialError> {
-        let plan = self.plan(&request)?;
+        let plan = match self.plan(&request) {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.record_authorization_denial(&request, &error);
+                return Err(error);
+            }
+        };
         let requested_at = now_timestamp()?;
         let execution_id = opaque_id("exec_")?;
         let correlation_id = opaque_id("corr_")?;
@@ -709,6 +843,7 @@ impl ExecutionService {
             authorized_variable_count,
             delivered_variable_count: 0,
             run_configuration_id: plan.run_configuration_id.clone(),
+            run_configuration_name: plan.run_configuration_name.clone(),
             overridden_variable_count: plan.overridden_variable_count,
             conflict_strategy: Some(plan.conflict_strategy.as_wire().to_owned()),
             exit_code: None,
@@ -717,10 +852,9 @@ impl ExecutionService {
             cleanup_outcome: None,
             revision: 0,
         };
-        self.usage
-            .upsert_execution(request.vault_id.as_deref(), record.clone())?;
-        let _ = self.usage.append_event(
+        self.usage.upsert_execution_with_event(
             request.vault_id.as_deref(),
+            record.clone(),
             "execution-requested",
             "execution",
             Some(execution_id.clone()),
@@ -730,7 +864,7 @@ impl ExecutionService {
             None,
             "requested",
             None,
-        );
+        )?;
 
         let mut secret_environment = SecretEnvironment::default();
         let mut secrets = Vec::new();
@@ -783,28 +917,19 @@ impl ExecutionService {
         record.status = "running".into();
         record.started_at = Some(now_timestamp()?);
         record.delivered_variable_count = authorized_variable_count;
-        update_record_status(
-            &self.usage,
+        let _ = self.usage.update_execution_lifecycle_with_event(
             request.vault_id.as_deref(),
             &execution_id,
+            &record.project_id,
+            "process-started",
+            "running",
+            None,
             |existing| {
                 existing.process_id = record.process_id;
                 existing.status = "running".into();
                 existing.started_at.clone_from(&record.started_at);
                 existing.delivered_variable_count = authorized_variable_count;
             },
-        );
-        let _ = self.usage.append_event(
-            request.vault_id.as_deref(),
-            "process-started",
-            "execution",
-            Some(execution_id.clone()),
-            Some(execution_id.clone()),
-            Some(record.project_id.clone()),
-            None,
-            None,
-            "running",
-            None,
         );
 
         let output_limit_flag = Arc::new(AtomicBool::new(false));
@@ -867,10 +992,13 @@ impl ExecutionService {
         } else {
             None
         };
-        update_record_status(
-            &self.usage,
+        let _ = self.usage.update_execution_lifecycle_with_event(
             request.vault_id.as_deref(),
             &execution_id,
+            &record.project_id,
+            "process-exited",
+            final_status,
+            None,
             |existing| {
                 existing.status = final_status.into();
                 existing.completed_at = format_canonical_timestamp(std::time::SystemTime::now());
@@ -890,18 +1018,6 @@ impl ExecutionService {
                     "not-needed".into()
                 });
             },
-        );
-        let _ = self.usage.append_event(
-            request.vault_id.as_deref(),
-            "process-exited",
-            "execution",
-            Some(execution_id.clone()),
-            Some(execution_id.clone()),
-            Some(record.project_id.clone()),
-            None,
-            None,
-            final_status,
-            None,
         );
         let stdout = stdout_capture.map(|capture| redact_bytes(&capture.bytes, &secrets));
         let stderr = stderr_capture.map(|capture| redact_bytes(&capture.bytes, &secrets));

@@ -6,7 +6,7 @@ Usage observability records authenticated, bounded, secret-free evidence about p
 
 ## Existing implementation status
 
-Implemented in the Rust engine: `UsageEventRecord` and `ExecutionRecord` additive encrypted collections, bounded retention, execution lifecycle upsert, event timelines, statistics, and sanitized export. All three interfaces consume the same `UsageService`: the CLI provides list/show/stats/active/status/export, the Ratatui Usage view provides executions/events/active tabs with filters, detail timeline, and statistics, and the desktop provides a global Usage screen with filters, pagination, detail sheet, and statistics. CLI black-box evidence covers execution persistence, redacted output, export permissions, and canary scans on macOS. Faceted analytics, cross-platform evidence, authenticated agent attribution, and live Tauri runtime evidence remain incomplete.
+Implemented in the Rust engine: `UsageEventRecord` and `ExecutionRecord` additive encrypted collections, bounded retention, execution lifecycle upsert, event timelines, statistics, and sanitized export. All three interfaces consume the same `UsageService`: the CLI provides list/show/stats/active/status/export, the Ratatui Usage view provides executions/events/active tabs with filters, detail timeline, and statistics, and the desktop provides a global Usage screen with filters, pagination, detail sheet, and statistics. Reveal-policy and confirmation refusals after validated project/environment selection are persisted as terminal `denied` execution records; malformed or unsupported requests rejected before that durable context exists are not execution records. CLI black-box evidence covers execution persistence, redacted output, denial persistence, export permissions, and canary scans on macOS, plus a native Windows PowerShell managed-execution regression covering environment isolation, Unicode/multiline/large values, exit-code propagation, timeout classification, batch-script refusal, usage persistence, and canary scans. Faceted analytics, authenticated agent attribution, live Tauri runtime evidence, crash reconciliation, and broader cross-platform matrices remain incomplete.
 
 ## Proposed improvements
 
@@ -18,7 +18,7 @@ A user runs a managed command, later lists executions, opens one execution detai
 
 ## Business rules
 
-Usage data is metadata, not secret output. Events and execution records must be bounded, authenticated with the vault payload, ordered per execution, and sanitized before rendering. Lifecycle updates use whole-vault revision-checked mutation; concurrent writers can conflict explicitly. Retention compaction is deterministic and documented. Project/environment deletion must not invalidate historical referential integrity; currently deletion is blocked once references exist.
+Usage data is metadata, not secret output. Events and execution records must be bounded, authenticated with the vault payload, ordered per execution, and sanitized before rendering. Lifecycle record/event pairs are committed in one whole-vault mutation where the lifecycle emits them together, and observability writers use bounded deterministic backoff only for cross-process lock/revision contention; validation, corruption, lockout, and ambiguous-storage failures still fail closed. Retention compaction is deterministic and documented. Project/environment deletion must not invalidate historical referential integrity; currently deletion is blocked once references exist.
 
 ## Domain entities
 
@@ -42,7 +42,7 @@ Validation enforces unique IDs, canonical timestamps, execution status vocabular
 
 ## Desktop
 
-- **Desktop** A global Usage screen provides statistics, filters, a paginated execution table, and an execution detail sheet with the real timeline over typed IPC. Export and faceted analytics are not exposed in the desktop UI; live Tauri runtime evidence is missing.
+- **Desktop** A global Usage screen provides statistics, filters, a paginated execution table, and an execution detail sheet with the real timeline over typed IPC. The Usage screen and both mode dashboards reload visible analytics on a bounded 30-second interval while the window is visible, in addition to manual refresh; this is polling rather than an event-driven cross-process stream, so updates can be delayed and hidden windows do not poll. The titlebar notification center lazily projects the same typed credential/project attention findings into a read-only popover; it has no unread-state model and stores no notification content in the window. Export and faceted analytics are not exposed in the desktop UI; live production-webview runtime evidence is still missing.
 
 ## Service dependencies
 

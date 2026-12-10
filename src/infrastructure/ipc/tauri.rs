@@ -27,7 +27,7 @@ use crate::modules::security::SecurityService;
 use crate::modules::vault::VaultService;
 use crate::security::secrets::SecretString;
 
-use super::credential::DesktopCredentialState;
+use super::credential::{DesktopCredentialState, bounded};
 
 pub struct DesktopOnboardingState {
     service: Arc<OnboardingService>,
@@ -74,6 +74,14 @@ impl DesktopCloseState {
     #[must_use]
     pub fn allow_close(&self) -> bool {
         self.explicit_close.load(Ordering::SeqCst)
+    }
+
+    /// Clears the one-shot close gate when an approved update installation
+    /// fails before process exit or when the installer returns without
+    /// terminating the application. This is internal lifecycle coordination,
+    /// not a user-facing close cancellation primitive.
+    pub fn clear_close(&self) {
+        self.explicit_close.store(false, Ordering::SeqCst);
     }
 }
 
@@ -1243,6 +1251,9 @@ async fn onboarding_inspect_incomplete(
 struct PickRequest {
     purpose: String,
     default_path: Option<String>,
+    /// `save` preserves the original artifact-creation behavior; `open` is
+    /// for choosing an existing protected artifact.
+    mode: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1292,7 +1303,18 @@ async fn onboarding_pick_file(request: PickRequest) -> Result<PickResult, IpcErr
             "file picker purpose is invalid",
         ));
     }
+    let mode = request.mode.as_deref().unwrap_or("save");
+    if !matches!(mode, "open" | "save") {
+        return Err(ipc_error(
+            FailureCategory::Validation,
+            "file picker mode is invalid",
+        ));
+    }
+    if let Some(path) = request.default_path.as_deref() {
+        bounded(path, 4_096, "default path")?;
+    }
     let purpose = request.purpose.clone();
+    let open_existing = mode == "open";
     tauri::async_runtime::spawn_blocking(move || {
         let mut dialog = rfd::FileDialog::new();
         if let Some(path) = request.default_path {
@@ -1301,8 +1323,13 @@ async fn onboarding_pick_file(request: PickRequest) -> Result<PickResult, IpcErr
         if purpose == "local-data-file" {
             dialog = dialog.add_filter("Kavrix vault", &["vault"]);
         }
+        let picked = if open_existing {
+            dialog.pick_file()
+        } else {
+            dialog.save_file()
+        };
         Ok(PickResult {
-            path: dialog.save_file().map(|p| p.to_string_lossy().into_owned()),
+            path: picked.map(|p| p.to_string_lossy().into_owned()),
         })
     })
     .await
@@ -1455,6 +1482,11 @@ fn onboarding_invoke_handler()
         onboarding_inspect_incomplete,
         onboarding_pick_directory,
         onboarding_pick_file,
+        super::updater::updater_status,
+        super::updater::updater_check,
+        super::updater::updater_download,
+        super::updater::updater_install,
+        super::updater::updater_restart,
     ]
 }
 
@@ -1508,6 +1540,7 @@ fn run(
         super::storage::DesktopStorageState::new(profile, database, vault, credential.clone());
     let credential_state = DesktopCredentialState::new(credential.clone());
     let key_security_state = super::security::DesktopKeySecurityState::new(key, security);
+    let execution_activity = super::updater::DesktopExecutionActivity::default();
     let project_state = super::project::DesktopProjectState::new(
         credential.clone(),
         projects,
@@ -1516,6 +1549,7 @@ fn run(
         roots,
         usage,
         execution,
+        execution_activity.clone(),
     );
     let context = tauri::tauri_build_context!();
     let app = tauri::Builder::default()
@@ -1526,6 +1560,9 @@ fn run(
         .manage(storage_state)
         .manage(key_security_state)
         .manage(project_state)
+        .manage(super::updater::DesktopUpdaterState::default())
+        .manage(execution_activity)
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(desktop_invoke_handler())
         .on_window_event(|_window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {

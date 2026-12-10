@@ -130,6 +130,11 @@ const DESKTOP_COMMANDS: &[&str] = &[
     "vault_admin_use",
     "vault_admin_rename",
     "vault_admin_remove",
+    "updater_status",
+    "updater_check",
+    "updater_download",
+    "updater_install",
+    "updater_restart",
 ];
 
 fn main() {

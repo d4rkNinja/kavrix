@@ -1,7 +1,9 @@
 import { useState } from "react"
 import {
   Database,
+  Download,
   Folder,
+  Info,
   Palette,
   RefreshCw,
   ShieldAlert,
@@ -10,8 +12,16 @@ import {
 
 import { Page, PageBody, PageHeader } from "@/components/layout/page"
 import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AppearanceScreen } from "@/features/appearance/screens/AppearanceScreen"
+import { AboutKavrixScreen, UpdatesSettingsSection } from "@/features/updates/updates"
 import type { ProfileSummary, StorageService, VaultMetadata } from "../contracts"
 import {
   NameVaultDialog,
@@ -31,7 +41,20 @@ type Props = {
   onVaultChanged: (vaultId?: string) => void
 }
 
-type SettingsTab = "database" | "profiles" | "vaults" | "appearance"
+type SettingsTab = "database" | "profiles" | "vaults" | "appearance" | "updates" | "about"
+
+const SETTINGS_SECTIONS: Array<{
+  value: SettingsTab
+  label: string
+  icon: typeof Database
+}> = [
+  { value: "database", label: "Storage & Database", icon: Database },
+  { value: "profiles", label: "Profiles", icon: UserRound },
+  { value: "vaults", label: "Vault Management", icon: Folder },
+  { value: "appearance", label: "Appearance", icon: Palette },
+  { value: "updates", label: "Updates", icon: Download },
+  { value: "about", label: "About", icon: Info },
+]
 
 /**
  * Settings shell: one page, a compact secondary navigation, and one section
@@ -49,7 +72,7 @@ export function SettingsScreen({ service, onProfileChanged, onVaultChanged }: Pr
   const [switchVaultTarget, setSwitchVaultTarget] = useState<VaultMetadata | null>(null)
   const [removeVaultTarget, setRemoveVaultTarget] = useState<VaultMetadata | null>(null)
 
-  const showsRefresh = tab !== "appearance"
+  const showsRefresh = tab !== "appearance" && tab !== "updates" && tab !== "about"
 
   return (
     <Tabs
@@ -57,7 +80,10 @@ export function SettingsScreen({ service, onProfileChanged, onVaultChanged }: Pr
       onValueChange={(value) => setTab(value as SettingsTab)}
       className="min-h-0 flex-1 gap-0"
     >
-      <Page>
+      {/* The Page is the container: settings navigation and every section
+          inside respond to the workspace width (which changes when the
+          sidebar resizes), never the window width. */}
+      <Page className="@container">
         <PageHeader
           title="Settings"
           description="Storage, profiles, vaults, and appearance for this installation."
@@ -75,19 +101,57 @@ export function SettingsScreen({ service, onProfileChanged, onVaultChanged }: Pr
             ) : undefined
           }
         >
-          <TabsList variant="line" aria-label="Settings sections" className="max-w-full overflow-x-auto">
-            <TabsTrigger value="database" className="shrink-0">
-              <Database aria-hidden="true" /> Storage &amp; Database
-            </TabsTrigger>
-            <TabsTrigger value="profiles" className="shrink-0">
-              <UserRound aria-hidden="true" /> Profiles
-            </TabsTrigger>
-            <TabsTrigger value="vaults" className="shrink-0">
-              <Folder aria-hidden="true" /> Vault Management
-            </TabsTrigger>
-            <TabsTrigger value="appearance" className="shrink-0">
-              <Palette aria-hidden="true" /> Appearance
-            </TabsTrigger>
+          {/* Compact container width: a select. The four-tab line would
+              exceed ~576px of workspace and previously scroll-clipped the
+              Appearance tab against the edge. */}
+          <Select
+            value={tab}
+            onValueChange={(value) => setTab(value as SettingsTab)}
+            items={SETTINGS_SECTIONS.map((section) => ({
+              value: section.value,
+              label: section.label,
+            }))}
+          >
+            <SelectTrigger aria-label="Settings sections" className="w-full min-w-0 @min-[36rem]:hidden">
+              <SelectValue>
+                {(value: SettingsTab | undefined) => {
+                  const section = SETTINGS_SECTIONS.find((entry) => entry.value === value)
+                  if (!section) return "Settings section"
+                  const Icon = section.icon
+                  return (
+                    <>
+                      <Icon aria-hidden="true" className="size-4 shrink-0" />
+                      <span className="truncate">{section.label}</span>
+                    </>
+                  )
+                }}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {SETTINGS_SECTIONS.map((section) => {
+                const Icon = section.icon
+                return (
+                  <SelectItem key={section.value} value={section.value}>
+                    <Icon aria-hidden="true" className="size-4 shrink-0" />
+                    <span className="truncate">{section.label}</span>
+                  </SelectItem>
+                )
+              })}
+            </SelectContent>
+          </Select>
+          <TabsList
+            variant="line"
+            aria-label="Settings sections"
+            className="hidden max-w-full @min-[36rem]:inline-flex"
+          >
+            {SETTINGS_SECTIONS.map((section) => {
+              const Icon = section.icon
+              return (
+                <TabsTrigger key={section.value} value={section.value} className="min-w-0 shrink">
+                  <Icon aria-hidden="true" /> {section.label}
+                </TabsTrigger>
+              )
+            })}
           </TabsList>
         </PageHeader>
         <PageBody>
@@ -123,6 +187,12 @@ export function SettingsScreen({ service, onProfileChanged, onVaultChanged }: Pr
           </TabsContent>
           <TabsContent value="appearance" className="min-h-0 flex-1">
             <AppearanceScreen />
+          </TabsContent>
+          <TabsContent value="updates" className="min-h-0 flex-1">
+            <UpdatesSettingsSection />
+          </TabsContent>
+          <TabsContent value="about" className="min-h-0 flex-1">
+            <AboutKavrixScreen />
           </TabsContent>
         </PageBody>
       </Page>

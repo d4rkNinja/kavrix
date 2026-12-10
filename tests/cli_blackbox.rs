@@ -2737,8 +2737,8 @@ fn managed_execution_injects_environments_and_propagates_outcomes() {
             .is_some_and(|message| message.contains("agent"))
     );
 
-    // A confirmation-policy reference is denied without explicit confirmation
-    // and no execution record is created for the denied attempt.
+    // A confirmation-policy reference is denied without explicit confirmation,
+    // and the refusal itself is persisted as a terminal denied execution.
     let denied = json_error(&run_protected(
         &config_dir,
         master,
@@ -2765,7 +2765,23 @@ fn managed_execution_injects_environments_and_propagates_outcomes() {
         &[],
         &["usage", "list", "--executions"],
     ));
-    assert_eq!(usage_after_denial["total"].as_u64(), Some(0));
+    assert_eq!(usage_after_denial["total"].as_u64(), Some(1));
+    assert_eq!(
+        usage_after_denial["items"][0]["status"].as_str(),
+        Some("denied")
+    );
+    assert_eq!(
+        usage_after_denial["items"][0]["failureClassification"].as_str(),
+        Some("confirmation-required")
+    );
+    assert_eq!(
+        usage_after_denial["items"][0]["deliveredVariableCount"].as_u64(),
+        Some(0)
+    );
+    assert_eq!(
+        usage_after_denial["items"][0]["credentialReferenceCount"].as_u64(),
+        Some(1)
+    );
 
     // The child receives the resolved variables, a minimal base environment,
     // and nothing from the invoking process environment.
@@ -2876,7 +2892,7 @@ fn managed_execution_injects_environments_and_propagates_outcomes() {
     let executions_output =
         run_protected(&config_dir, master, &[], &["usage", "list", "--executions"]);
     let executions = json_success(&executions_output);
-    assert_eq!(executions["total"].as_u64(), Some(4));
+    assert_eq!(executions["total"].as_u64(), Some(5));
     let active = json_success(&run_protected(
         &config_dir,
         master,
@@ -2914,7 +2930,7 @@ fn managed_execution_injects_environments_and_propagates_outcomes() {
         &[],
         &["usage", "stats"],
     ));
-    assert_eq!(stats["totalExecutions"].as_u64(), Some(4));
+    assert_eq!(stats["totalExecutions"].as_u64(), Some(5));
 
     let export_path = dir.path().join("usage-export.json");
     let export_text = export_path.to_str().expect("utf8 export path").to_owned();
@@ -2990,5 +3006,478 @@ fn managed_execution_injects_environments_and_propagates_outcomes() {
             .exists(),
         "managed execution must not write a plaintext .env file"
     );
+    assert!(!dir.path().join(".env").exists());
+}
+
+#[test]
+#[cfg(windows)]
+#[allow(clippy::too_many_lines)]
+fn windows_managed_execution_injects_isolates_redacts_and_persists_usage() {
+    let _serial = blackbox_serial();
+    let dir = TestDir::new();
+    let master = "blackbox-windows-run-master-passphrase";
+    let recovery = "blackbox-windows-run-recovery-passphrase";
+    let config_dir = init_blackbox_vault(&dir, master, recovery);
+    let work_dir = dir.path().join("work");
+    std::fs::create_dir_all(&work_dir).expect("create child working directory");
+    let working = work_dir
+        .to_str()
+        .expect("utf8 working directory")
+        .to_owned();
+    let direct = "windows-direct-canary";
+    let reference = "windows-reference-canary";
+    let unicode = "ümlaut--✓-canary";
+    let multiline = "line-one\nline-two";
+    let large = "A".repeat(1024);
+
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["project", "create", "Demo"],
+    ));
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["env", "create", "Demo", "dev"],
+    ));
+    let credential = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[reference],
+        &["add", "Windows Reference", "--value-stdin"],
+    ));
+    let credential_id = credential["id"].as_str().expect("credential id").to_owned();
+    for args in [
+        vec![
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "dev",
+            "DIRECT_VALUE",
+            "--value",
+            direct,
+        ],
+        vec![
+            "env", "variable", "add", "Demo", "dev", "UNICODE", "--value", unicode,
+        ],
+        vec![
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "dev",
+            "MULTILINE",
+            "--value",
+            multiline,
+        ],
+        vec![
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "dev",
+            "LARGE",
+            "--value",
+            large.as_str(),
+        ],
+    ] {
+        json_success(&run_protected(&config_dir, master, &[], &args));
+    }
+    json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "env",
+            "variable",
+            "add",
+            "Demo",
+            "dev",
+            "API_TOKEN",
+            "--credential-id",
+            &credential_id,
+            "--field-key",
+            "value",
+        ],
+    ));
+
+    let denied = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--working-directory",
+            &working,
+            "--",
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "exit 0",
+        ],
+    ));
+    assert_eq!(
+        denied["error"]["code"].as_str(),
+        Some("CONFIRMATION_REQUIRED")
+    );
+    let after_denial = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions"],
+    ));
+    assert_eq!(after_denial["total"].as_u64(), Some(1));
+    assert_eq!(after_denial["items"][0]["status"].as_str(), Some("denied"));
+    assert_eq!(
+        after_denial["items"][0]["failureClassification"].as_str(),
+        Some("confirmation-required")
+    );
+    assert_eq!(
+        after_denial["items"][0]["credentialReferenceCount"].as_u64(),
+        Some(1)
+    );
+    assert_eq!(
+        after_denial["items"][0]["deliveredVariableCount"].as_u64(),
+        Some(0)
+    );
+    let denied_execution_id = after_denial["items"][0]["id"]
+        .as_str()
+        .expect("denied execution id")
+        .to_owned();
+    let denied_detail = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "show", &denied_execution_id],
+    ));
+    assert_eq!(
+        denied_detail["execution"]["credentialReferences"]
+            .as_array()
+            .expect("denied credential references")
+            .len(),
+        1
+    );
+    let denied_timeline = denied_detail["timeline"]
+        .as_array()
+        .expect("denied timeline");
+    assert_eq!(denied_timeline.len(), 1);
+    assert_eq!(
+        denied_timeline[0]["eventType"].as_str(),
+        Some("execution-denied")
+    );
+    let denial_stats = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "stats"],
+    ));
+    assert_eq!(denial_stats["totalExecutions"].as_u64(), Some(1));
+    assert_eq!(denial_stats["byEnvironment"][0][1].as_u64(), Some(1));
+    assert_eq!(denial_stats["byCredential"][0][1].as_u64(), Some(1));
+    assert_eq!(denial_stats["byStatus"][0][1].as_u64(), Some(1));
+
+    let dry_output = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--working-directory",
+            &working,
+            "--dry-run",
+            "--",
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "exit 0",
+        ],
+    );
+    let dry = json_success(&dry_output);
+    assert_eq!(dry["authorizedVariableCount"].as_u64(), Some(5));
+    assert_eq!(dry["deliveredVariableCount"].as_u64(), Some(0));
+    assert!(
+        dry["resolvedExecutable"]
+            .as_str()
+            .is_some_and(|path| path.to_ascii_lowercase().ends_with("powershell.exe")),
+        "PowerShell should resolve through PATH: {dry}"
+    );
+    assert_output_has_no_canaries(&dry_output, &[direct, reference]);
+    let after_dry = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions"],
+    ));
+    assert_eq!(after_dry["total"].as_u64(), Some(1));
+
+    let output_command = r#"[Console]::Out.Write($env:DIRECT_VALUE + "|" + $env:API_TOKEN + "|" + $(if ($env:KAVRIX_PARENT_MARKER) { $env:KAVRIX_PARENT_MARKER } else { "unset" }))"#;
+    let injected = run_protected_with_env(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--working-directory",
+            &working,
+            "--",
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            output_command,
+        ],
+        &[
+            ("KAVRIX_PARENT_MARKER", "parent-only"),
+            ("DIRECT_VALUE", "parent-value-that-must-not-win"),
+        ],
+    );
+    let injected_json = json_success(&injected);
+    assert_eq!(injected_json["status"].as_str(), Some("completed"));
+    assert_eq!(injected_json["exitCode"].as_i64(), Some(0));
+    assert_eq!(
+        injected_json["stdout"].as_str(),
+        Some("[REDACTED]|[REDACTED]|unset")
+    );
+    let execution_id = injected_json["executionId"]
+        .as_str()
+        .expect("execution id")
+        .to_owned();
+    assert_output_has_no_canaries(&injected, &[direct, reference]);
+
+    let measure_command = r#"[Console]::Out.Write($env:UNICODE.Length.ToString() + "|" + $env:MULTILINE.Length.ToString() + "|" + $env:LARGE.Length.ToString())"#;
+    let measured = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--working-directory",
+            &working,
+            "--",
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            measure_command,
+        ],
+    );
+    let measured_json = json_success(&measured);
+    let expected = format!(
+        "{}|{}|{}",
+        unicode.chars().count(),
+        multiline.chars().count(),
+        large.len()
+    );
+    assert_eq!(measured_json["stdout"].as_str(), Some(expected.as_str()));
+
+    let failed = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--working-directory",
+            &working,
+            "--",
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "exit 7",
+        ],
+    );
+    assert_eq!(failed.status.code(), Some(7));
+    assert_eq!(json_value(&failed)["exitCode"].as_i64(), Some(7));
+
+    let timed = run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--timeout-ms",
+            "150",
+            "--working-directory",
+            &working,
+            "--",
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Start-Sleep -Seconds 5",
+        ],
+    );
+    assert_eq!(timed.status.code(), Some(124));
+    let timed_json = json_value(&timed);
+    assert_eq!(timed_json["timedOut"].as_bool(), Some(true));
+    assert_eq!(timed_json["status"].as_str(), Some("timed-out"));
+
+    let script = json_error(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &[
+            "run",
+            "-p",
+            "Demo",
+            "-e",
+            "dev",
+            "--confirm",
+            "--working-directory",
+            &working,
+            "--",
+            "fixture.bat",
+        ],
+    ));
+    assert_eq!(script["error"]["code"].as_str(), Some("USAGE_ERROR"));
+
+    // Concurrent managed runs contend for the same encrypted vault. Their
+    // lifecycle writes must be retried/committed without losing terminal state.
+    let concurrent_outputs = std::thread::scope(|scope| {
+        let handles = (0..3)
+            .map(|_| {
+                scope.spawn(|| {
+                    run_protected(
+                        &config_dir,
+                        master,
+                        &[],
+                        &[
+                            "run",
+                            "-p",
+                            "Demo",
+                            "-e",
+                            "dev",
+                            "--confirm",
+                            "--working-directory",
+                            &working,
+                            "--",
+                            "powershell",
+                            "-NoProfile",
+                            "-Command",
+                            "exit 0",
+                        ],
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("join concurrent managed run"))
+            .collect::<Vec<_>>()
+    });
+    for output in &concurrent_outputs {
+        assert!(
+            output.status.success(),
+            "concurrent run failed\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(json_value(output)["status"].as_str(), Some("completed"));
+    }
+
+    let executions_output =
+        run_protected(&config_dir, master, &[], &["usage", "list", "--executions"]);
+    let executions = json_success(&executions_output);
+    assert_eq!(executions["total"].as_u64(), Some(8));
+    assert!(
+        executions["items"]
+            .as_array()
+            .expect("execution items")
+            .iter()
+            .all(|item| {
+                matches!(
+                    item["status"].as_str(),
+                    Some(
+                        "completed"
+                            | "failed"
+                            | "denied"
+                            | "timed-out"
+                            | "cancelled"
+                            | "terminated"
+                            | "interrupted"
+                    )
+                )
+            }),
+        "every concurrent execution must reach terminal recorded state: {executions}"
+    );
+    let active = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--active"],
+    ));
+    assert_eq!(active["total"].as_u64(), Some(0));
+    let detail_output = run_protected(&config_dir, master, &[], &["usage", "show", &execution_id]);
+    let detail = json_success(&detail_output);
+    assert!(detail["timeline"].as_array().expect("timeline").len() >= 3);
+    assert_eq!(
+        detail["execution"]["deliveredVariableCount"].as_u64(),
+        Some(5)
+    );
+    let stats = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "stats"],
+    ));
+    assert_eq!(stats["totalExecutions"].as_u64(), Some(8));
+    assert_eq!(stats["totalEvents"].as_u64(), Some(22));
+
+    let export_path = dir.path().join("usage-export.json");
+    let export_text = export_path.to_str().expect("utf8 export path").to_owned();
+    let export = json_success(&run_protected(
+        &config_dir,
+        master,
+        &[],
+        &["usage", "list", "--executions", "--export", &export_text],
+    ));
+    assert_eq!(export["exported"].as_bool(), Some(true));
+    let export_bytes = std::fs::read(&export_path).expect("read export for canaries");
+    for canary in [direct, reference, unicode, multiline] {
+        assert!(
+            !export_bytes
+                .windows(canary.len())
+                .any(|window| window == canary.as_bytes()),
+            "usage export leaked secret canary {canary}"
+        );
+    }
+    for output in [&injected, &measured, &executions_output, &detail_output] {
+        assert_output_has_no_canaries(output, &[direct, reference]);
+    }
+    let mut leaks = Vec::new();
+    scan_files(
+        dir.path(),
+        &[direct, reference, unicode, multiline],
+        &mut leaks,
+    );
+    assert!(leaks.is_empty(), "plaintext canary leaks: {leaks:?}");
     assert!(!dir.path().join(".env").exists());
 }

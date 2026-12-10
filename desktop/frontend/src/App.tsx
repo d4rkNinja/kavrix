@@ -53,6 +53,7 @@ import { createTauriNoteService } from "@/features/notes/service"
 import { createTauriProjectsService } from "@/features/projects/service"
 import { createTauriStorageService } from "@/features/storage/service"
 import { createKeyRecoveryResetClient } from "@/features/security/recovery-reset"
+import { UpdatesProvider } from "@/features/updates/updates"
 import { createTauriSecurityService } from "@/features/security/service"
 import {
   OrganizationSidebar,
@@ -179,6 +180,20 @@ type Phase =
   | { kind: "unlocked"; status: CredentialAccessStatus }
 
 type ManagementView = "usage" | "security" | "settings"
+
+type ProjectsNavigationSnapshot = {
+  destination: ProjectsDestination
+  project: string
+  environment: string | null
+  management: ManagementView | null
+  usageProjectId?: string
+  usageEnvironmentId?: string
+  usageCredentialId?: string
+}
+
+function projectsNavigationKey(snapshot: ProjectsNavigationSnapshot): string {
+  return JSON.stringify(snapshot)
+}
 
 const MANAGEMENT_ITEMS = [
   { id: "usage", label: "Runtime Activity", icon: Activity },
@@ -427,7 +442,15 @@ function AppContent() {
             onOpenChange={setForgotOpen}
             onPickFile={async (purpose) => {
               try {
-                const result = await onboardingService.pickFile({ purpose })
+                const result = await onboardingService.pickFile({ purpose, mode: "open" })
+                return result.path
+              } catch {
+                return null
+              }
+            }}
+            onPickDirectory={async () => {
+              try {
+                const result = await onboardingService.pickDirectory({ purpose: "configuration-directory" })
                 return result.path
               } catch {
                 return null
@@ -449,6 +472,14 @@ function AppContent() {
       noteService={noteService}
       storageService={storageService}
       securityService={securityService}
+      onPickKeyFile={async (defaultPath, mode = "open") => {
+        try {
+          const result = await onboardingService.pickFile({ purpose: "owner-key-file", defaultPath, mode })
+          return result.path
+        } catch {
+          return null
+        }
+      }}
       organizationService={organizationService}
       dashboardService={dashboardService}
       onLocked={() => transitionToLockedWithBeat()}
@@ -465,6 +496,7 @@ type UnlockedShellProps = {
   noteService: ReturnType<typeof createTauriNoteService>
   storageService: ReturnType<typeof createTauriStorageService>
   securityService: ReturnType<typeof createTauriSecurityService>
+  onPickKeyFile?: (defaultPath?: string, mode?: "open" | "save") => Promise<string | null>
   organizationService: ReturnType<typeof createTauriOrganizationService>
   dashboardService: ReturnType<typeof createTauriDashboardService>
   onLocked: () => void
@@ -544,6 +576,7 @@ function UnlockedWorkspace({
   noteService,
   storageService,
   securityService,
+  onPickKeyFile,
   organizationService,
   dashboardService,
   onLocked,
@@ -921,16 +954,93 @@ function UnlockedWorkspace({
   }
 
 
+  // Projects-mode back/forward navigation. The shell is the single owner of
+  // projects destination, project, environment, and management state, so one
+  // history observes that state instead of every entry point inventing its own.
+  // Vault switches leave the unlocked shell and therefore can never restore a
+  // stale cross-vault selection.
+  const projectsNavigationHistory = useRef<{
+    entries: ProjectsNavigationSnapshot[]
+    index: number
+  }>({ entries: [], index: -1 })
+
+  useEffect(() => {
+    if (mode !== "projects") return
+    const snapshot: ProjectsNavigationSnapshot = {
+      destination: projectsDestination,
+      project: selectedProject,
+      environment: selectedEnvironment,
+      management,
+      usageProjectId,
+      usageEnvironmentId,
+      usageCredentialId,
+    }
+    const key = projectsNavigationKey(snapshot)
+    const history = projectsNavigationHistory.current
+    if (history.index >= 0 && projectsNavigationKey(history.entries[history.index]) === key) return
+    history.entries = history.entries.slice(0, history.index + 1)
+    history.entries.push(snapshot)
+    if (history.entries.length > 100) history.entries.shift()
+    history.index = history.entries.length - 1
+  }, [
+    mode,
+    projectsDestination,
+    selectedProject,
+    selectedEnvironment,
+    management,
+    usageProjectId,
+    usageEnvironmentId,
+    usageCredentialId,
+  ])
+
+  const restoreProjectsNavigation = useCallback((direction: -1 | 1): boolean => {
+    if (mode !== "projects") return false
+    const history = projectsNavigationHistory.current
+    const nextIndex = history.index + direction
+    const target = history.entries[nextIndex]
+    if (!target) return false
+    history.index = nextIndex
+    setProjectsDestination(target.destination)
+    setSelectedProject(target.project)
+    setSelectedEnvironment(target.environment)
+    setRequestedEnvironment(target.environment)
+    setUsageProjectId(target.usageProjectId)
+    setUsageEnvironmentId(target.usageEnvironmentId)
+    setUsageCredentialId(target.usageCredentialId)
+    setManagement(target.management, "projects")
+    if (isMobile) setOpenMobile(false)
+    return true
+  }, [mode, isMobile, setOpenMobile])
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        (event.key === "ArrowLeft" || event.key === "ArrowRight")
+      ) {
+        if (restoreProjectsNavigation(event.key === "ArrowLeft" ? -1 : 1)) {
+          event.preventDefault()
+        }
+        return
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault()
         setCommandOpen((open) => !open)
       }
     }
+    function onMouseDown(event: MouseEvent) {
+      if (event.button !== 3 && event.button !== 4) return
+      if (restoreProjectsNavigation(event.button === 3 ? -1 : 1)) event.preventDefault()
+    }
     window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [])
+    window.addEventListener("mousedown", onMouseDown)
+    return () => {
+      window.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("mousedown", onMouseDown)
+    }
+  }, [restoreProjectsNavigation])
 
   const [locking, setLocking] = useState(false)
 
@@ -1015,7 +1125,7 @@ function UnlockedWorkspace({
 
   return (
     <>
-      <Sidebar collapsible="icon" variant="floating">
+      <Sidebar collapsible="icon" variant="flush">
         <SidebarHeader className="gap-2 p-2 pb-0">
           {/* Product identity: the one brand row. The collapse control lives
               here so it never moves between layouts; in the icon rail the
@@ -1028,8 +1138,8 @@ function UnlockedWorkspace({
             <SidebarTrigger className="shrink-0" />
           </div>
           {/* Workspace controls: vault identity, then the mode tabs. Both are
-              ordinary controls, visually distinct from navigation rows by
-              their bordered surfaces rather than nested containers. */}
+              flat rows on the integrated sidebar field — no bordered boxes;
+              the active mode segment carries the only fill. */}
           <div className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
             <VaultSelector
               vaults={vaults}
@@ -1040,13 +1150,14 @@ function UnlockedWorkspace({
           </div>
           <ModeSwitcher mode={mode} onRequestMode={selectMode} />
         </SidebarHeader>
-        <SidebarContent className="gap-1 px-1">
+        <SidebarContent className={mode === "projects" ? "gap-1 overflow-y-hidden px-1" : "gap-1 px-1"}>
           {mode === "credentials" ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <OrganizationSidebar
                 service={organizationService}
                 selection={organizationSelection}
                 section={credentialSection}
+                routeSuppressed={management !== null}
                 onSectionChange={selectCredentialSection}
                 onSelect={selectOrganization}
                 highlightFolderId={selectedCredentialSidebar?.folderId ?? null}
@@ -1073,8 +1184,10 @@ function UnlockedWorkspace({
               loading={projectInventory.loading}
               error={projectInventory.error}
               destination={projectsDestination}
+              vaultId={activeVaultId}
               selectedProject={selectedProject}
               selectedEnvironment={selectedEnvironment}
+              routeSuppressed={management !== null}
               onSelectProject={(name) => selectProject(name)}
               onSelectEnvironment={(projectName, environmentName) =>
                 selectProject(projectName, environmentName)
@@ -1093,7 +1206,7 @@ function UnlockedWorkspace({
             />
           )}
         </SidebarContent>
-        <SidebarFooter className="gap-1 border-t border-sidebar-border p-2 pt-2">
+        <SidebarFooter className="gap-1 p-2 pt-2">
           <ManagementNavigation active={management} onSelect={selectManagement} inline />
           <SidebarMenu>
             <SidebarMenuItem>
@@ -1115,12 +1228,16 @@ function UnlockedWorkspace({
       </Sidebar>
       <SidebarInset className="min-h-0 bg-transparent">
         {/* The one floating workspace surface, owned by the shell (never by
-            a page): gutter padding mirrors the sidebar's floating panel,
-            and this single rounded, ringed `bg-card` panel is the only
-            outer surface every screen renders inside. Pages add their own
-            internal inset only; they never paint a second outer panel. */}
+            a page): the integrated flush sidebar shares the continuous
+            outer field, and this single rounded, ringed `bg-card` panel is
+            the only floating surface every screen renders inside. Pages add
+            their own internal inset only; they never paint a second outer
+            panel. All page responsiveness keys off this panel's width
+            (Tailwind container queries via @container below), never the
+            window width: it changes when the sidebar is resized or
+            collapsed. */}
         <div className="flex min-h-0 flex-1 flex-col p-(--shell-gap) pr-(--shell-gutter)">
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-(--shell-workspace-radius) bg-card ring-1 ring-border">
+          <div className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-(--shell-workspace-radius) bg-card shadow-(--shadow-workspace) ring-1 ring-border">
         {/* Compact location strip: one row, vertically centered, owns no
             vertical padding of its own. Each page's header sits directly
             below at the standard page inset. */}
@@ -1150,6 +1267,7 @@ function UnlockedWorkspace({
             id="vault-workspace-panel"
             className="flex min-h-0 flex-1 flex-col"
           >
+            <UpdatesProvider>
             <AppErrorBoundary label="The workspace failed to load.">
             <Suspense fallback={<WorkspaceFallback />}>
               <ModeSwitchPanel
@@ -1159,7 +1277,7 @@ function UnlockedWorkspace({
               >
                 {management === "usage" ? (
                   <UsageScreen
-                    key={`${usageProjectId ?? "all-projects"}:${usageEnvironmentId ?? "all-environments"}:${usageCredentialId ?? "all-credentials"}`}
+                    key={`${activeVaultId ?? "no-vault"}:${usageProjectId ?? "all-projects"}:${usageEnvironmentId ?? "all-environments"}:${usageCredentialId ?? "all-credentials"}`}
                     service={projectsService}
                     dashboardService={dashboardService}
                     vaultId={activeVaultId}
@@ -1185,7 +1303,7 @@ function UnlockedWorkspace({
                     }}
                   />
                 ) : management === "security" ? (
-                  <SecurityScreen service={securityService} />
+                  <SecurityScreen service={securityService} onPickKeyFile={onPickKeyFile} />
                 ) : management === "settings" ? (
                   <StorageScreen
                     service={storageService}
@@ -1282,12 +1400,15 @@ function UnlockedWorkspace({
                       setManagement("usage")
                       if (isMobile) setOpenMobile(false)
                     }}
+                    profileLabel={status.profileId}
+                    vaultLabel={vaultLabel}
                     onOpenCredential={openCredentialFromVariable}
                   />
                 )}
               </ModeSwitchPanel>
             </Suspense>
             </AppErrorBoundary>
+            </UpdatesProvider>
           </div>
         </div>
           </div>

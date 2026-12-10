@@ -11,6 +11,7 @@ pub mod project;
 pub mod security;
 pub mod storage;
 pub mod tauri;
+pub mod updater;
 
 #[cfg(test)]
 mod probe_tests;

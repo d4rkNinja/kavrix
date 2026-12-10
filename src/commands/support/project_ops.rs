@@ -789,6 +789,7 @@ fn usage_request(matches: &ArgMatches) -> Result<UsageListRequest, AppError> {
         credential_id: explicit(matches, "credential-id"),
         execution_id: explicit(matches, "execution-id"),
         agent_id: explicit(matches, "agent-id"),
+        event_type: explicit(matches, "event-type"),
         since: explicit(matches, "since"),
         until: explicit(matches, "until"),
         cursor: explicit(matches, "cursor"),
@@ -867,7 +868,7 @@ pub(crate) fn run_usage_list(
             .collect::<Vec<_>>();
         (
             "executions",
-            json!({"items":rows.iter().map(|r|json!({"id":r.id,"correlationId":r.correlation_id,"projectId":r.project_id,"projectName":r.project_name,"environmentNames":r.environment_names,"executable":r.executable,"status":r.status,"requestedAt":r.requested_at,"startedAt":r.started_at,"completedAt":r.completed_at,"durationMs":r.duration_ms,"exitCode":r.exit_code,"failureClassification":r.failure_classification,"profileId":r.profile_id,"agentId":r.agent_id,"requestSource":r.request_source,"runConfigurationId":r.run_configuration_id,"conflictStrategy":r.conflict_strategy,"overriddenVariableCount":r.overridden_variable_count})).collect::<Vec<_>>(),"total":rows.len()}),
+            json!({"items":rows.iter().map(|r|json!({"id":r.id,"correlationId":r.correlation_id,"projectId":r.project_id,"projectName":r.project_name,"environmentNames":r.environment_names,"executable":r.executable,"status":r.status,"requestedAt":r.requested_at,"startedAt":r.started_at,"completedAt":r.completed_at,"durationMs":r.duration_ms,"exitCode":r.exit_code,"failureClassification":r.failure_classification,"profileId":r.profile_id,"agentId":r.agent_id,"requestSource":r.request_source,"runConfigurationId":r.run_configuration_id,"runConfigurationName":r.run_configuration_name,"conflictStrategy":r.conflict_strategy,"overriddenVariableCount":r.overridden_variable_count,"authorizedVariableCount":r.authorized_variable_count,"deliveredVariableCount":r.delivered_variable_count,"credentialReferenceCount":r.credential_reference_count})).collect::<Vec<_>>(),"total":rows.len()}),
         )
     } else {
         let page = usage_service(context)?
@@ -934,8 +935,15 @@ pub(crate) fn run_usage_show(
     let details = usage_service(context)?
         .get_execution(vault(matches).as_deref(), positional(matches, "execution")?)
         .map_err(project_error)?;
+    let credential_references = details
+        .credential_references
+        .iter()
+        .map(|(credential_id, credential_revision, field_key)| {
+            json!({"credentialId":credential_id,"credentialRevision":credential_revision,"fieldKey":field_key})
+        })
+        .collect::<Vec<_>>();
     json_outcome(
-        &json!({"execution":{"id":details.summary.id,"correlationId":details.summary.correlation_id,"projectId":details.summary.project_id,"projectName":details.summary.project_name,"environmentNames":details.summary.environment_names,"executable":details.summary.executable,"arguments":details.arguments,"workingDirectory":details.working_directory,"status":details.summary.status,"requestedAt":details.summary.requested_at,"startedAt":details.summary.started_at,"completedAt":details.summary.completed_at,"durationMs":details.summary.duration_ms,"exitCode":details.summary.exit_code,"failureClassification":details.summary.failure_classification,"profileId":details.summary.profile_id,"agentId":details.summary.agent_id,"requestSource":details.summary.request_source,"runConfigurationId":details.summary.run_configuration_id,"conflictStrategy":details.summary.conflict_strategy,"overriddenVariableCount":details.summary.overridden_variable_count,"authorizedVariableCount":details.authorized_variable_count,"deliveredVariableCount":details.delivered_variable_count,"terminationReason":details.termination_reason,"cleanupOutcome":details.cleanup_outcome,"processId":details.process_id,"runnerProcessId":details.runner_process_id},"timeline":details.timeline}),
+        &json!({"execution":{"id":details.summary.id,"correlationId":details.summary.correlation_id,"projectId":details.summary.project_id,"projectName":details.summary.project_name,"environmentNames":details.summary.environment_names,"environmentIds":details.environment_ids,"environmentRevisions":details.environment_revisions,"credentialReferences":credential_references,"executable":details.summary.executable,"arguments":details.arguments,"workingDirectory":details.working_directory,"status":details.summary.status,"requestedAt":details.summary.requested_at,"startedAt":details.summary.started_at,"completedAt":details.summary.completed_at,"durationMs":details.summary.duration_ms,"exitCode":details.summary.exit_code,"failureClassification":details.summary.failure_classification,"profileId":details.summary.profile_id,"agentId":details.summary.agent_id,"requestSource":details.summary.request_source,"runConfigurationId":details.summary.run_configuration_id,"runConfigurationName":details.summary.run_configuration_name,"conflictStrategy":details.summary.conflict_strategy,"overriddenVariableCount":details.summary.overridden_variable_count,"authorizedVariableCount":details.summary.authorized_variable_count,"deliveredVariableCount":details.delivered_variable_count,"credentialReferenceCount":details.summary.credential_reference_count,"terminationReason":details.termination_reason,"cleanupOutcome":details.cleanup_outcome,"processId":details.process_id,"runnerProcessId":details.runner_process_id},"timeline":details.timeline}),
     )
 }
 

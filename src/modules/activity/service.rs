@@ -9,10 +9,75 @@ use crate::modules::activity::model::{
     ExecutionRecord, MAX_EXECUTION_RECORDS, MAX_USAGE_EVENTS, UsageEventRecord,
 };
 use crate::modules::credential::domain::CredentialError;
+use crate::modules::credential::legacy::StructuredVaultPayload;
 use crate::modules::credential::service::CredentialService;
+use crate::security::crypto::CryptoPrimitives;
 use crate::shared::identifiers::prefixed_uuid4_from_bytes;
 
 pub(crate) type UsageError = CredentialError;
+
+/// Cross-process vault locks are intentionally non-blocking and the lock port
+/// has no wait primitive. Observability writes therefore retry only
+/// revision/lock contention with capped exponential backoff inside one small
+/// time budget. Validation, corruption, lockout, and ambiguous-storage errors
+/// still fail immediately and are never retried into a duplicate write.
+const OBSERVABILITY_CONFLICT_RETRY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const OBSERVABILITY_CONFLICT_INITIAL_CAP: std::time::Duration =
+    std::time::Duration::from_millis(50);
+const OBSERVABILITY_CONFLICT_MAX_CAP: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Full-jitter backoff state. This is only a non-security retry decorrelation
+/// sequence; it is never used for keys, identifiers, or authorization.
+fn next_conflict_delay(state: &mut u64, cap: std::time::Duration) -> std::time::Duration {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    let bound = u64::try_from(cap.as_millis()).unwrap_or(u64::MAX).max(1);
+    std::time::Duration::from_millis(1 + (*state % bound))
+}
+
+fn conflict_delay_seed() -> u64 {
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0x9e37_79b9_7f4a_7c15, |duration| {
+            duration.as_secs().rotate_left(32) ^ u64::from(duration.subsec_nanos())
+        });
+    time ^ u64::from(std::process::id()).rotate_left(32) | 1
+}
+
+fn mutate_observability<T>(
+    credential: &CredentialService,
+    vault_id: Option<&str>,
+    mut operation: impl FnMut(
+        &mut StructuredVaultPayload,
+        &str,
+        &dyn CryptoPrimitives,
+    ) -> Result<T, UsageError>,
+) -> Result<T, UsageError> {
+    let started = std::time::Instant::now();
+    let mut cap = OBSERVABILITY_CONFLICT_INITIAL_CAP;
+    let mut jitter = conflict_delay_seed();
+    loop {
+        match credential.mutate(vault_id, |payload, timestamp, crypto| {
+            operation(payload, timestamp, crypto)
+        }) {
+            Ok((output, _)) => return Ok(output),
+            Err(CredentialError::Conflict) => {
+                let elapsed = started.elapsed();
+                if elapsed >= OBSERVABILITY_CONFLICT_RETRY_TIMEOUT {
+                    return Err(CredentialError::Conflict);
+                }
+                let Some(remaining) = OBSERVABILITY_CONFLICT_RETRY_TIMEOUT.checked_sub(elapsed)
+                else {
+                    return Err(CredentialError::Conflict);
+                };
+                std::thread::sleep(next_conflict_delay(&mut jitter, cap).min(remaining));
+                cap = cap.saturating_mul(2).min(OBSERVABILITY_CONFLICT_MAX_CAP);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UsageListRequest {
@@ -22,6 +87,7 @@ pub(crate) struct UsageListRequest {
     pub credential_id: Option<String>,
     pub execution_id: Option<String>,
     pub agent_id: Option<String>,
+    pub event_type: Option<String>,
     pub since: Option<String>,
     pub until: Option<String>,
     pub cursor: Option<String>,
@@ -95,8 +161,12 @@ pub(crate) struct UsageExecutionSummary {
     pub agent_id: Option<String>,
     pub request_source: String,
     pub run_configuration_id: Option<String>,
+    pub run_configuration_name: Option<String>,
     pub conflict_strategy: Option<String>,
     pub overridden_variable_count: usize,
+    pub authorized_variable_count: usize,
+    pub delivered_variable_count: usize,
+    pub credential_reference_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,9 +190,13 @@ pub(crate) struct UsageExecutionDetails {
 pub(crate) struct UsageStatistics {
     pub total_events: usize,
     pub total_executions: usize,
+    /// Dimension associations for execution records plus independent
+    /// non-execution events. Execution lifecycle events are represented by
+    /// their execution record rather than counted repeatedly.
     pub by_project: Vec<(String, usize)>,
     pub by_environment: Vec<(String, usize)>,
     pub by_credential: Vec<(String, usize)>,
+    /// Status counts for execution records plus independent non-execution events.
     pub by_status: Vec<(String, usize)>,
     pub first_event_at: Option<String>,
     pub last_event_at: Option<String>,
@@ -151,8 +225,12 @@ fn execution_summary(record: &ExecutionRecord) -> UsageExecutionSummary {
         agent_id: record.agent_id.clone(),
         request_source: record.request_source.clone(),
         run_configuration_id: record.run_configuration_id.clone(),
+        run_configuration_name: record.run_configuration_name.clone(),
         conflict_strategy: record.conflict_strategy.clone(),
         overridden_variable_count: record.overridden_variable_count,
+        authorized_variable_count: record.authorized_variable_count,
+        delivered_variable_count: record.delivered_variable_count,
+        credential_reference_count: record.credential_references.len(),
     }
 }
 
@@ -219,6 +297,10 @@ impl UsageService {
                                     .agent_id
                                     .as_deref()
                                     .is_none_or(|value| event.agent_id.as_deref() == Some(value))
+                                && request
+                                    .event_type
+                                    .as_deref()
+                                    .is_none_or(|value| event.event_type == value)
                                 && request
                                     .since
                                     .as_deref()
@@ -364,7 +446,25 @@ impl UsageService {
             let mut by_environment = std::collections::BTreeMap::new();
             let mut by_credential = std::collections::BTreeMap::new();
             let mut by_status = std::collections::BTreeMap::new();
-            for event in &payload.usage_events {
+            for execution in &payload.executions {
+                *by_project
+                    .entry(execution.project_id.clone())
+                    .or_insert(0usize) += 1;
+                for id in &execution.environment_ids {
+                    *by_environment.entry(id.clone()).or_insert(0usize) += 1;
+                }
+                for reference in &execution.credential_references {
+                    *by_credential
+                        .entry(reference.credential_id.clone())
+                        .or_insert(0usize) += 1;
+                }
+                *by_status.entry(execution.status.clone()).or_insert(0usize) += 1;
+            }
+            for event in payload
+                .usage_events
+                .iter()
+                .filter(|event| event.execution_id.is_none())
+            {
                 if let Some(id) = &event.project_id {
                     *by_project.entry(id.clone()).or_insert(0usize) += 1;
                 }
@@ -466,7 +566,7 @@ impl UsageService {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // One explicit argument per recorded event dimension.
+#[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)] // Owned evidence must survive bounded conflict retries.
 fn push_usage_event(
     credential: &CredentialService,
     vault_id: Option<&str>,
@@ -480,119 +580,238 @@ fn push_usage_event(
     status: &str,
     metadata: Option<Value>,
 ) -> Result<String, UsageError> {
-    let (id, _) = credential.mutate(vault_id, |payload, timestamp, crypto| {
-        let bytes = crypto
-            .random_bytes(16)
-            .map_err(|_| CredentialError::Crypto)?;
-        let mut raw = [0u8; 16];
-        raw.copy_from_slice(bytes.expose_secret());
-        let id = prefixed_uuid4_from_bytes("usage_", &raw);
-        let sequence = execution_id.as_deref().map_or(1, |target| {
-            let existing = payload
-                .usage_events
-                .iter()
-                .filter(|event| event.execution_id.as_deref() == Some(target))
-                .count();
-            // Event validation rejects sequences beyond the per-execution cap.
-            u32::try_from(existing).map_or(u32::MAX, |existing| existing.saturating_add(1))
+    mutate_observability(credential, vault_id, |payload, timestamp, crypto| {
+        insert_usage_event_in_payload(
+            payload,
+            timestamp,
+            crypto,
+            event_type,
+            resource_type,
+            resource_id.clone(),
+            execution_id.clone(),
+            project_id.clone(),
+            environment_id.clone(),
+            credential_id.clone(),
+            status,
+            metadata.clone(),
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)] // One explicit argument per recorded event dimension.
+fn insert_usage_event_in_payload(
+    payload: &mut StructuredVaultPayload,
+    timestamp: &str,
+    crypto: &dyn CryptoPrimitives,
+    event_type: &str,
+    resource_type: &str,
+    resource_id: Option<String>,
+    execution_id: Option<String>,
+    project_id: Option<String>,
+    environment_id: Option<String>,
+    credential_id: Option<String>,
+    status: &str,
+    metadata: Option<Value>,
+) -> Result<String, UsageError> {
+    let bytes = crypto
+        .random_bytes(16)
+        .map_err(|_| CredentialError::Crypto)?;
+    let mut raw = [0u8; 16];
+    raw.copy_from_slice(bytes.expose_secret());
+    let id = prefixed_uuid4_from_bytes("usage_", &raw);
+    let sequence = execution_id.as_deref().map_or(1, |target| {
+        let existing = payload
+            .usage_events
+            .iter()
+            .filter(|event| event.execution_id.as_deref() == Some(target))
+            .count();
+        // Event validation rejects sequences beyond the per-execution cap.
+        u32::try_from(existing).map_or(u32::MAX, |existing| existing.saturating_add(1))
+    });
+    payload.version = payload.version.max(5);
+    let event = UsageEventRecord {
+        id: id.clone(),
+        execution_id,
+        sequence,
+        event_type: event_type.into(),
+        resource_type: resource_type.into(),
+        resource_id,
+        project_id,
+        environment_id,
+        credential_id,
+        vault_id: payload.vault_id.clone(),
+        profile_id: None,
+        agent_id: None,
+        status: status.into(),
+        timestamp: timestamp.into(),
+        metadata,
+    };
+    // The retained events are kept in (timestamp, id) order and ids
+    // are unique, so inserting at the exact position produces the
+    // same total order as sorting the whole bounded vector after
+    // every append.
+    let position = payload.usage_events.partition_point(|existing| {
+        (existing.timestamp.as_str(), existing.id.as_str())
+            <= (event.timestamp.as_str(), event.id.as_str())
+    });
+    payload.usage_events.insert(position, event);
+    // A payload written by an older build may not be ordered, so
+    // repair it instead of assuming the insertion kept the
+    // invariant.
+    if !payload.usage_events.is_sorted_by(|left, right| {
+        (left.timestamp.as_str(), left.id.as_str()) <= (right.timestamp.as_str(), right.id.as_str())
+    }) {
+        payload.usage_events.sort_by(|left, right| {
+            left.timestamp
+                .cmp(&right.timestamp)
+                .then(left.id.cmp(&right.id))
         });
-        payload.version = payload.version.max(5);
-        let event = UsageEventRecord {
-            id: id.clone(),
-            execution_id,
-            sequence,
-            event_type: event_type.into(),
-            resource_type: resource_type.into(),
-            resource_id,
-            project_id,
-            environment_id,
-            credential_id,
-            vault_id: payload.vault_id.clone(),
-            profile_id: None,
-            agent_id: None,
-            status: status.into(),
-            timestamp: timestamp.into(),
-            metadata,
-        };
-        // The retained events are kept in (timestamp, id) order and ids
-        // are unique, so inserting at the exact position produces the
-        // same total order as sorting the whole bounded vector after
-        // every append.
-        let position = payload.usage_events.partition_point(|existing| {
-            (existing.timestamp.as_str(), existing.id.as_str())
-                <= (event.timestamp.as_str(), event.id.as_str())
-        });
-        payload.usage_events.insert(position, event);
-        // A payload written by an older build may not be ordered, so
-        // repair it instead of assuming the insertion kept the
-        // invariant.
-        if !payload.usage_events.is_sorted_by(|left, right| {
-            (left.timestamp.as_str(), left.id.as_str())
-                <= (right.timestamp.as_str(), right.id.as_str())
-        }) {
-            payload.usage_events.sort_by(|left, right| {
-                left.timestamp
-                    .cmp(&right.timestamp)
-                    .then(left.id.cmp(&right.id))
-            });
-        }
-        if payload.usage_events.len() > MAX_USAGE_EVENTS {
-            let overflow = payload.usage_events.len() - MAX_USAGE_EVENTS;
-            payload.usage_events.drain(..overflow);
-        }
-        Ok(id)
-    })?;
+    }
+    if payload.usage_events.len() > MAX_USAGE_EVENTS {
+        let overflow = payload.usage_events.len() - MAX_USAGE_EVENTS;
+        payload.usage_events.drain(..overflow);
+    }
     Ok(id)
 }
 
-impl UsageService {
-    /// Inserts or updates one bounded execution record in the encrypted vault payload.
-    /// The caller supplies a fully non-secret record; only status/progress fields may
-    /// change on update.
-    pub(crate) fn upsert_execution(
-        &self,
-        vault_id: Option<&str>,
-        record: ExecutionRecord,
-    ) -> Result<(), UsageError> {
-        let target_id = record.id.clone();
-        self.credential
-            .mutate(vault_id, |payload, _timestamp, _crypto| {
-                payload.version = payload.version.max(5);
-                if let Some(existing) = payload
-                    .executions
-                    .iter_mut()
-                    .find(|execution| execution.id == target_id)
-                {
-                    if existing.revision.checked_add(1) != Some(record.revision) {
-                        return Err(CredentialError::Conflict);
-                    }
-                    *existing = record;
-                } else {
-                    if payload.executions.len() >= MAX_EXECUTION_RECORDS {
-                        payload
-                            .executions
-                            .sort_by(|left, right| left.requested_at.cmp(&right.requested_at));
-                        payload.executions.remove(0);
-                    }
-                    payload.executions.push(record);
-                }
-                Ok(())
-            })?;
-        Ok(())
-    }
+fn update_execution_in_payload(
+    payload: &mut StructuredVaultPayload,
+    execution_id: &str,
+    mutate: &mut dyn FnMut(&mut ExecutionRecord),
+) -> Result<(), UsageError> {
+    payload.version = payload.version.max(5);
+    let Some(existing) = payload
+        .executions
+        .iter_mut()
+        .find(|execution| execution.id == execution_id)
+    else {
+        return Err(CredentialError::NotFound);
+    };
+    mutate(existing);
+    existing.revision = existing
+        .revision
+        .checked_add(1)
+        .ok_or(CredentialError::Conflict)?;
+    Ok(())
+}
 
-    pub(crate) fn read_execution_record(
+fn upsert_execution_in_payload(
+    payload: &mut StructuredVaultPayload,
+    record: ExecutionRecord,
+) -> Result<(), UsageError> {
+    payload.version = payload.version.max(5);
+    if let Some(existing) = payload
+        .executions
+        .iter_mut()
+        .find(|execution| execution.id == record.id)
+    {
+        if existing.revision.checked_add(1) != Some(record.revision) {
+            return Err(CredentialError::Conflict);
+        }
+        *existing = record;
+    } else {
+        if payload.executions.len() >= MAX_EXECUTION_RECORDS {
+            payload
+                .executions
+                .sort_by(|left, right| left.requested_at.cmp(&right.requested_at));
+            payload.executions.remove(0);
+        }
+        payload.executions.push(record);
+    }
+    Ok(())
+}
+
+impl UsageService {
+    /// Mutates one execution inside the same vault revision transaction that
+    /// commits it. Unlike a read-modify-write through two service calls, an
+    /// unrelated concurrent vault mutation cannot make the supplied revision
+    /// stale between read and write.
+    pub(crate) fn update_execution(
         &self,
         vault_id: Option<&str>,
         execution_id: &str,
-    ) -> Result<ExecutionRecord, UsageError> {
-        self.credential.read_payload(vault_id, |payload| {
-            payload
-                .executions
-                .iter()
-                .find(|execution| execution.id == execution_id)
-                .cloned()
-                .ok_or(CredentialError::NotFound)
+        mutate_record: impl FnMut(&mut ExecutionRecord),
+    ) -> Result<(), UsageError> {
+        let execution_id = execution_id.to_owned();
+        let mut mutate_record = mutate_record;
+        mutate_observability(
+            &self.credential,
+            vault_id,
+            |payload, _timestamp, _crypto| {
+                update_execution_in_payload(payload, &execution_id, &mut mutate_record)
+            },
+        )
+    }
+
+    /// Atomically mutates one execution and appends its lifecycle event in the
+    /// same encrypted vault mutation. Either both records commit or neither does.
+    #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)] // Owned evidence must survive bounded conflict retries.
+    pub(crate) fn update_execution_lifecycle_with_event(
+        &self,
+        vault_id: Option<&str>,
+        execution_id: &str,
+        project_id: &str,
+        event_type: &str,
+        status: &str,
+        metadata: Option<Value>,
+        mutate_record: impl FnMut(&mut ExecutionRecord),
+    ) -> Result<String, UsageError> {
+        let execution_id = execution_id.to_owned();
+        let project_id = project_id.to_owned();
+        let mut mutate_record = mutate_record;
+        mutate_observability(&self.credential, vault_id, |payload, timestamp, crypto| {
+            update_execution_in_payload(payload, &execution_id, &mut mutate_record)?;
+            insert_usage_event_in_payload(
+                payload,
+                timestamp,
+                crypto,
+                event_type,
+                "execution",
+                Some(execution_id.clone()),
+                Some(execution_id.clone()),
+                Some(project_id.clone()),
+                None,
+                None,
+                status,
+                metadata.clone(),
+            )
+        })
+    }
+
+    /// Atomically inserts or updates one execution record and its first timeline
+    /// event in the same encrypted vault mutation. Either both records commit
+    /// or neither does.
+    #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)] // Owned evidence must survive bounded conflict retries.
+    pub(crate) fn upsert_execution_with_event(
+        &self,
+        vault_id: Option<&str>,
+        record: ExecutionRecord,
+        event_type: &str,
+        resource_type: &str,
+        resource_id: Option<String>,
+        execution_id: Option<String>,
+        project_id: Option<String>,
+        environment_id: Option<String>,
+        credential_id: Option<String>,
+        status: &str,
+        metadata: Option<Value>,
+    ) -> Result<String, UsageError> {
+        mutate_observability(&self.credential, vault_id, |payload, timestamp, crypto| {
+            upsert_execution_in_payload(payload, record.clone())?;
+            insert_usage_event_in_payload(
+                payload,
+                timestamp,
+                crypto,
+                event_type,
+                resource_type,
+                resource_id.clone(),
+                execution_id.clone(),
+                project_id.clone(),
+                environment_id.clone(),
+                credential_id.clone(),
+                status,
+                metadata.clone(),
+            )
         })
     }
 }
