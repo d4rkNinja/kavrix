@@ -151,9 +151,67 @@ struct StatusResult {
     state: &'static str,
     can_initialize: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    can_add_profile: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     profile_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    profiles: Option<Vec<String>>,
+    /// Verified presence of the current profile's local vault file.
+    /// Absent (null) means not applicable (MongoDB, no profile).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    storage_file_present: Option<bool>,
+    /// Verified presence of the current profile's owner key file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_file_present: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+}
+
+fn onboarding_status_for_installed(
+    value: &serde_json::Value,
+    current: Option<String>,
+    profiles: Vec<String>,
+) -> StatusResult {
+    // An existing installation is not a dead end: the onboarding engine can
+    // initialize an additional profile without touching the registered one.
+    // The form still refuses to overwrite any existing artifact; this only
+    // lifts the blanket status block.
+    let storage_file_present = value
+        .get("storageFilePresent")
+        .and_then(serde_json::Value::as_bool);
+    let key_file_present = value
+        .get("keyFilePresent")
+        .and_then(serde_json::Value::as_bool);
+    // A registry entry pointing at absent files is not a usable
+    // installation: unlocking cannot succeed. Say so plainly and keep setup
+    // (create new, or register the vault again after its files are restored)
+    // available instead of pretending the vault is stored here.
+    let missing_message = if storage_file_present == Some(false) {
+        Some(
+            "This device has a Kavrix profile, but its vault file is not on this computer. Restore the vault and owner key files, or set up a new vault / register an existing one."
+                .into(),
+        )
+    } else if key_file_present == Some(false) {
+        Some(
+            "This device has a Kavrix profile, but its owner key file is not on this computer. Restore the owner key file, or set up a new vault / register an existing one."
+                .into(),
+        )
+    } else {
+        None
+    };
+    StatusResult {
+        state: "configured",
+        can_initialize: true,
+        can_add_profile: Some(true),
+        profile_id: current,
+        profiles: Some(profiles),
+        storage_file_present,
+        key_file_present,
+        message: Some(missing_message.unwrap_or_else(|| {
+            "Kavrix is already configured. You can add another profile without overwriting it."
+                .into()
+        })),
+    }
 }
 
 #[tauri::command]
@@ -173,13 +231,18 @@ async fn onboarding_status(
             .get("currentProfile")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
+        let profiles = value
+            .get("profiles")
+            .and_then(serde_json::Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| entry.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         if installed {
-            return Ok(StatusResult {
-                state: "configured",
-                can_initialize: false,
-                profile_id: current,
-                message: Some("Kavrix is already configured.".into()),
-            });
+            return Ok(onboarding_status_for_installed(&value, current, profiles));
         }
 
         // The registry can be absent after interrupted initialization. Probe
@@ -212,21 +275,36 @@ async fn onboarding_status(
             "clean" => StatusResult {
                 state: "not-configured",
                 can_initialize: true,
+                can_add_profile: None,
                 profile_id: None,
+                profiles: None,
+                storage_file_present: None,
+                key_file_present: None,
                 message: Some("No existing Kavrix installation was detected.".into()),
             },
             "complete-no-incomplete-evidence" => StatusResult {
                 state: "configured",
-                can_initialize: false,
+                can_initialize: true,
+                can_add_profile: Some(true),
                 profile_id: None,
-                message: Some("Kavrix appears to be configured.".into()),
+                profiles: None,
+                storage_file_present: None,
+                key_file_present: None,
+                message: Some(
+                    "Kavrix appears to be configured. You can add another profile without overwriting it."
+                        .into(),
+                ),
             },
             _ => StatusResult {
                 state: "incomplete",
                 can_initialize: false,
+                can_add_profile: None,
                 profile_id: None,
+                profiles: None,
+                storage_file_present: None,
+                key_file_present: None,
                 message: Some(
-                    "Incomplete initialization artifacts were detected at the default locations; inspect them before retrying."
+                    "Kavrix artifacts remain at the default locations, but no readable profile registry was found for them. Inspect the incomplete setup before retrying; setup will not overwrite retained artifacts."
                         .into(),
                 ),
             },
@@ -300,6 +378,7 @@ where
 #[serde(deny_unknown_fields)]
 struct InitTransport {
     operation_id: Option<String>,
+    additional_profile: Option<bool>,
     profile_id: String,
     storage: StorageConfig,
     key_file: String,
@@ -823,6 +902,7 @@ async fn onboarding_initialize(
     };
     let key_file = request.key_file.clone();
     let recovery_file = request.recovery_file.clone();
+    let additional_profile = request.additional_profile.unwrap_or(false);
     let engine_request = request.into_engine();
     tauri::async_runtime::spawn_blocking(move || {
         let _slot_guard = slot_guard;
@@ -840,10 +920,22 @@ async fn onboarding_initialize(
                 },
             );
         };
-        let outcome = service
-            .engine()
-            .onboarding_initialize(&engine_request, &cancellation, Some(&mut sink))
-            .map_err(|error| ipc_error(error.category, error.message));
+        // First installation stays strictly guarded. An explicit
+        // additional-profile request routes to the engine entry point that
+        // preserves existing registry entries while still refusing any
+        // occupied artifact destination.
+        let outcome = if additional_profile {
+            service.engine().onboarding_initialize_additional_profile(
+                &engine_request,
+                &cancellation,
+                Some(&mut sink),
+            )
+        } else {
+            service
+                .engine()
+                .onboarding_initialize(&engine_request, &cancellation, Some(&mut sink))
+        }
+        .map_err(|error| ipc_error(error.category, error.message));
         let receipt: InitializationReceipt = outcome?;
         Ok(InitializationResultOut {
             status: "completed",
@@ -1274,6 +1366,12 @@ pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
         super::organization::note_unpin,
         super::organization::note_remove,
         super::organization::note_list_for_credential,
+        super::organization::note_duplicate,
+        super::organization::note_history_list,
+        super::organization::note_history_reveal,
+        super::organization::note_history_restore,
+        super::organization::note_restore_archived,
+        super::organization::note_list_archived,
         super::storage::profile_list,
         super::storage::profile_status,
         super::storage::profile_use,
@@ -1315,6 +1413,8 @@ pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
         super::project::environment_compare,
         super::project::environment_validate,
         super::project::environment_variable_add,
+        super::project::environment_variable_add_batch,
+        super::project::environment_import_selected,
         super::project::environment_variable_update,
         super::project::environment_variable_remove,
         super::project::usage_list,
@@ -1324,6 +1424,16 @@ pub(crate) fn credential_organization_invoke_handler<R: tauri::Runtime>()
         super::project::analytics_credentials_dashboard,
         super::project::analytics_projects_dashboard,
         super::project::execution_run,
+        super::project::execution_preview,
+        super::project::run_configuration_list,
+        super::project::run_configuration_create,
+        super::project::run_configuration_update,
+        super::project::run_configuration_duplicate,
+        super::project::run_configuration_remove,
+        super::project::project_root_get,
+        super::project::project_root_set,
+        super::project::project_root_clear,
+        super::project::project_pick_directory,
     ]
 }
 
@@ -1369,6 +1479,7 @@ fn desktop_invoke_handler()
 #[allow(
     clippy::default_trait_access,
     clippy::manual_string_new,
+    clippy::needless_pass_by_value, // Wired services are shared with the project state below.
     clippy::single_match_else,
     clippy::too_many_arguments // Invoke routing receives every wired service explicitly.
 )]
@@ -1382,6 +1493,8 @@ fn run(
     security: Arc<SecurityService>,
     projects: Arc<ProjectService>,
     environments: Arc<EnvironmentService>,
+    run_configurations: Arc<crate::modules::project::RunConfigurationService>,
+    roots: Arc<crate::infrastructure::project_roots::FsProjectRootResolver>,
     usage: Arc<UsageService>,
     execution: Arc<ExecutionService>,
     folders: FolderService,
@@ -1393,10 +1506,17 @@ fn run(
         super::organization::DesktopOrganizationState::new(folders, tags, notes);
     let storage_state =
         super::storage::DesktopStorageState::new(profile, database, vault, credential.clone());
-    let credential_state = DesktopCredentialState::new(credential);
+    let credential_state = DesktopCredentialState::new(credential.clone());
     let key_security_state = super::security::DesktopKeySecurityState::new(key, security);
-    let project_state =
-        super::project::DesktopProjectState::new(projects, environments, usage, execution);
+    let project_state = super::project::DesktopProjectState::new(
+        credential.clone(),
+        projects,
+        environments,
+        run_configurations,
+        roots,
+        usage,
+        execution,
+    );
     let context = tauri::tauri_build_context!();
     let app = tauri::Builder::default()
         .manage(DesktopCloseState::new())
@@ -1462,6 +1582,8 @@ pub struct TauriDesktopLauncher {
     security: Arc<SecurityService>,
     projects: Arc<ProjectService>,
     environments: Arc<EnvironmentService>,
+    run_configurations: Arc<crate::modules::project::RunConfigurationService>,
+    roots: Arc<crate::infrastructure::project_roots::FsProjectRootResolver>,
     usage: Arc<UsageService>,
     execution: Arc<ExecutionService>,
     folders: Arc<FolderService>,
@@ -1482,6 +1604,8 @@ impl TauriDesktopLauncher {
         security: Arc<SecurityService>,
         projects: Arc<ProjectService>,
         environments: Arc<EnvironmentService>,
+        run_configurations: Arc<crate::modules::project::RunConfigurationService>,
+        roots: Arc<crate::infrastructure::project_roots::FsProjectRootResolver>,
         usage: Arc<UsageService>,
         execution: Arc<ExecutionService>,
         folders: Arc<FolderService>,
@@ -1498,6 +1622,8 @@ impl TauriDesktopLauncher {
             security,
             projects,
             environments,
+            run_configurations,
+            roots,
             usage,
             execution,
             folders,
@@ -1519,6 +1645,8 @@ impl crate::core::contracts::DesktopLauncher for TauriDesktopLauncher {
             self.security.clone(),
             self.projects.clone(),
             self.environments.clone(),
+            self.run_configurations.clone(),
+            self.roots.clone(),
             self.usage.clone(),
             self.execution.clone(),
             self.folders.as_ref().clone(),
@@ -1667,6 +1795,25 @@ mod tests {
         let serialized = value.to_string();
         assert!(!serialized.contains("\"bound\""));
         assert!(!serialized.contains("mongodb://"));
+    }
+
+    #[test]
+    fn initialization_transport_preserves_explicit_additional_profile_flag() {
+        let transport: InitTransport = serde_json::from_str(
+            r#"{
+                "additionalProfile":true,
+                "profileId":"second",
+                "storage":{"type":"local","dataFile":"/safe/data.vault"},
+                "keyFile":"/safe/key","recoveryFile":"/safe/recovery",
+                "vault":{"name":"Personal"},
+                "masterPassphrase":"master-passphrase-16+",
+                "masterPassphraseConfirmation":"master-passphrase-16+",
+                "recoveryPassphrase":"recovery-passphrase-16+",
+                "recoveryPassphraseConfirmation":"recovery-passphrase-16+"
+            }"#,
+        )
+        .expect("additional-profile transport must parse");
+        assert_eq!(transport.additional_profile, Some(true));
     }
 
     #[test]

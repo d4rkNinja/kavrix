@@ -33,6 +33,7 @@ import {
   type OnboardingPreviewResult,
   type OnboardingProgressEventPayload,
   type OnboardingProgressStage,
+  type OnboardingRegisterExistingRequest,
   type OnboardingStatusRequest,
   type OnboardingStatusResult,
   type OnboardingStorageConfig,
@@ -474,8 +475,13 @@ function parseInitializationResult(
   if (storageType !== "local" && storageType !== "mongodb") {
     throw malformedResponse(operation)
   }
+  const outcome = record.outcome
+  if (outcome !== undefined && outcome !== "created" && outcome !== "registered") {
+    throw malformedResponse(operation)
+  }
   requireAllowedKeys(record, [
     "status",
+    "outcome",
     "profileId",
     "databaseId",
     "vaultId",
@@ -522,6 +528,7 @@ function parseInitializationResult(
   }
   return {
     status: "completed",
+    outcome: outcome ?? "created",
     profileId: requireString(record, "profileId", operation, 128),
     databaseId: requireString(record, "databaseId", operation, 128),
     vaultId: requireString(record, "vaultId", operation, 128),
@@ -534,13 +541,108 @@ function parseInitializationResult(
   }
 }
 
+/**
+ * Adapts the secret-free ProfileOut returned by `profile_register` into the
+ * onboarding completion result. Registration proves owner-key access and
+ * key/database binding; verification flags only claim what the engine
+ * actually checked — no new vault or recovery kit was created here.
+ */
+function parseRegisteredProfile(
+  value: unknown,
+  operation: string,
+  request: OnboardingRegisterExistingRequest,
+): OnboardingInitializationResult {
+  assertNoSecretResponseKeys(value, operation)
+  const record = requireRecord(value, operation)
+  requireAllowedKeys(
+    record,
+    [
+      "id",
+      "current",
+      "keyFile",
+      "storage",
+      "databaseId",
+      "defaultVaultId",
+      "keyFilePresent",
+      "storagePresent",
+      "databasePresent",
+    ],
+    operation,
+  )
+  const profileId = requireString(record, "id", operation, 128)
+  const databaseId = requireString(record, "databaseId", operation, 128)
+  const keyFile = requireString(record, "keyFile", operation)
+  for (const flag of ["current", "keyFilePresent", "storagePresent", "databasePresent"]) {
+    const value = record[flag]
+    if (value !== undefined && typeof value !== "boolean") {
+      throw malformedResponse(operation)
+    }
+  }
+  if (
+    record.defaultVaultId !== null &&
+    record.defaultVaultId !== undefined &&
+    (typeof record.defaultVaultId !== "string" ||
+      record.defaultVaultId.length > 128)
+  ) {
+    throw malformedResponse(operation)
+  }
+  const storage = requireRecord(record.storage, operation)
+  requireAllowedKeys(
+    storage,
+    ["kind", "location", "dataFile", "database", "databaseCollection", "vaultCollection"],
+    operation,
+  )
+  const kind = storage.kind
+  if (kind !== "local" && kind !== "mongodb") {
+    throw malformedResponse(operation)
+  }
+  const location =
+    typeof storage.location === "string" && storage.location.length > 0
+      ? storage.location
+      : request.storage.type === "mongodb"
+        ? request.storage.database
+        : request.storage.dataFile
+  const vaultId = record.defaultVaultId
+  return {
+    status: "completed",
+    outcome: "registered",
+    profileId,
+    databaseId,
+    vaultId: typeof vaultId === "string" ? vaultId : "",
+    storageType: kind,
+    storageLocation: location,
+    keyFile,
+    recoveryFile: "",
+    recoveryReady: false,
+    verification: {
+      keyFileAuthenticated: true,
+      datastoreReadbackAuthenticated: true,
+      recoveryKitAuthenticated: false,
+      profileSelected: true,
+    },
+  }
+}
+
 function parseStatusResult(
   value: unknown,
   operation: string,
 ): OnboardingStatusResult {
   assertNoSecretResponseKeys(value, operation)
   const record = requireRecord(value, operation)
-  requireAllowedKeys(record, ["state", "canInitialize", "profileId", "message"], operation)
+  requireAllowedKeys(
+    record,
+    [
+      "state",
+      "canInitialize",
+      "canAddProfile",
+      "profileId",
+      "profiles",
+      "storageFilePresent",
+      "keyFilePresent",
+      "message",
+    ],
+    operation,
+  )
   const state = record.state
   if (
     state !== "not-configured" &&
@@ -549,12 +651,43 @@ function parseStatusResult(
   ) {
     throw malformedResponse(operation)
   }
+  const profiles = record.profiles
+  if (
+    profiles !== undefined &&
+    (!Array.isArray(profiles) ||
+      profiles.length > 64 ||
+      profiles.some(
+        (profile) =>
+          typeof profile !== "string" ||
+          profile.length === 0 ||
+          profile.length > 128 ||
+          stripControls(profile) !== profile,
+      ))
+  ) {
+    throw malformedResponse(operation)
+  }
   return {
     state,
     canInitialize: requireBoolean(record, "canInitialize", operation),
+    ...(record.canAddProfile === undefined
+      ? {}
+      : { canAddProfile: requireBoolean(record, "canAddProfile", operation) }),
     ...(optionalString(record, "profileId", operation, 128) === undefined
       ? {}
       : { profileId: optionalString(record, "profileId", operation, 128) }),
+    ...(record.storageFilePresent === undefined
+      ? {}
+      : {
+          storageFilePresent: requireBoolean(
+            record,
+            "storageFilePresent",
+            operation,
+          ),
+        }),
+    ...(record.keyFilePresent === undefined
+      ? {}
+      : { keyFilePresent: requireBoolean(record, "keyFilePresent", operation) }),
+    ...(profiles === undefined ? {} : { profiles: profiles as string[] }),
     ...(optionalString(record, "message", operation, 320) === undefined
       ? {}
       : { message: stripControls(optionalString(record, "message", operation, 320) ?? "") }),
@@ -874,6 +1007,9 @@ export interface OnboardingService {
   initialize: (
     request: OnboardingInitializeRequest,
   ) => Promise<OnboardingInitializationResult>
+  registerExisting: (
+    request: OnboardingRegisterExistingRequest,
+  ) => Promise<OnboardingInitializationResult>
   cancelInitialization: () => Promise<void>
   inspectIncomplete: (
     request?: OnboardingInspectIncompleteRequest,
@@ -920,6 +1056,39 @@ export function createTauriOnboardingService(
     try {
       const response = await invokeFn(operation, { request })
       return parse(response, operation)
+    } catch (error) {
+      throw normalizeOnboardingError(error)
+    }
+  }
+
+  async function invokeRegisterExistingOperation(
+    request: OnboardingRegisterExistingRequest,
+  ): Promise<OnboardingInitializationResult> {
+    const operation = "profile_register"
+    if (!isTauriFn()) {
+      throw backendUnavailable(operation)
+    }
+    // The profile_register command speaks the storage feature's flat wire
+    // shape; the onboarding flow keeps its own nested storage config. This
+    // mapping is transport-only: the engine performs every check (owner-key
+    // passphrase proof, key/database binding, duplicate profile refusal).
+    const storage = request.storage.type === "mongodb" ? request.storage : null
+    const transport: Record<string, unknown> = {
+      profileId: request.profileId,
+      kind: request.storage.type === "mongodb" ? "mongodb" : "file",
+      dataFile:
+        request.storage.type === "mongodb" ? null : request.storage.dataFile,
+      database: storage?.database ?? null,
+      databaseCollection: storage?.databaseCollection ?? null,
+      vaultCollection: storage?.vaultCollection ?? null,
+      allowInsecureTransport: storage?.allowInsecureTransport ?? null,
+      keyFile: request.keyFile,
+      passphrase: request.passphrase,
+      mongoUri: request.mongoUri ?? null,
+    }
+    try {
+      const response = await invokeFn(operation, { request: transport })
+      return parseRegisteredProfile(response, operation, request)
     } catch (error) {
       throw normalizeOnboardingError(error)
     }
@@ -1012,6 +1181,8 @@ export function createTauriOnboardingService(
         request,
         parseInitializationResult,
       ),
+    registerExisting: (request) =>
+      invokeRegisterExistingOperation(request),
     cancelInitialization: () =>
       invokeUnitOperation(ONBOARDING_OPERATIONS.cancelInitialization),
     inspectIncomplete: (request = {}) =>

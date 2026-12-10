@@ -27,6 +27,7 @@ import {
 } from "./onboarding-flow-reducer"
 import {
   buildInitializationRequest,
+  buildRegisterExistingRequest,
   buildStorageConfig,
   createOnboardingOperationId,
 } from "./request-mapping"
@@ -137,7 +138,7 @@ export function useOnboardingFlow(service: OnboardingService) {
 
   const updateDraft = useCallback(
     (
-      step: "storage" | "security" | "vault" | "recovery",
+      step: "welcome" | "storage" | "security" | "vault" | "recovery",
       patch: Partial<OnboardingDraft>,
     ) => {
       inputEpochRef.current += 1
@@ -157,9 +158,23 @@ export function useOnboardingFlow(service: OnboardingService) {
     [],
   )
 
+  const getActiveSteps = useCallback(
+    () =>
+      ONBOARDING_STEPS.filter(
+        (step) => !(state.draft.mode === "existing" && step.id === "recovery"),
+      ),
+    [state.draft.mode],
+  )
+
   const stepPrerequisitesSatisfied = useCallback(
-    (stepIndex: number): boolean =>
-      ONBOARDING_STEPS.slice(0, stepIndex).every((previousStep) => {
+    (stepIndex: number): boolean => {
+      const active = getActiveSteps()
+      // stepIndex indexes the canonical ONBOARDING_STEPS list; only active
+      // steps before the target count as prerequisites.
+      return ONBOARDING_STEPS.slice(0, stepIndex).every((previousStep) => {
+        if (!active.some((step) => step.id === previousStep.id)) {
+          return true
+        }
         if (
           previousStep.id !== "storage" &&
           previousStep.id !== "security" &&
@@ -172,12 +187,13 @@ export function useOnboardingFlow(service: OnboardingService) {
           state.stepOutcomes[previousStep.id] === "complete" ||
           state.validation[previousStep.id].status === "unavailable"
         )
-      }),
-    [state.stepOutcomes, state.validation],
+      })
+    },
+    [getActiveSteps, state.stepOutcomes, state.validation],
   )
 
   const stepperSteps = useMemo<OnboardingStepDescriptor[]>(() => {
-    return ONBOARDING_STEPS.map((step, index) => {
+    return getActiveSteps().map((step, index) => {
       const beyondUnlocked = index > state.maxStepIndex
       const lockedForInitialization =
         state.initialization.phase === "submitting" ||
@@ -203,6 +219,7 @@ export function useOnboardingFlow(service: OnboardingService) {
       }
     })
   }, [
+    getActiveSteps,
     state.currentStep,
     state.initialization.phase,
     state.maxStepIndex,
@@ -219,6 +236,7 @@ export function useOnboardingFlow(service: OnboardingService) {
       if (
         targetIndex < 0 ||
         targetIndex > state.maxStepIndex ||
+        !getActiveSteps().some((active) => active.id === step) ||
         !stepPrerequisitesSatisfied(targetIndex) ||
         lockedForInitialization
       ) {
@@ -227,7 +245,12 @@ export function useOnboardingFlow(service: OnboardingService) {
       dispatch({ type: "go-to-step", step })
       return true
     },
-    [state.initialization.phase, state.maxStepIndex, stepPrerequisitesSatisfied],
+    [
+      getActiveSteps,
+      state.initialization.phase,
+      state.maxStepIndex,
+      stepPrerequisitesSatisfied,
+    ],
   )
 
   const goBack = useCallback((): boolean => {
@@ -235,15 +258,33 @@ export function useOnboardingFlow(service: OnboardingService) {
     if (currentIndex <= 0) {
       return false
     }
-    const previous = ONBOARDING_STEPS[currentIndex - 1]
-    return goToStep(previous.id)
-  }, [goToStep, state.currentStep])
+    const active = getActiveSteps()
+    for (let index = currentIndex - 1; index >= 0; index -= 1) {
+      const candidate = ONBOARDING_STEPS[index]
+      if (active.some((step) => step.id === candidate.id)) {
+        return goToStep(candidate.id)
+      }
+    }
+    return false
+  }, [getActiveSteps, goToStep, state.currentStep])
 
   const invokeStepValidation = useCallback(async (
     step: Exclude<ValidatableOnboardingStepId, "review">,
   ): Promise<BackendValidationOutcome> => {
     if (step === "storage") {
       const storage = buildStorageConfig(state.draft)
+      if (state.draft.mode === "existing" && storage.type === "local") {
+        // onboarding_validate_storage checks for a *new* file destination,
+        // which an existing container obviously fails. Existential checks
+        // (container present, key bound) belong to registration itself.
+        return {
+          result: {
+            valid: storage.dataFile.trim().length > 0,
+            issues: [],
+          },
+          strength: null,
+        }
+      }
       const result = await service.validateStorage({
         storage,
         ...(storage.type === "mongodb" && state.secrets.mongoUri.length > 0
@@ -254,6 +295,17 @@ export function useOnboardingFlow(service: OnboardingService) {
     }
 
     if (step === "security") {
+      if (state.draft.mode === "existing") {
+        // The existing passphrase is only proved by registration itself;
+        // creation-strength policy checks do not apply to it.
+        return {
+          result: {
+            valid: state.secrets.masterPassphrase.length > 0,
+            issues: [],
+          },
+          strength: null,
+        }
+      }
       const result = await service.validatePassphrase({
         passphrase: state.secrets.masterPassphrase,
         passphraseConfirmation: state.secrets.masterPassphraseConfirmation,
@@ -262,6 +314,9 @@ export function useOnboardingFlow(service: OnboardingService) {
     }
 
     if (step === "vault") {
+      if (state.draft.mode === "existing") {
+        return { result: { valid: true, issues: [] }, strength: null }
+      }
       const result = await service.validateVault({
         vault: { name: state.draft.vaultName },
       })
@@ -314,6 +369,38 @@ export function useOnboardingFlow(service: OnboardingService) {
         message: PREVIEW_UNAVAILABLE_MESSAGE,
       })
       return false
+    }
+
+    if (state.draft.mode === "existing") {
+      // No engine preview exists for registering an existing vault: the
+      // registration call itself is the proof. Treat complete form inputs
+      // as the preview so review unlocks the final action, and let
+      // registration surface authoritative failures.
+      dispatch({
+        type: "preview-settled",
+        status: "valid",
+        authoritative: true,
+        revision,
+        result: {
+          valid: true,
+          issues: [],
+          plan: {
+            profileId: state.draft.profileId,
+            storageType:
+              state.draft.storageType === "mongodb" ? "mongodb" : "local",
+            storageLocation:
+              state.draft.storageType === "mongodb"
+                ? state.draft.mongoDatabase
+                : state.draft.localDataFile,
+            keyFile: state.draft.keyFile,
+            recoveryFile: "",
+            vaultName: "",
+          },
+        },
+        issues: [],
+        message: null,
+      })
+      return true
     }
 
     previewInFlightRef.current = true
@@ -522,38 +609,51 @@ export function useOnboardingFlow(service: OnboardingService) {
       return false
     }
 
+    // canInitialize gates *creating* a vault. Registering an existing one
+    // is allowed exactly when an installation already exists, so in
+    // existing mode only the incomplete state blocks.
+    const blockedByBackend =
+      state.draft.mode === "existing"
+        ? state.backend.status?.state === "incomplete"
+        : state.backend.status?.canInitialize === false
     if (
       state.validation.review.status !== "valid" ||
       !state.validation.review.authoritative ||
       state.preview.revision !== state.formRevision ||
-      state.backend.status?.canInitialize === false
+      blockedByBackend
     ) {
       dispatch({
         type: "preview-settled",
-        status: state.backend.status?.canInitialize === false ? "invalid" : "unavailable",
+        status: blockedByBackend ? "invalid" : "unavailable",
         authoritative: false,
         revision: state.formRevision,
         result: null,
         issues: [],
-        message:
-          state.backend.status?.canInitialize === false
-            ? state.backend.status.message ??
-              "The backend reports an existing or incomplete installation. Initialization is disabled."
-            : "The backend must validate your current setup plan before initialization can start.",
+        message: blockedByBackend
+          ? (state.backend.status?.message ??
+            "The backend reports an existing or incomplete installation. Setup is disabled.")
+          : "The backend must validate your current setup plan before initialization can start.",
       })
       return false
     }
 
     initializationInFlightRef.current = true
-    const operationId = createOnboardingOperationId()
-    beginOperation(operationId)
+    const existingMode = state.draft.mode === "existing"
+    const operationId = existingMode ? null : createOnboardingOperationId()
+    if (operationId !== null) {
+      beginOperation(operationId)
+    }
     dispatch({ type: "initialization-started" })
     let succeeded = false
     try {
-      const result = await service.initialize({
-        ...buildInitializationRequest(state.draft, state.secrets),
-        operationId,
-      })
+      const result = existingMode
+        ? await service.registerExisting(
+            buildRegisterExistingRequest(state.draft, state.secrets),
+          )
+        : await service.initialize({
+            ...buildInitializationRequest(state.draft, state.secrets),
+            operationId: operationId as string,
+          })
       succeeded = true
       dispatch({ type: "initialization-succeeded", result })
       return true
@@ -571,7 +671,9 @@ export function useOnboardingFlow(service: OnboardingService) {
         type: "secrets-cleared",
         invalidateForRetry: !succeeded,
       })
-      endOperation(operationId)
+      if (operationId !== null) {
+        endOperation(operationId)
+      }
       initializationInFlightRef.current = false
     }
   }, [
@@ -772,7 +874,9 @@ export function useOnboardingFlow(service: OnboardingService) {
     state.validation.review.status === "valid" &&
     state.validation.review.authoritative &&
     state.preview.revision === state.formRevision &&
-    state.backend.status?.canInitialize !== false &&
+    (state.draft.mode === "existing"
+      ? state.backend.status?.state !== "incomplete"
+      : state.backend.status?.canInitialize !== false) &&
     state.initialization.phase !== "submitting" &&
     state.initialization.phase !== "completed"
 

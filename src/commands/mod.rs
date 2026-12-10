@@ -36,6 +36,8 @@ pub(crate) mod recovery;
 pub(crate) mod remove;
 pub(crate) mod rm;
 pub(crate) mod run;
+#[path = "run-config/mod.rs"]
+pub(crate) mod run_config;
 pub(crate) mod security;
 pub(crate) mod service;
 pub(crate) mod session;
@@ -89,6 +91,7 @@ pub(crate) fn root_command() -> clap::Command {
         .subcommand(key::command())
         .subcommand(generate::command())
         .subcommand(run::command())
+        .subcommand(run_config::command())
         .subcommand(policy::command())
         .subcommand(grant::command())
         .subcommand(audit::command())
@@ -321,6 +324,16 @@ pub(crate) enum CommandRoute {
     NoteShow,
     /// `kavrix note remove`.
     NoteRemove,
+    /// `kavrix note duplicate`.
+    NoteDuplicate,
+    /// `kavrix note restore`.
+    NoteRestore,
+    /// `kavrix note history list`.
+    NoteHistoryList,
+    /// `kavrix note history show`.
+    NoteHistoryShow,
+    /// `kavrix note history restore`.
+    NoteHistoryRestore,
     /// `kavrix project create`.
     ProjectCreate,
     /// `kavrix project init`.
@@ -339,6 +352,22 @@ pub(crate) enum CommandRoute {
     ProjectDuplicate,
     /// `kavrix project default-env`.
     ProjectDefaultEnv,
+    /// `kavrix project root show`.
+    ProjectRootShow,
+    /// `kavrix project root set`.
+    ProjectRootSet,
+    /// `kavrix project root clear`.
+    ProjectRootClear,
+    /// `kavrix run-config list`.
+    RunConfigList,
+    /// `kavrix run-config create`.
+    RunConfigCreate,
+    /// `kavrix run-config edit`.
+    RunConfigEdit,
+    /// `kavrix run-config duplicate`.
+    RunConfigDuplicate,
+    /// `kavrix run-config remove`.
+    RunConfigRemove,
     /// `kavrix env create`.
     EnvCreate,
     /// `kavrix env list`.
@@ -624,6 +653,14 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::NoteAdd, &["note", "add"]),
     (CommandRoute::NoteShow, &["note", "show"]),
     (CommandRoute::NoteRemove, &["note", "remove"]),
+    (CommandRoute::NoteDuplicate, &["note", "duplicate"]),
+    (CommandRoute::NoteRestore, &["note", "restore"]),
+    (CommandRoute::NoteHistoryList, &["note", "history", "list"]),
+    (CommandRoute::NoteHistoryShow, &["note", "history", "show"]),
+    (
+        CommandRoute::NoteHistoryRestore,
+        &["note", "history", "restore"],
+    ),
     (CommandRoute::ProjectCreate, &["project", "create"]),
     (CommandRoute::ProjectInit, &["project", "init"]),
     (CommandRoute::ProjectList, &["project", "list"]),
@@ -633,6 +670,20 @@ pub(crate) const EXECUTABLE_ROUTE_CATALOG: &[(CommandRoute, &[&str])] = &[
     (CommandRoute::ProjectRemove, &["project", "remove"]),
     (CommandRoute::ProjectDuplicate, &["project", "duplicate"]),
     (CommandRoute::ProjectDefaultEnv, &["project", "default-env"]),
+    (CommandRoute::ProjectRootShow, &["project", "root", "show"]),
+    (CommandRoute::ProjectRootSet, &["project", "root", "set"]),
+    (
+        CommandRoute::ProjectRootClear,
+        &["project", "root", "clear"],
+    ),
+    (CommandRoute::RunConfigList, &["run-config", "list"]),
+    (CommandRoute::RunConfigCreate, &["run-config", "create"]),
+    (CommandRoute::RunConfigEdit, &["run-config", "edit"]),
+    (
+        CommandRoute::RunConfigDuplicate,
+        &["run-config", "duplicate"],
+    ),
+    (CommandRoute::RunConfigRemove, &["run-config", "remove"]),
     (CommandRoute::EnvCreate, &["env", "create"]),
     (CommandRoute::EnvList, &["env", "list"]),
     (CommandRoute::EnvShow, &["env", "show"]),
@@ -1018,6 +1069,21 @@ pub(crate) fn execute_route(
         CommandRoute::NoteRemove => {
             crate::commands::note::remove::execute(matches, invocation, context)
         }
+        CommandRoute::NoteDuplicate => {
+            crate::commands::note::duplicate::execute(matches, invocation, context)
+        }
+        CommandRoute::NoteRestore => {
+            crate::commands::note::restore::execute(matches, invocation, context)
+        }
+        CommandRoute::NoteHistoryList => {
+            crate::commands::note::history::list::execute(matches, invocation, context)
+        }
+        CommandRoute::NoteHistoryShow => {
+            crate::commands::note::history::show::execute(matches, invocation, context)
+        }
+        CommandRoute::NoteHistoryRestore => {
+            crate::commands::note::history::restore::execute(matches, invocation, context)
+        }
         CommandRoute::ProjectCreate => {
             crate::commands::project::create::execute(matches, invocation, context)
         }
@@ -1044,6 +1110,30 @@ pub(crate) fn execute_route(
         }
         CommandRoute::ProjectDefaultEnv => {
             crate::commands::project::default_env::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectRootShow => {
+            crate::commands::project::root::show::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectRootSet => {
+            crate::commands::project::root::set::execute(matches, invocation, context)
+        }
+        CommandRoute::ProjectRootClear => {
+            crate::commands::project::root::clear::execute(matches, invocation, context)
+        }
+        CommandRoute::RunConfigList => {
+            crate::commands::run_config::list::execute(matches, invocation, context)
+        }
+        CommandRoute::RunConfigCreate => {
+            crate::commands::run_config::create::execute(matches, invocation, context)
+        }
+        CommandRoute::RunConfigEdit => {
+            crate::commands::run_config::edit::execute(matches, invocation, context)
+        }
+        CommandRoute::RunConfigDuplicate => {
+            crate::commands::run_config::duplicate::execute(matches, invocation, context)
+        }
+        CommandRoute::RunConfigRemove => {
+            crate::commands::run_config::remove::execute(matches, invocation, context)
         }
         CommandRoute::EnvCreate => {
             crate::commands::env::create::execute(matches, invocation, context)
@@ -1244,8 +1334,10 @@ mod tests {
 
     #[test]
     fn catalog_contains_exactly_the_approved_executable_surface() {
-        // 166 existing routes + 25 additive project, environment, and usage routes.
-        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 184);
+        // 166 existing routes + 25 additive project, environment, and usage
+        // routes + 5 additive secure-note history routes (duplicate, restore,
+        // history list/show/restore).
+        assert_eq!(EXECUTABLE_ROUTE_CATALOG.len(), 197);
     }
 
     #[test]

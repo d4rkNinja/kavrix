@@ -17,6 +17,8 @@ export interface ProjectSummary {
   description?: string
   icon?: string
   color?: string
+  /** Portable relative working-directory segment below the machine-local root. */
+  workingDirectory?: string
   defaultEnvironmentId?: string
   environmentCount: number
   variableCount: number
@@ -32,6 +34,8 @@ export interface EnvironmentSummary {
   vaultId: string
   name: string
   description?: string
+  /** Portable relative working-directory segment below the machine-local root. */
+  workingDirectory?: string
   variableCount: number
   sensitiveCount: number
   revision: number
@@ -61,6 +65,8 @@ export interface EnvironmentDetails {
   revisionHistory: string[]
 }
 
+export type ExecutionConflictStrategy = "reject" | "lastWins"
+
 export interface UsageExecution {
   id: string
   projectId: string
@@ -73,6 +79,14 @@ export interface UsageExecution {
   durationMs?: number
   exitCode?: number
   failureClassification?: string
+  correlationId?: string
+  startedAt?: string
+  profileId?: string
+  agentId?: string
+  requestSource?: string
+  runConfigurationId?: string
+  conflictStrategy?: ExecutionConflictStrategy
+  overriddenVariableCount?: number
 }
 
 export type SafeMetadataValue =
@@ -183,6 +197,18 @@ export interface ImportReceipt extends MutationReceipt {
   skipped: number
 }
 
+export interface BatchAddReceipt extends MutationReceipt {
+  added: number
+}
+
+export interface VariableBatchEntryInput {
+  variable: string
+  source: VariableSourceInput
+  sensitive?: boolean
+  required?: boolean
+  description?: string
+}
+
 export interface CompareEntry {
   variableName: string
   state: string
@@ -234,6 +260,8 @@ export interface ExecutionFilters {
   projectId?: string
   environmentId?: string
   agentId?: string
+  since?: string
+  until?: string
   limit?: number
 }
 
@@ -250,6 +278,10 @@ export interface RunInput {
   arguments: string[]
   confirmed: boolean
   timeoutMs?: number
+  /** One-time absolute directory override. Never persisted by the engine. */
+  workingDirectory?: string
+  runConfigurationId?: string
+  conflictStrategy?: ExecutionConflictStrategy
 }
 
 export interface RunResult {
@@ -263,26 +295,126 @@ export interface RunResult {
   durationMs?: number
 }
 
+export interface RunConfigurationSummary {
+  id: string
+  projectId: string
+  vaultId: string
+  name: string
+  description?: string
+  executable: string
+  arguments: string[]
+  workingDirectory?: string
+  environments: string[]
+  timeoutMs?: number
+  conflictStrategy?: ExecutionConflictStrategy
+  isDefault: boolean
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface RunConfigurationInput {
+  name: string
+  description?: string | null
+  executable: string
+  arguments?: string[]
+  workingDirectory?: string | null
+  environments: string[]
+  timeoutMs?: number | null
+  conflictStrategy?: ExecutionConflictStrategy | null
+  isDefault?: boolean
+}
+
+export interface RunConfigurationPatch {
+  name?: string
+  description?: string | null
+  executable?: string
+  arguments?: string[]
+  workingDirectory?: string | null
+  clearWorkingDirectory?: boolean
+  environments?: string[]
+  timeoutMs?: number | null
+  clearTimeoutMs?: boolean
+  conflictStrategy?: ExecutionConflictStrategy | null
+  clearConflictStrategy?: boolean
+  isDefault?: boolean
+  revision?: number
+}
+
+export interface RunConfigurationReceipt {
+  projectId: string
+  runConfigurationId: string
+  runConfigurationRevision: number
+  vaultRevision: number
+}
+
+export interface RunPreviewSourceKind {
+  sourceKind: string
+  count: number
+}
+
+export interface RunPreview {
+  vaultId: string
+  projectId: string
+  projectName: string
+  environmentIds: string[]
+  environmentNames: string[]
+  environmentRevisions: number[]
+  executable: string
+  resolvedExecutable?: string
+  arguments: string[]
+  workingDirectory: string
+  workingDirectorySource: "oneTime" | "runConfiguration" | "environment" | "project"
+  authorizedVariableCount: number
+  deliveredVariableCount: number
+  overriddenVariableCount: number
+  conflictStrategy: ExecutionConflictStrategy
+  runConfigurationId?: string
+  runConfigurationName?: string
+  sourceKinds: RunPreviewSourceKind[]
+  sensitiveVariableCount: number
+  credentialReferenceCount: number
+}
+
+export interface ProjectRootResult {
+  projectId: string
+  path?: string
+}
+
 export interface ProjectsService {
   isBackendAvailable(): boolean
   listProjects(query?: string): Promise<ProjectSummary[]>
   getProject(project: string): Promise<{ project: ProjectSummary; environments: EnvironmentSummary[] }>
   createProject(name: string, description?: string, icon?: string, color?: string): Promise<MutationReceipt>
-  updateProject(project: string, patch: { name?: string; description?: string; icon?: string; color?: string }): Promise<MutationReceipt>
+  updateProject(
+    project: string,
+    patch: {
+      name?: string
+      description?: string
+      icon?: string
+      clearIcon?: boolean
+      color?: string
+      clearColor?: boolean
+      workingDirectory?: string
+      clearWorkingDirectory?: boolean
+    },
+  ): Promise<MutationReceipt>
   removeProject(project: string): Promise<RemovalReceipt>
   duplicateProject(project: string, name: string): Promise<MutationReceipt>
   setDefaultEnvironment(project: string, environment?: string): Promise<MutationReceipt>
   listEnvironments(project: string): Promise<EnvironmentSummary[]>
   getEnvironment(project: string, environment: string): Promise<EnvironmentDetails>
-  createEnvironment(project: string, name: string, description?: string): Promise<MutationReceipt>
-  updateEnvironment(project: string, environment: string, patch: { name?: string; description?: string }): Promise<MutationReceipt>
+  createEnvironment(project: string, name: string, description?: string, workingDirectory?: string): Promise<MutationReceipt>
+  updateEnvironment(project: string, environment: string, patch: { name?: string; description?: string; workingDirectory?: string; clearWorkingDirectory?: boolean }): Promise<MutationReceipt>
   removeEnvironment(project: string, environment: string): Promise<RemovalReceipt>
   cloneEnvironment(project: string, environment: string, name: string): Promise<MutationReceipt>
   importPreview(project: string, environment: string, content: string, conflictStrategy?: ConflictStrategy): Promise<ImportPreview>
   importEnvironment(project: string, environment: string, content: string, conflictStrategy?: ConflictStrategy): Promise<ImportReceipt>
+  importEnvironmentSelected(project: string, environment: string, content: string, selected: string[], conflictStrategy?: ConflictStrategy): Promise<ImportReceipt>
   compareEnvironments(project: string, environment: string, otherEnvironment: string): Promise<CompareReport>
-  validateEnvironment(project: string, environment: string): Promise<ValidationReport>
+  validateEnvironment(project: string, environment: string, strict?: boolean): Promise<ValidationReport>
   addVariable(project: string, environment: string, input: { variable: string; source: VariableSourceInput; sensitive?: boolean; required?: boolean; description?: string }): Promise<MutationReceipt>
+  addVariables(project: string, environment: string, entries: VariableBatchEntryInput[]): Promise<BatchAddReceipt>
   addDirectVariable(project: string, environment: string, variable: string, value: string): Promise<MutationReceipt>
   updateVariable(project: string, environment: string, variable: string, update: VariableUpdateInput): Promise<MutationReceipt>
   removeVariable(project: string, environment: string, variable: string): Promise<MutationReceipt>
@@ -293,6 +425,16 @@ export interface ProjectsService {
   getExecution(executionId: string): Promise<ExecutionDetails>
   getExecutionTrace(executionId: string): Promise<ExecutionDetails>
   run(input: RunInput): Promise<RunResult>
+  previewRun(input: RunInput): Promise<RunPreview>
+  listRunConfigurations(project: string): Promise<RunConfigurationSummary[]>
+  createRunConfiguration(project: string, input: RunConfigurationInput): Promise<RunConfigurationReceipt>
+  updateRunConfiguration(project: string, runConfiguration: string, patch: RunConfigurationPatch): Promise<RunConfigurationReceipt>
+  duplicateRunConfiguration(project: string, runConfiguration: string, name: string): Promise<RunConfigurationReceipt>
+  removeRunConfiguration(project: string, runConfiguration: string): Promise<RunConfigurationReceipt>
+  getProjectRoot(project: string): Promise<ProjectRootResult>
+  setProjectRoot(project: string, path: string): Promise<ProjectRootResult>
+  clearProjectRoot(project: string): Promise<ProjectRootResult>
+  pickProjectDirectory(defaultPath?: string): Promise<string | undefined>
 }
 
 type Rec = Record<string, unknown>
@@ -380,6 +522,7 @@ function project(value: unknown, operation: string): ProjectSummary {
     description: optText(v.description, operation, 1024),
     icon: optText(v.icon, operation, 64),
     color: optText(v.color, operation, 64),
+    workingDirectory: optText(v.workingDirectory, operation, 1024),
     defaultEnvironmentId: optText(v.defaultEnvironmentId, operation, 128),
     environmentCount: num(v.environmentCount, operation),
     variableCount: num(v.variableCount, operation),
@@ -398,6 +541,7 @@ function environment(value: unknown, operation: string): EnvironmentSummary {
     vaultId: text(v.vaultId, operation, 128),
     name: text(v.name, operation, 128),
     description: optText(v.description, operation, 1024),
+    workingDirectory: optText(v.workingDirectory, operation, 1024),
     variableCount: num(v.variableCount, operation),
     sensitiveCount: num(v.sensitiveCount, operation),
     revision: num(v.revision, operation),
@@ -410,10 +554,15 @@ function environment(value: unknown, operation: string): EnvironmentSummary {
 function variable(value: unknown, operation: string): EnvironmentVariable {
   const v = rec(value, operation)
   if ("value" in v) throw malformed(operation)
+  // The engine emits exactly two source kinds (environment/service.rs
+  // variable_details). Anything else is a contract drift: fail closed here
+  // rather than letting the table guess a source and mislead the user.
+  const sourceKind = text(v.sourceKind, operation, 64)
+  if (sourceKind !== "direct" && sourceKind !== "credentialReference") throw malformed(operation)
   return {
     id: text(v.id, operation, 128),
     name: text(v.name, operation, 256),
-    sourceKind: text(v.sourceKind, operation, 64),
+    sourceKind,
     credentialId: optText(v.credentialId, operation, 128),
     fieldKey: optText(v.fieldKey, operation, 128),
     sensitive: bool(v.sensitive, operation),
@@ -424,6 +573,13 @@ function variable(value: unknown, operation: string): EnvironmentVariable {
     updatedAt: text(v.updatedAt, operation, 64),
     empty: bool(v.empty, operation),
   }
+}
+
+function executionConflictStrategy(value: unknown, operation: string): ExecutionConflictStrategy | undefined {
+  if (value == null) return undefined
+  const strategy = text(value, operation, 32)
+  if (strategy !== "reject" && strategy !== "lastWins") throw malformed(operation)
+  return strategy
 }
 
 function execution(value: unknown, operation: string): UsageExecution {
@@ -440,6 +596,14 @@ function execution(value: unknown, operation: string): UsageExecution {
     durationMs: optNum(v.durationMs, operation),
     exitCode: optNum(v.exitCode, operation),
     failureClassification: optText(v.failureClassification, operation, 128),
+    correlationId: optText(v.correlationId, operation, 128),
+    startedAt: optText(v.startedAt, operation, 64),
+    profileId: optText(v.profileId, operation, 128),
+    agentId: optText(v.agentId, operation, 128),
+    requestSource: optText(v.requestSource, operation, 128),
+    runConfigurationId: optText(v.runConfigurationId, operation, 128),
+    conflictStrategy: executionConflictStrategy(v.conflictStrategy, operation),
+    overriddenVariableCount: optNum(v.overriddenVariableCount, operation),
   }
 }
 
@@ -544,6 +708,97 @@ function outputText(value: unknown, operation: string): string | undefined {
   return value
 }
 
+function executionRequest(input: RunInput): Rec {
+  const request: Rec = {
+    project: input.project,
+    environments: input.environments,
+    executable: input.executable,
+    arguments: input.arguments,
+    confirmed: input.confirmed,
+  }
+  if (input.timeoutMs !== undefined) request.timeoutMs = input.timeoutMs
+  if (input.workingDirectory !== undefined) request.workingDirectory = input.workingDirectory
+  if (input.runConfigurationId !== undefined) request.runConfigurationId = input.runConfigurationId
+  if (input.conflictStrategy !== undefined) request.conflictStrategy = input.conflictStrategy
+  return request
+}
+
+function runConfiguration(value: unknown, operation: string): RunConfigurationSummary {
+  const v = rec(value, operation)
+  return {
+    id: text(v.id, operation, 128),
+    projectId: text(v.projectId, operation, 128),
+    vaultId: text(v.vaultId, operation, 128),
+    name: text(v.name, operation, 128),
+    description: optText(v.description, operation, 1024),
+    executable: text(v.executable, operation),
+    arguments: textArray(v.arguments, operation, 128),
+    workingDirectory: optText(v.workingDirectory, operation, 1024),
+    environments: textArray(v.environments, operation, 8, 128),
+    timeoutMs: optNum(v.timeoutMs, operation),
+    conflictStrategy: executionConflictStrategy(v.conflictStrategy, operation),
+    isDefault: bool(v.isDefault, operation),
+    revision: num(v.revision, operation),
+    createdAt: text(v.createdAt, operation, 64),
+    updatedAt: text(v.updatedAt, operation, 64),
+  }
+}
+
+function runConfigurationReceipt(value: unknown, operation: string): RunConfigurationReceipt {
+  const v = rec(value, operation)
+  return {
+    projectId: text(v.projectId, operation, 128),
+    runConfigurationId: text(v.runConfigurationId, operation, 128),
+    runConfigurationRevision: num(v.runConfigurationRevision, operation),
+    vaultRevision: num(v.vaultRevision, operation),
+  }
+}
+
+function parseRunPreview(value: unknown): RunPreview {
+  const operation = "execution preview"
+  const v = rec(value, operation)
+  const source = text(v.workingDirectorySource, operation, 64)
+  if (source !== "oneTime" && source !== "runConfiguration" && source !== "environment" && source !== "project") {
+    throw malformed(operation)
+  }
+  const strategy = executionConflictStrategy(v.conflictStrategy, operation)
+  if (!strategy) throw malformed(operation)
+  return {
+    vaultId: text(v.vaultId, operation, 128),
+    projectId: text(v.projectId, operation, 128),
+    projectName: text(v.projectName, operation, 256),
+    environmentIds: textArray(v.environmentIds, operation, 8, 128),
+    environmentNames: textArray(v.environmentNames, operation, 8, 128),
+    environmentRevisions: array(v.environmentRevisions, operation, 8).map((item) => num(item, operation)),
+    executable: text(v.executable, operation),
+    resolvedExecutable: optText(v.resolvedExecutable, operation),
+    arguments: textArray(v.arguments, operation, 128),
+    workingDirectory: text(v.workingDirectory, operation, 4096),
+    workingDirectorySource: source,
+    authorizedVariableCount: num(v.authorizedVariableCount, operation),
+    deliveredVariableCount: num(v.deliveredVariableCount, operation),
+    overriddenVariableCount: num(v.overriddenVariableCount, operation),
+    conflictStrategy: strategy,
+    runConfigurationId: optText(v.runConfigurationId, operation, 128),
+    runConfigurationName: optText(v.runConfigurationName, operation, 256),
+    sourceKinds: array(v.sourceKinds, operation, 32).map((item) => {
+      // The engine serializes (kind, count) pairs as JSON tuples.
+      const pair = array(item, operation, 2)
+      return { sourceKind: text(pair[0], operation, 64), count: num(pair[1], operation) }
+    }),
+    sensitiveVariableCount: num(v.sensitiveVariableCount, operation),
+    credentialReferenceCount: num(v.credentialReferenceCount, operation),
+  }
+}
+
+function parseProjectRoot(value: unknown, operation: string): ProjectRootResult {
+  const v = rec(value, operation)
+  return {
+    projectId: text(v.projectId, operation, 128),
+    path: optText(v.path, operation, 4096),
+  }
+}
+
 export interface ProjectsTransport {
   invokeFn?: typeof tauriInvoke
   isTauriFn?: typeof detectTauri
@@ -597,6 +852,8 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
       credentialId: filters.credentialId,
       executionId: filters.executionId,
       agentId: filters.agentId,
+      since: filters.since,
+      until: filters.until,
       cursor: filters.cursor,
     }, (value) => {
       const root = rec(value, "usage events")
@@ -629,10 +886,27 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
       })
     },
     async createProject(name, description, icon, color) {
+      // The engine's create command has no working-directory field; a
+      // directory is assigned afterwards through `project_update`.
       return call("project create", "project_create", { name, description: description || null, icon: icon || null, color: color || null }, (value) => receipt(value, "project create"))
     },
     async updateProject(projectName, patch) {
-      return call("project update", "project_update", { project: projectName, ...patch }, (value) => receipt(value, "project update"))
+      // Clear flags win over simultaneous values (Rust transport mirrors
+      // the organization `patch_string` pattern); absent = keep, present
+      // = replace. The spread keeps that explicit at the IPC boundary.
+      const { clearIcon, clearColor, clearWorkingDirectory, icon, color, workingDirectory, ...rest } = patch
+      return call(
+        "project update",
+        "project_update",
+        {
+          project: projectName,
+          ...rest,
+          ...(clearIcon ? { clearIcon: true } : icon !== undefined ? { icon } : {}),
+          ...(clearColor ? { clearColor: true } : color !== undefined ? { color } : {}),
+          ...(clearWorkingDirectory ? { clearWorkingDirectory: true } : workingDirectory !== undefined ? { workingDirectory } : {}),
+        },
+        (value) => receipt(value, "project update"),
+      )
     },
     async removeProject(projectName) {
       return call("project remove", "project_remove", { project: projectName }, (value) => removal(value, "project remove"))
@@ -659,11 +933,19 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
         }
       })
     },
-    async createEnvironment(projectName, name, description) {
-      return call("environment create", "environment_create", { project: projectName, name, description: description || null }, (value) => receipt(value, "environment create"))
+    async createEnvironment(projectName, name, description, workingDirectory) {
+      const request: Rec = { project: projectName, name, description: description || null }
+      if (workingDirectory !== undefined) request.workingDirectory = workingDirectory
+      return call("environment create", "environment_create", request, (value) => receipt(value, "environment create"))
     },
     async updateEnvironment(projectName, environmentName, patch) {
-      return call("environment update", "environment_update", { project: projectName, environment: environmentName, ...patch }, (value) => receipt(value, "environment update"))
+      const { clearWorkingDirectory, workingDirectory, ...rest } = patch
+      return call("environment update", "environment_update", {
+        project: projectName,
+        environment: environmentName,
+        ...rest,
+        ...(clearWorkingDirectory ? { clearWorkingDirectory: true } : workingDirectory !== undefined ? { workingDirectory } : {}),
+      }, (value) => receipt(value, "environment update"))
     },
     async removeEnvironment(projectName, environmentName) {
       return call("environment remove", "environment_remove", { project: projectName, environment: environmentName }, (value) => removal(value, "environment remove"))
@@ -701,6 +983,13 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
         return { ...receipt(value, operation), added: num(v.added, operation), updated: num(v.updated, operation), skipped: num(v.skipped, operation) }
       })
     },
+    async importEnvironmentSelected(projectName, environmentName, content, selected, conflictStrategy) {
+      return call("environment selective import", "environment_import_selected", { project: projectName, environment: environmentName, content, selected: [...selected], conflictStrategy: conflictStrategy ?? "reject" }, (value) => {
+        const operation = "environment selective import"
+        const v = rec(value, operation)
+        return { ...receipt(value, operation), added: num(v.added, operation), updated: num(v.updated, operation), skipped: num(v.skipped, operation) }
+      })
+    },
     async compareEnvironments(projectName, environmentName, otherEnvironment) {
       return call("environment compare", "environment_compare", { project: projectName, environment: environmentName, otherEnvironment }, (value) => {
         const operation = "environment compare"
@@ -722,8 +1011,8 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
         }
       })
     },
-    async validateEnvironment(projectName, environmentName) {
-      return call("environment validate", "environment_validate", { project: projectName, environment: environmentName }, (value) => {
+    async validateEnvironment(projectName, environmentName, strict) {
+      return call("environment validate", "environment_validate", { project: projectName, environment: environmentName, ...(strict === undefined ? {} : { strict }) }, (value) => {
         const operation = "environment validate"
         const v = rec(value, operation)
         return {
@@ -745,6 +1034,28 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
     async addDirectVariable(projectName, environmentName, variableName, value) {
       return addVariable(projectName, environmentName, { variable: variableName, source: { value } })
     },
+    async addVariables(projectName, environmentName, entries) {
+      const variables = entries.map((entry) => {
+        const row: Rec = {
+          variable: entry.variable,
+          sensitive: entry.sensitive ?? true,
+          required: entry.required ?? false,
+          description: entry.description || null,
+        }
+        if (entry.source.credentialId) {
+          row.credentialId = entry.source.credentialId
+          row.fieldKey = entry.source.fieldKey
+        } else {
+          row.value = entry.source.value ?? ""
+        }
+        return row
+      })
+      return call("variable batch add", "environment_variable_add_batch", { project: projectName, environment: environmentName, variables }, (value) => {
+        const operation = "variable batch add"
+        const v = rec(value, operation)
+        return { ...receipt(value, operation), added: num(v.added, operation) }
+      })
+    },
     async updateVariable(projectName, environmentName, variableName, update) {
       const request: Rec = { project: projectName, environment: environmentName, variable: variableName }
       if (update.rename !== undefined) request.rename = update.rename
@@ -761,7 +1072,7 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
       return call("variable remove", "environment_variable_remove", { project: projectName, environment: environmentName, variable: variableName }, (value) => receipt(value, "variable remove"))
     },
     async listExecutions(filters = {}) {
-      return call("usage list", "usage_list", { executions: true, limit: filters.limit ?? 200, projectId: filters.projectId, environmentId: filters.environmentId, agentId: filters.agentId }, (value) => {
+      return call("usage list", "usage_list", { executions: true, limit: filters.limit ?? 200, projectId: filters.projectId, environmentId: filters.environmentId, agentId: filters.agentId, since: filters.since, until: filters.until }, (value) => {
         const root = rec(value, "usage list")
         return array(root.items, "usage list", 500).map((item) => execution(item, "usage list"))
       })
@@ -785,15 +1096,7 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
       return call("usage trace", "usage_trace", { executionId }, (value) => parseExecutionDetails(value, "usage trace"))
     },
     async run(input) {
-      const request: Rec = {
-        project: input.project,
-        environments: input.environments,
-        executable: input.executable,
-        arguments: input.arguments,
-        confirmed: input.confirmed,
-      }
-      if (input.timeoutMs !== undefined) request.timeoutMs = input.timeoutMs
-      return call("execution run", "execution_run", request, (value) => {
+      return call("execution run", "execution_run", executionRequest(input), (value) => {
         const root = rec(value, "execution run")
         return {
           executionId: text(root.executionId, "execution run", 128),
@@ -805,6 +1108,85 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
           outputLimit: root.outputLimit == null ? undefined : bool(root.outputLimit, "execution run"),
           durationMs: optNum(root.durationMs, "execution run"),
         }
+      })
+    },
+    async previewRun(input) {
+      return call("execution preview", "execution_preview", executionRequest(input), parseRunPreview)
+    },
+    async listRunConfigurations(projectName) {
+      return call("run configuration list", "run_configuration_list", { project: projectName }, (value) => {
+        const root = rec(value, "run configuration list")
+        return array(root.items, "run configuration list", 256).map((item) => runConfiguration(item, "run configuration list"))
+      })
+    },
+    async createRunConfiguration(projectName, input) {
+      const request: Rec = {
+        project: projectName,
+        name: input.name,
+        description: input.description ?? null,
+        executable: input.executable,
+        arguments: [...(input.arguments ?? [])],
+        workingDirectory: input.workingDirectory ?? null,
+        environments: [...input.environments],
+        timeoutMs: input.timeoutMs ?? null,
+        conflictStrategy: input.conflictStrategy ?? null,
+        isDefault: input.isDefault ?? false,
+      }
+      return call("run configuration create", "run_configuration_create", request, (value) =>
+        runConfigurationReceipt(value, "run configuration create"),
+      )
+    },
+    async updateRunConfiguration(projectName, runConfigurationRef, patch) {
+      const request: Rec = { project: projectName, runConfiguration: runConfigurationRef }
+      if (patch.revision !== undefined) request.revision = patch.revision
+      if (patch.name !== undefined) request.name = patch.name
+      if (patch.description !== undefined) request.description = patch.description
+      if (patch.executable !== undefined) request.executable = patch.executable
+      if (patch.arguments !== undefined) request.arguments = [...patch.arguments]
+      if (patch.clearWorkingDirectory) request.clearWorkingDirectory = true
+      else if (patch.workingDirectory !== undefined) request.workingDirectory = patch.workingDirectory
+      if (patch.environments !== undefined) request.environments = [...patch.environments]
+      if (patch.clearTimeoutMs) request.clearTimeoutMs = true
+      else if (patch.timeoutMs !== undefined) request.timeoutMs = patch.timeoutMs
+      if (patch.clearConflictStrategy) request.clearConflictStrategy = true
+      else if (patch.conflictStrategy !== undefined) request.conflictStrategy = patch.conflictStrategy
+      if (patch.isDefault !== undefined) request.isDefault = patch.isDefault
+      return call("run configuration update", "run_configuration_update", request, (value) =>
+        runConfigurationReceipt(value, "run configuration update"),
+      )
+    },
+    async duplicateRunConfiguration(projectName, runConfigurationRef, name) {
+      return call("run configuration duplicate", "run_configuration_duplicate", { project: projectName, runConfiguration: runConfigurationRef, name }, (value) =>
+        runConfigurationReceipt(value, "run configuration duplicate"),
+      )
+    },
+    async removeRunConfiguration(projectName, runConfigurationRef) {
+      return call("run configuration remove", "run_configuration_remove", { project: projectName, runConfiguration: runConfigurationRef }, (value) =>
+        runConfigurationReceipt(value, "run configuration remove"),
+      )
+    },
+    async getProjectRoot(projectName) {
+      return call("project root get", "project_root_get", { project: projectName }, (value) =>
+        parseProjectRoot(value, "project root get"),
+      )
+    },
+    async setProjectRoot(projectName, path) {
+      return call("project root set", "project_root_set", { project: projectName, path }, (value) =>
+        parseProjectRoot(value, "project root set"),
+      )
+    },
+    async clearProjectRoot(projectName) {
+      return call("project root clear", "project_root_clear", { project: projectName }, (value) =>
+        parseProjectRoot(value, "project root clear"),
+      )
+    },
+    async pickProjectDirectory(defaultPath) {
+      return call("project directory picker", "project_pick_directory", {
+        purpose: "project-root-directory",
+        defaultPath: defaultPath || null,
+      }, (value) => {
+        const root = rec(value, "project directory picker")
+        return optText(root.path, "project directory picker", 4096)
       })
     },
   }

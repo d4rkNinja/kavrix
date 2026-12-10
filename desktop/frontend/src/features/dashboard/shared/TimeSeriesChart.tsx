@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react"
+import { useMemo, type CSSProperties } from "react"
 import {
   Area,
   AreaChart,
@@ -24,6 +24,12 @@ export interface TimeSeriesSeries {
   color?: string
 }
 
+/** Series ids become CSS custom-property names (`--color-<key>`); sanitize. */
+export function chartSeriesKey(id: string): string {
+  const key = id.replace(/[^a-zA-Z0-9_-]/g, "-")
+  return key.length > 0 ? key : "series"
+}
+
 /**
  * Reusable area, line, or bar time series.
  *
@@ -39,6 +45,8 @@ export function TimeSeriesChart({
   valueFormatter,
   tickFormatter,
   ariaLabel,
+  stacked = false,
+  hiddenSeries,
 }: {
   points: Array<Record<string, string | number>>
   series: TimeSeriesSeries[]
@@ -48,38 +56,79 @@ export function TimeSeriesChart({
   valueFormatter?: (value: number) => string
   tickFormatter?: (value: number) => string
   ariaLabel: string
+  /** Stack bar/area series onto one axis instead of grouping them. */
+  stacked?: boolean
+  /** Series ids excluded from rendering (interactive legend filtering). */
+  hiddenSeries?: ReadonlySet<string>
 }) {
-  const config = chartConfig(series)
-  const labels = new Map(points.map((point) => [String(point[xKey]), String(point.label ?? point[xKey])]))
+  const config = useMemo(
+    () =>
+      chartConfig(
+        series.map((entry) => ({
+          id: chartSeriesKey(entry.id),
+          label: entry.label,
+          color: entry.color,
+        })),
+      ),
+    [series],
+  )
+  const keyedPoints = useMemo(
+    () =>
+      points.map((point) => {
+        const next: Record<string, string | number> = { ...point }
+        for (const entry of series) {
+          const key = chartSeriesKey(entry.id)
+          if (key !== entry.id && entry.id in point) {
+            next[key] = point[entry.id]
+          }
+        }
+        return next
+      }),
+    [points, series],
+  )
+  const labels = new Map(keyedPoints.map((point) => [String(point[xKey]), String(point.label ?? point[xKey])]))
   const tick = (value: unknown) => labels.get(String(value)) ?? String(value)
   const tooltipFormatter = valueFormatter
     ? (value: unknown) => valueFormatter(Number(value))
     : undefined
+  const visibleSeries = series.filter((entry) => !hiddenSeries?.has(entry.id))
+  const stackId = stacked ? "dashboard-stack" : undefined
 
-  const seriesNodes = series.map((entry) =>
-    kind === "bar" ? (
-      <Bar key={entry.id} dataKey={entry.id} fill={`var(--color-${entry.id})`} radius={[3, 3, 0, 0]} />
+  const seriesNodes = visibleSeries.map((entry) => {
+    const key = chartSeriesKey(entry.id)
+    return kind === "bar" ? (
+      <Bar
+        key={entry.id}
+        dataKey={key}
+        stackId={stackId}
+        fill={`var(--color-${key})`}
+        radius={stacked ? [0, 0, 0, 0] : [3, 3, 0, 0]}
+        isAnimationActive={false}
+      />
     ) : kind === "line" ? (
       <Line
         key={entry.id}
-        dataKey={entry.id}
+        dataKey={key}
         type="monotone"
-        stroke={`var(--color-${entry.id})`}
+        stroke={`var(--color-${key})`}
         strokeWidth={2}
         dot={false}
+        isAnimationActive={false}
       />
     ) : (
       <Area
         key={entry.id}
-        dataKey={entry.id}
+        dataKey={key}
+        stackId={stackId}
         type="monotone"
-        fill={`var(--color-${entry.id})`}
+        fill={`var(--color-${key})`}
         fillOpacity={0.15}
-        stroke={`var(--color-${entry.id})`}
+        stroke={`var(--color-${key})`}
         strokeWidth={2}
+        isAnimationActive={false}
       />
-    ),
-  )
+    )
+  })
 
   const body = (
     <>
@@ -108,15 +157,15 @@ export function TimeSeriesChart({
       aria-label={ariaLabel}
     >
       {kind === "bar" ? (
-        <BarChart data={points} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
+        <BarChart data={keyedPoints} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
           {body}
         </BarChart>
       ) : kind === "line" ? (
-        <LineChart data={points} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
+        <LineChart data={keyedPoints} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
           {body}
         </LineChart>
       ) : (
-        <AreaChart data={points} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
+        <AreaChart data={keyedPoints} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
           {body}
         </AreaChart>
       )}

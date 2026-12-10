@@ -68,6 +68,8 @@ export interface OnboardingVaultMetadata {
  * be persisted by the frontend.
  */
 export interface OnboardingInitializationRequest {
+  /** True only when adding a profile beside an existing installation. */
+  additionalProfile?: boolean
   profileId: string
   storage: OnboardingStorageConfig
   keyFile: string
@@ -197,6 +199,12 @@ export interface OnboardingInitializationVerification {
 
 export interface OnboardingInitializationResult {
   status: "completed"
+  /**
+   * How the vault became available. "created" means onboarding initialized a
+   * new vault; "registered" means an already-initialized vault was bound to
+   * a profile after proving owner-key access. Absent in older backends.
+   */
+  outcome?: "created" | "registered"
   profileId: string
   databaseId: string
   vaultId: string
@@ -208,10 +216,34 @@ export interface OnboardingInitializationResult {
   verification: OnboardingInitializationVerification
 }
 
+/**
+ * Registers a profile for an already-initialized vault. The passphrase is a
+ * per-operation secret: it proves the owner key file opens and binds to the
+ * database in the selected storage, and is never persisted by the frontend.
+ */
+export interface OnboardingRegisterExistingRequest {
+  profileId: string
+  storage: OnboardingStorageConfig
+  keyFile: string
+  passphrase: string
+  mongoUri?: string
+}
+
 export interface OnboardingStatusResult {
   state: "not-configured" | "configured" | "incomplete"
   canInitialize: boolean
+  canAddProfile?: boolean
   profileId?: string
+  profiles?: string[]
+  /**
+   * Whether the current profile's local vault file / owner key file were
+   * verified present on disk by the engine. `false` means a profile exists
+   * but the file is not on this computer — setup must say so instead of
+   * claiming the installation is usable. Absent when not applicable
+   * (MongoDB routing or no resolved profile).
+   */
+  storageFilePresent?: boolean
+  keyFilePresent?: boolean
   message?: string
 }
 

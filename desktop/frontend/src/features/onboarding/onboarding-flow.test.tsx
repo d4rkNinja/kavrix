@@ -48,17 +48,22 @@ async function completeStorageStep(
   path = "/tmp/kavrix/container.kvx",
 ) {
   const input = await pathInput(user, "Encrypted container file")
-  await waitFor(() => expect(input).toHaveValue("/tmp/kavrix/container.kvx"))
+  if (path === "/tmp/kavrix/container.kvx") {
+    await waitFor(() => expect(input).toHaveValue("/tmp/kavrix/container.kvx"))
+  }
   await user.clear(input)
   await user.type(input, path)
   await user.click(screen.getByRole("button", { name: "Continue" }))
   await pathInput(user, "Owner key file")
 }
 
-async function completeSecurityStep(user: ReturnType<typeof userEvent.setup>) {
+async function completeSecurityStep(
+  user: ReturnType<typeof userEvent.setup>,
+  keyPath = "/tmp/kavrix/owner.key",
+) {
   const keyFile = await pathInput(user, "Owner key file")
   await user.clear(keyFile)
-  await user.type(keyFile, "/tmp/kavrix/owner.key")
+  await user.type(keyFile, keyPath)
   await user.type(screen.getByLabelText("Master passphrase"), MASTER_SECRET)
   await user.type(
     screen.getByLabelText("Confirm master passphrase"),
@@ -75,10 +80,13 @@ async function completeVaultStep(user: ReturnType<typeof userEvent.setup>) {
   await pathInput(user, "Recovery kit file")
 }
 
-async function completeRecoveryStep(user: ReturnType<typeof userEvent.setup>) {
+async function completeRecoveryStep(
+  user: ReturnType<typeof userEvent.setup>,
+  recoveryPath = "/tmp/kavrix/recovery.kvx",
+) {
   const recoveryFile = await pathInput(user, "Recovery kit file")
   await user.clear(recoveryFile)
-  await user.type(recoveryFile, "/tmp/kavrix/recovery.kvx")
+  await user.type(recoveryFile, recoveryPath)
   await user.type(screen.getByLabelText("Recovery passphrase"), RECOVERY_SECRET)
   await user.type(
     screen.getByLabelText("Confirm recovery passphrase"),
@@ -826,6 +834,177 @@ describe("onboarding flow", () => {
     expect(await pathInput(user, "Owner key file")).toBeInTheDocument()
     expect(screen.queryByLabelText("Vault name")).not.toBeInTheDocument()
     expect(service.validatePassphrase).not.toHaveBeenCalled()
+  })
+
+  it("adds a second profile beside an existing installation without targeting it", async () => {
+    const service = createMockOnboardingService({
+      statusResult: {
+        state: "configured",
+        canInitialize: true,
+        canAddProfile: true,
+        profileId: "default",
+        profiles: ["default"],
+        message:
+          "Kavrix is already configured. You can add another profile without overwriting it.",
+      },
+      defaultsResult: {
+        profileId: "default",
+        storage: {
+          type: "local" as const,
+          dataFile: "/tmp/kavrix/container.kvx",
+        },
+        keyFile: "/tmp/kavrix/owner.key",
+        recoveryFile: "/tmp/kavrix/recovery.kvx",
+        vault: { name: "Personal" },
+      },
+    })
+    const { user } = renderOnboarding(service)
+
+    expect(
+      await screen.findByText("Adding a profile beside the existing setup"),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText("Existing or incomplete installation detected"),
+    ).not.toBeInTheDocument()
+
+    await begin(user)
+    // Existing-installation defaults must not be prefilled into the second
+    // setup; the reviewer has to choose fresh artifact destinations.
+    const container = await pathInput(user, "Encrypted container file")
+    expect(container).toHaveValue("")
+    await completeStorageStep(user, "/tmp/kavrix-second/container.kvx")
+    await completeSecurityStep(user, "/tmp/kavrix-second/owner.key")
+
+    const profileInput = await screen.findByLabelText("New profile id")
+    await user.type(profileInput, "default")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      await screen.findByText(/That profile id is already registered/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText("Recovery kit file")).not.toBeInTheDocument()
+
+    await user.clear(profileInput)
+    await user.type(profileInput, "second")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await completeRecoveryStep(user, "/tmp/kavrix-second/recovery.kvx")
+
+    await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
+    await screen.findByText("Backend validated the setup plan")
+    await user.click(screen.getByRole("button", { name: "Create vault" }))
+    await screen.findByText("Vault initialized")
+
+    expect(service.initializeRequests).toHaveLength(1)
+    expect(service.initializeRequests[0]).toMatchObject({
+      additionalProfile: true,
+      profileId: "second",
+      storage: {
+        type: "local",
+        dataFile: "/tmp/kavrix-second/container.kvx",
+      },
+      keyFile: "/tmp/kavrix-second/owner.key",
+      recoveryFile: "/tmp/kavrix-second/recovery.kvx",
+    })
+  })
+
+  it("reports configured-but-missing vault files instead of claiming they are stored", async () => {
+    const service = createMockOnboardingService({
+      statusResult: {
+        state: "configured",
+        canInitialize: true,
+        canAddProfile: true,
+        profileId: "default",
+        profiles: ["default"],
+        storageFilePresent: false,
+        keyFilePresent: true,
+        message:
+          "This device has a Kavrix profile, but its vault file is not on this computer. Restore the vault and owner key files, or set up a new vault / register an existing one.",
+      },
+    })
+    renderOnboarding(service)
+
+    expect(
+      await screen.findByText(
+        "Configured vault files are missing on this computer",
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /This device has a Kavrix profile, but its vault file is not on this computer/i,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText("Adding a profile beside the existing setup"),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/Stored vault/i)).not.toBeInTheDocument()
+  })
+
+  it("registers an existing vault from its container, owner key, and passphrase", async () => {
+    const service = createMockOnboardingService()
+    const { user } = renderOnboarding(service)
+
+    await user.click(screen.getByLabelText("Use an existing vault"))
+    await user.click(
+      screen.getByRole("button", { name: "Continue with existing vault" }),
+    )
+
+    // Defaults for a fresh installation must not be presented as the
+    // existing vault; the reviewer points at the real artifacts.
+    const container = await pathInput(
+      user,
+      "Existing encrypted container file",
+    )
+    await user.clear(container)
+    await user.type(container, "/tmp/existing/container.kvx")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    const keyFile = await pathInput(user, "Existing owner key file")
+    await user.clear(keyFile)
+    await user.type(keyFile, "/tmp/existing/owner.key")
+    await user.type(
+      screen.getByLabelText("Existing master passphrase"),
+      MASTER_SECRET,
+    )
+    expect(screen.queryByLabelText("Confirm master passphrase")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /Generate a strong master passphrase/i }),
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    // Profile id is collected; no new vault name, and the recovery step is
+    // skipped entirely in existing-vault mode.
+    const profileInput = await screen.findByLabelText("New profile id")
+    expect(profileInput).toHaveValue("default")
+    expect(screen.queryByLabelText("Vault name")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    await screen.findByText("Review your configuration")
+    expect(screen.queryByText("Recovery kit")).not.toBeInTheDocument()
+    expect(screen.queryByText("Vault name")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Validate setup plan" }))
+    await screen.findByText("Setup entries are complete")
+    await user.click(
+      screen.getByRole("button", { name: "Register existing vault" }),
+    )
+    await screen.findByText("Existing vault registered")
+
+    expect(service.registerExistingRequests).toHaveLength(1)
+    expect(service.registerExistingRequests[0]).toMatchObject({
+      profileId: "default",
+      storage: {
+        type: "local",
+        dataFile: "/tmp/existing/container.kvx",
+      },
+      keyFile: "/tmp/existing/owner.key",
+      passphrase: MASTER_SECRET,
+    })
+    expect(service.initializeRequests).toHaveLength(0)
+    expect(document.body.textContent ?? "").not.toContain(MASTER_SECRET)
+
+    // Completion copy must not claim a recovery kit was created or verified.
+    expect(screen.queryByText(/Recovery kit authenticated/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Recovery kit")).not.toBeInTheDocument()
+    expect(screen.getByText(/Key bound to database in storage/)).toBeInTheDocument()
   })
 
   it("keeps internal engineering references out of user-facing copy", async () => {

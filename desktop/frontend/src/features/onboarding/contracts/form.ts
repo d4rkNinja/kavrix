@@ -84,7 +84,20 @@ export interface OnboardingStepDescriptor {
   locked: boolean
 }
 
+/**
+ * How this setup will produce the vault:
+ * - "create": initialize a brand-new vault (the original onboarding path).
+ * - "existing": register a profile for an already-initialized vault by
+ *   proving the passphrase opens its owner key file. No artifact is created
+ *   or overwritten.
+ */
+export type OnboardingMode = "create" | "existing"
+
 export interface OnboardingDraft {
+  mode: OnboardingMode
+  /** Set from backend status: setup is adding a profile beside an existing installation. */
+  additionalProfile: boolean
+  existingProfileIds: string[]
   profileId: string
   storageType: OnboardingStorageType
   localDataFile: string
@@ -214,6 +227,9 @@ export function createEmptyOnboardingSecrets(): OnboardingSecretDraft {
 
 export function createInitialOnboardingDraft(): OnboardingDraft {
   return {
+    mode: "create",
+    additionalProfile: false,
+    existingProfileIds: [],
     profileId: "default",
     storageType: "local",
     localDataFile: "",

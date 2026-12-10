@@ -29,10 +29,10 @@ function CollapsibleTrigger({
 }) {
   const variantClass =
     variant === "row"
-      ? "flex w-full items-center justify-between gap-3 rounded-control px-3 py-2 text-left text-sm font-medium hover:bg-hover"
+      ? "flex w-full items-center justify-between gap-3 rounded-control px-3 py-2.5 text-left text-sm font-medium hover:bg-hover"
       : variant === "inline"
-        ? "inline-flex items-center gap-1.5 rounded-md px-2 -mx-2 py-0.5 text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
-        : "inline-flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-hover"
+        ? "inline-flex items-center gap-1.5 rounded-md px-2 -mx-2 py-1 text-control font-medium text-muted-foreground hover:bg-hover hover:text-foreground"
+        : "inline-flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-hover"
   return (
     <CollapsiblePrimitive.Trigger
       data-slot="collapsible-trigger"

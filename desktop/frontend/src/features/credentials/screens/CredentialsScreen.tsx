@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { PageBody } from "@/components/layout/page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ArrowLeft } from "lucide-react"
 import { cn } from "cn"
@@ -24,6 +25,49 @@ import { createTauriOrganizationService, type OrganizationSelection, type Organi
 import { BulkActionsBar } from "@/features/organization/components/BulkActionsBar"
 import { CredentialOrganizeDialog, type CredentialOrganizeKind, type CredentialOrganizeRequest } from "@/features/organization/components/CredentialOrganizeDialog"
 import { moveCredentialsToFolder } from "@/features/organization/operations"
+import type { FolderDetails, FolderTreeNode, TagDetails } from "@/features/organization/contracts"
+import {
+  clampListPct,
+  readCredentialsLayout,
+  writeCredentialsLayout,
+  type CredentialListDensity,
+  type CredentialsWorkspaceLayout,
+} from "../workspace-layout"
+
+const LIST_PANEL_ID = "credentials-list"
+const DETAIL_PANEL_ID = "credentials-detail"
+
+const PAGE_LIMIT = 100
+
+/** Flatten a folder tree into a flat list (presentation-only derivation). */
+function flattenTree(nodes: FolderTreeNode[]): FolderDetails[] {
+  const out: FolderDetails[] = []
+  const visit = (list: FolderTreeNode[]) => {
+    for (const node of list) {
+      out.push(node.folder)
+      visit(node.children)
+    }
+  }
+  visit(nodes)
+  return out
+}
+
+/** Exactly one layout tree at lg+: resizable split; stacked below. */
+function useIsLg(): boolean {
+  const [isLg, setIsLg] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : false,
+  )
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return
+    const query = window.matchMedia("(min-width: 1024px)")
+    const listener = (event: MediaQueryListEvent) => setIsLg(event.matches)
+    query.addEventListener("change", listener)
+    return () => query.removeEventListener("change", listener)
+  }, [])
+  return isLg
+}
 
 export function CredentialsScreen({
   service,
@@ -33,8 +77,16 @@ export function CredentialsScreen({
   organizationRevision = 0,
   usageReader,
   restoreSelectionId,
+  createCredentialRequest,
+  onConsumeCreateCredentialRequest,
   onSelectionChange,
+  onSelectedSummaryChange,
+  onOpenFolder,
+  onOpenTag,
+  onClearOrganization,
+  onOrganizationChanged,
   onDirtyChange,
+  vaultLabel,
 }: {
   service: CredentialService
   organizationService?: OrganizationService
@@ -43,8 +95,20 @@ export function CredentialsScreen({
   organizationRevision?: number
   usageReader?: CredentialUsageReader
   restoreSelectionId?: string
+  /** Folder-context "New credential" signal from the sidebar: opens the
+   * editor preselected to `folderId` (stable id; "" = vault root). Consumed
+   * exactly once via `onConsumeCreateCredentialRequest`. */
+  createCredentialRequest?: { folderId: string; nonce: number } | null
+  onConsumeCreateCredentialRequest?: () => void
   onSelectionChange?: (credentialId: string) => void
+  /** Metadata-only summary for sidebar highlight sync. Null clears it. */
+  onSelectedSummaryChange?: (summary: CredentialSummary | null) => void
+  onOpenFolder?: (folder: FolderDetails) => void
+  onOpenTag?: (tag: TagDetails) => void
+  onClearOrganization?: () => void
+  onOrganizationChanged?: () => void
   onDirtyChange?: (dirty: boolean) => void
+  vaultLabel?: string
 }) {
   // Credential operations are scoped to the vault selected at unlock, so the
   // list request never carries a caller-chosen vault filter: the engine's
@@ -57,7 +121,7 @@ export function CredentialsScreen({
   const [filters, setFilters] = useState<CredentialListRequest>({
     sort: "name",
     direction: "ascending",
-    limit: 100,
+    limit: PAGE_LIMIT,
   })
   const [query, setQuery] = useState("")
   const [submittedQuery, setSubmittedQuery] = useState("")
@@ -72,11 +136,52 @@ export function CredentialsScreen({
   const [error, setError] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editorExisting, setEditorExisting] = useState<CredentialDetails | null>(null)
+  const [editorInitialFolderId, setEditorInitialFolderId] = useState("")
   const [editorDirty, setEditorDirty] = useState(false)
   const [credentialAction, setCredentialAction] = useState<CredentialActionRequest | null>(null)
   const [organizeRequest, setOrganizeRequest] = useState<CredentialOrganizeRequest | null>(null)
+  const [folders, setFolders] = useState<FolderDetails[]>([])
+  const [tags, setTags] = useState<TagDetails[]>([])
+  const [layout, setLayout] = useState<CredentialsWorkspaceLayout>(() =>
+    readCredentialsLayout(),
+  )
+  const isLg = useIsLg()
   const listRequest = useRef(0)
   const detailsRequest = useRef(0)
+  const consumedCreateNonce = useRef<number | null>(null)
+  const initialPanelLayout = useRef<Record<string, number> | undefined>(undefined)
+  if (initialPanelLayout.current === undefined) {
+    initialPanelLayout.current = {
+      [LIST_PANEL_ID]: clampListPct(readCredentialsLayout().listPct),
+      [DETAIL_PANEL_ID]: 100 - clampListPct(readCredentialsLayout().listPct),
+    }
+  }
+
+  const foldersById = useMemo(
+    () => new Map(folders.map((folder) => [folder.id, folder])),
+    [folders],
+  )
+  const tagsById = useMemo(() => new Map(tags.map((tag) => [tag.id, tag])), [tags])
+
+  const loadOrganizationMeta = useCallback(async () => {
+    try {
+      const [tree, tagList] = await Promise.all([
+        organizationService.folderTree(),
+        organizationService.tagList(),
+      ])
+      setFolders(flattenTree(tree))
+      setTags(tagList)
+    } catch {
+      // Folder/tag metadata is presentation-only; a load failure degrades to
+      // name-only rows rather than blocking the credential list.
+      setFolders([])
+      setTags([])
+    }
+  }, [organizationService])
+
+  useEffect(() => {
+    void loadOrganizationMeta()
+  }, [loadOrganizationMeta])
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -101,9 +206,6 @@ export function CredentialsScreen({
         ...filters,
         ...(submittedQuery ? { query: submittedQuery } : {}),
       }
-      // The vault inventory only changes through vault administration, which
-      // re-locks the app, so it is loaded once per service instead of on every
-      // list refresh (search, filter, sort, page, and each mutation).
       const list = await service.list(request)
       if (requestId !== listRequest.current) {
         return
@@ -134,6 +236,9 @@ export function CredentialsScreen({
     void refresh()
   }, [refresh])
 
+  // Location filter mapping: folder by stable id (incl. descendants), unfiled,
+  // or tag by managed tag id (robust against renames; legacy names with no
+  // managed id fall back to the name, which only matches via `any` semantics).
   useEffect(() => {
     setFilters((current) => {
       const next = { ...current, offset: 0 }
@@ -149,13 +254,12 @@ export function CredentialsScreen({
       } else if (organizationSelection.kind === "unfiled") {
         next.unfiled = true
       } else if (organizationSelection.kind === "tag") {
-        next.tags = [organizationSelection.tag.name]
+        next.tags = [organizationSelection.tag.id]
         next.tagMatch = "all"
       }
       return next
     })
   }, [organizationSelection])
-
 
   const loadDetails = useCallback(
     async (item: CredentialSummary) => {
@@ -197,8 +301,9 @@ export function CredentialsScreen({
     if (!first) return
     setSelected(first)
     onSelectionChange?.(first.id)
+    onSelectedSummaryChange?.(first)
     void loadDetails(first)
-  }, [loadDetails, onSelectionChange, page, restoreSelectionId, selected])
+  }, [loadDetails, onSelectionChange, onSelectedSummaryChange, page, restoreSelectionId, selected])
 
   // A filter or refresh must never leave details open for a credential that is
   // no longer part of the visible collection.
@@ -208,12 +313,14 @@ export function CredentialsScreen({
     setSelected(null)
     setDetails(null)
     setMobileDetailOpen(false)
-  }, [page, selected])
+    onSelectedSummaryChange?.(null)
+  }, [onSelectedSummaryChange, page, selected])
 
   function select(item: CredentialSummary) {
     setSelected(item)
     setMobileDetailOpen(true)
     onSelectionChange?.(item.id)
+    onSelectedSummaryChange?.(item)
     void loadDetails(item)
   }
 
@@ -222,6 +329,12 @@ export function CredentialsScreen({
     if (selected) {
       void loadDetails(selected)
     }
+    void loadOrganizationMeta()
+  }
+
+  function notifyOrganizationChanged() {
+    onOrganizationChanged?.()
+    void loadOrganizationMeta()
   }
 
   const organizationRevisionRef = useRef(organizationRevision)
@@ -238,7 +351,9 @@ export function CredentialsScreen({
     setSelected(null)
     setDetails(null)
     setMobileDetailOpen(false)
+    onSelectedSummaryChange?.(null)
     void refresh()
+    notifyOrganizationChanged()
   }
 
   // Shared credential operation invocation points. Detail-pane buttons, the
@@ -268,6 +383,7 @@ export function CredentialsScreen({
       await moveCredentialsToFolder(organizationService, items, undefined)
       uncheckItems(items)
       refreshSelected()
+      notifyOrganizationChanged()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The credentials could not be moved.")
     }
@@ -322,13 +438,38 @@ export function CredentialsScreen({
 
   function openNewEditor() {
     setEditorExisting(null)
+    // Context-aware preselection: creating while a folder is selected (by
+    // row click, filter, or tree navigation) targets that exact folder by
+    // stable id. Root (or any non-folder selection) preselects vault root.
+    // The user can always override in the editor's folder picker.
+    setEditorInitialFolderId(
+      organizationSelection.kind === "folder" ? organizationSelection.folder.id : "",
+    )
     setEditorOpen(true)
   }
 
+  // Folder context-menu "New credential here" (App-level signal): open the
+  // editor preselected to the menu's folder id exactly once; then consume
+  // the request so returning to this screen never reopens the editor.
+  const createRequestNonce = createCredentialRequest?.nonce ?? null
+  useEffect(() => {
+    if (!createCredentialRequest || createRequestNonce === null) {
+      return
+    }
+    if (consumedCreateNonce.current === createRequestNonce) {
+      return
+    }
+    consumedCreateNonce.current = createRequestNonce
+    setEditorExisting(null)
+    setEditorInitialFolderId(createCredentialRequest.folderId)
+    setEditorOpen(true)
+    onConsumeCreateCredentialRequest?.()
+  }, [createCredentialRequest, createRequestNonce, onConsumeCreateCredentialRequest])
+
   // An empty list has two very different causes: an empty vault (offer
-  // creation) or filters that matched nothing (offer to clear them). The
-  // organization selection is cleared from the sidebar, so only the search
-  // filter is cleared here.
+  // creation) or filters that matched nothing (offer to clear them). Clearing
+  // search stays local; clearing the organization location goes through the
+  // App-level selection so sidebar highlight stays truthful.
   const listFiltered = Boolean(
     submittedQuery || organizationSelection.kind !== "all",
   )
@@ -337,6 +478,169 @@ export function CredentialsScreen({
     setSubmittedQuery("")
     setFilters((current) => ({ ...current, offset: 0 }))
   }
+  function clearAllFilters() {
+    clearSearchFilters()
+    onClearOrganization?.()
+  }
+
+  function handleDensityChange(density: CredentialListDensity) {
+    setLayout((current) => {
+      const next = { ...current, density }
+      writeCredentialsLayout(next)
+      return next
+    })
+  }
+
+  function handlePanelLayout(layoutValues: Record<string, number>, isUserInteraction: boolean) {
+    if (!isUserInteraction) return
+    const listPct = clampListPct(layoutValues[LIST_PANEL_ID] ?? layout.listPct)
+    setLayout((current) => {
+      const next = { ...current, listPct }
+      writeCredentialsLayout(next)
+      return next
+    })
+  }
+
+  const listPanel = (
+    <div className="flex h-full min-h-0 flex-col">
+      <ScrollArea className="min-h-0 flex-1">
+        <CredentialList
+          items={page?.items ?? null}
+          loading={loadingList}
+          selectedId={selected?.id}
+          selectionMode={selectionMode}
+          checkedIds={checkedIds}
+          density={layout.density}
+          foldersById={foldersById}
+          tagsById={tagsById}
+          onToggleChecked={(item, checked) =>
+            setCheckedIds((current) => {
+              const next = new Set(current)
+              if (checked) next.add(item.id)
+              else next.delete(item.id)
+              return next
+            })
+          }
+          onSelect={select}
+          onCreate={openNewEditor}
+          filtered={listFiltered}
+          onClearFilters={clearAllFilters}
+          menuActions={rowMenuActions}
+        />
+      </ScrollArea>
+      {page && page.total > (page.limit || 1) ? (
+        <div className="flex items-center justify-between gap-2 border-t p-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={(filters.offset ?? 0) === 0 || loadingList}
+            onClick={() =>
+              setFilters((current) => ({
+                ...current,
+                offset: Math.max(
+                  0,
+                  (current.offset ?? 0) - (current.limit ?? PAGE_LIMIT),
+                ),
+              }))
+            }
+          >
+            Previous
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            {Math.min(page.offset + 1, page.total)}–
+            {Math.min(page.offset + page.items.length, page.total)} of {page.total}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={page.offset + page.items.length >= page.total || loadingList}
+            onClick={() =>
+              setFilters((current) => ({
+                ...current,
+                offset: (current.offset ?? 0) + (current.limit ?? PAGE_LIMIT),
+              }))
+            }
+          >
+            Next
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  )
+
+  const detailPanel = (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center border-b px-3 py-1.5 lg:hidden">
+        <Button type="button" variant="ghost" size="sm" onClick={() => setMobileDetailOpen(false)}>
+          <ArrowLeft className="size-4" aria-hidden="true" /> Back to list
+        </Button>
+      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        <CredentialDetailsPane
+          credential={details}
+          loading={loadingDetails}
+          service={service}
+          usageReader={usageReader}
+          folders={folders}
+          tags={tags}
+          vaultLabel={vaultLabel}
+          onChanged={refreshSelected}
+          onEdit={() => {
+            setEditorExisting(details)
+            setEditorOpen(true)
+          }}
+          onCredentialAction={openCredentialAction}
+          onMove={
+            details
+              ? () =>
+                  openOrganizeDialog("move", [
+                    {
+                      id: details.id,
+                      vaultId: details.vaultId,
+                      name: details.name,
+                      templateId: details.templateId,
+                      tags: details.tags,
+                      folderId: details.folderId,
+                      tagIds: details.tagIds,
+                      createdAt: details.createdAt,
+                      updatedAt: details.updatedAt,
+                      revision: details.revision,
+                      expiresAt: details.expiresAt,
+                    },
+                  ])
+              : undefined
+          }
+          onManageTags={
+            details
+              ? () =>
+                  openOrganizeDialog("add-tags", [
+                    {
+                      id: details.id,
+                      vaultId: details.vaultId,
+                      name: details.name,
+                      templateId: details.templateId,
+                      tags: details.tags,
+                      folderId: details.folderId,
+                      tagIds: details.tagIds,
+                      createdAt: details.createdAt,
+                      updatedAt: details.updatedAt,
+                      revision: details.revision,
+                      expiresAt: details.expiresAt,
+                    },
+                  ])
+              : undefined
+          }
+          onSelectTag={(tag) => onOpenTag?.(tag)}
+          onOpenFolder={(folder) => {
+            if (folder) onOpenFolder?.(folder)
+            else onClearOrganization?.()
+          }}
+        />
+      </ScrollArea>
+    </div>
+  )
 
   return (
     <div className="flex h-full flex-col">
@@ -355,6 +659,7 @@ export function CredentialsScreen({
         direction={filters.direction ?? "ascending"}
         refreshing={loadingList}
         selectionMode={selectionMode}
+        density={layout.density}
         onQueryChange={setQuery}
         onSortChange={(sort, direction) =>
           setFilters((f) => ({ ...f, sort, direction, offset: 0 }))
@@ -365,6 +670,7 @@ export function CredentialsScreen({
           setSelectionMode((current) => !current)
           setCheckedIds(new Set())
         }}
+        onDensityChange={handleDensityChange}
       />
       {error ? (
         <PageBody className="flex-none py-3">
@@ -381,111 +687,64 @@ export function CredentialsScreen({
           onClear={() => setCheckedIds(new Set())}
         />
       ) : null}
-      <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
+      {isLg ? (
+        <div className="min-h-0 flex-1">
+          <ResizablePanelGroup
+            orientation="horizontal"
+            defaultLayout={initialPanelLayout.current}
+            onLayoutChanged={(panelLayout, details) =>
+              handlePanelLayout(panelLayout, details.isUserInteraction)
+            }
+          >
+            <ResizablePanel id={LIST_PANEL_ID} minSize="18%" maxSize="45%">
+              <div className="h-full min-h-0 border-r">{listPanel}</div>
+            </ResizablePanel>
+            <ResizableHandle />
+            <ResizablePanel id={DETAIL_PANEL_ID}>
+              <div className="flex h-full min-h-0 flex-col">{detailPanel}</div>
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </div>
+      ) : (
         <div
           className={cn(
-            "min-h-0 flex-col border-b lg:flex lg:border-b-0 lg:border-r",
-            mobileDetailOpen ? "hidden lg:flex" : "flex flex-1",
+            "flex min-h-0 flex-1 flex-col",
+            mobileDetailOpen ? "[&>*:first-child]:flex [&>*:last-child]:hidden" : "",
           )}
         >
-          <ScrollArea className="min-h-0 flex-1">
-            <CredentialList
-              items={page?.items ?? null}
-              loading={loadingList}
-              selectedId={selected?.id}
-              selectionMode={selectionMode}
-              checkedIds={checkedIds}
-              onToggleChecked={(item, checked) =>
-                setCheckedIds((current) => {
-                  const next = new Set(current)
-                  if (checked) next.add(item.id)
-                  else next.delete(item.id)
-                  return next
-                })
-              }
-              onSelect={select}
-              onCreate={openNewEditor}
-              filtered={listFiltered}
-              onClearFilters={clearSearchFilters}
-              menuActions={rowMenuActions}
-            />
-          </ScrollArea>
-          {page && page.total > (page.limit || 1) ? (
-            <div className="flex items-center justify-between gap-2 border-t p-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={(filters.offset ?? 0) === 0 || loadingList}
-                onClick={() =>
-                  setFilters((current) => ({
-                    ...current,
-                    offset: Math.max(
-                      0,
-                      (current.offset ?? 0) - (current.limit ?? 100),
-                    ),
-                  }))
-                }
-              >
-                Previous
-              </Button>
-              <span className="text-xs text-muted-foreground">
-                {Math.min(page.offset + 1, page.total)}–
-                {Math.min(page.offset + page.items.length, page.total)} of {page.total}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={page.offset + page.items.length >= page.total || loadingList}
-                onClick={() =>
-                  setFilters((current) => ({
-                    ...current,
-                    offset: (current.offset ?? 0) + (current.limit ?? 100),
-                  }))
-                }
-              >
-                Next
-              </Button>
-            </div>
-          ) : null}
-        </div>
-        <div className={cn("min-h-0 flex-col lg:flex", mobileDetailOpen ? "flex flex-1" : "hidden")}>
-          <div className="flex items-center border-b px-3 py-1.5 lg:hidden">
-            <Button type="button" variant="ghost" size="sm" onClick={() => setMobileDetailOpen(false)}>
-              <ArrowLeft className="size-4" aria-hidden="true" /> Back to list
-            </Button>
+          {/* Below lg exactly one pane is visible at a time. Rendering both
+              panes here mirrors the lg branch's structure without mounting
+              two detail views: visibility is toggled by the wrapper. */}
+          <div className={cn(mobileDetailOpen ? "hidden min-h-0 flex-1" : "flex min-h-0 flex-1 flex-col border-b")}>
+            {listPanel}
           </div>
-          <ScrollArea className="min-h-0 flex-1">
-            <CredentialDetailsPane
-              credential={details}
-              loading={loadingDetails}
-              service={service}
-              usageReader={usageReader}
-              onChanged={refreshSelected}
-              onEdit={() => {
-                setEditorExisting(details)
-                setEditorOpen(true)
-              }}
-              onCredentialAction={openCredentialAction}
-            />
-          </ScrollArea>
+          <div className={cn(mobileDetailOpen ? "flex min-h-0 flex-1 flex-col" : "hidden min-h-0 flex-1")}>
+            {detailPanel}
+          </div>
         </div>
-      </div>
+      )}
       <CredentialEditor
         open={editorOpen}
         existing={editorExisting}
+        organizationService={organizationService}
         vaultId={activeVaultId}
+        initialFolderId={editorInitialFolderId}
         service={service}
         onClose={() => setEditorOpen(false)}
-        onSaved={refreshSelected}
+        onSaved={() => {
+          refreshSelected()
+          notifyOrganizationChanged()
+        }}
         onDirtyChange={setEditorDirty}
       />
       <CredentialActionDialog
         action={credentialAction}
         service={service}
         onClose={() => setCredentialAction(null)}
-        onChanged={refreshSelected}
+        onChanged={() => {
+          refreshSelected()
+          notifyOrganizationChanged()
+        }}
         onRemoved={handleCredentialRemoved}
       />
       <CredentialOrganizeDialog
@@ -495,6 +754,7 @@ export function CredentialsScreen({
         onCompleted={(items) => {
           uncheckItems(items)
           refreshSelected()
+          notifyOrganizationChanged()
         }}
       />
     </div>

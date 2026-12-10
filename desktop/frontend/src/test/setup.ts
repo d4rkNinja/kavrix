@@ -36,6 +36,16 @@ if (typeof window !== "undefined") {
   if (!Element.prototype.scrollIntoView) {
     Element.prototype.scrollIntoView = () => {}
   }
+
+  // jsdom elements have no Web Animations API; Base UI ScrollArea probes
+  // getAnimations() and would otherwise throw unhandled timer errors.
+  if (!("getAnimations" in Element.prototype)) {
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      configurable: true,
+      writable: true,
+      value: () => [],
+    })
+  }
 }
 
 afterEach(() => {

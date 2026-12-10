@@ -26,10 +26,10 @@ import { Textarea } from "@/components/ui/textarea"
 import type { EnvironmentSummary, ProjectsService } from "../service"
 
 export type EnvironmentDialogRequest =
-  | { kind: "create" }
-  | { kind: "rename"; environment: EnvironmentSummary }
-  | { kind: "clone"; environment: EnvironmentSummary }
-  | { kind: "remove"; environment: EnvironmentSummary }
+  | { kind: "create"; project?: string }
+  | { kind: "rename"; environment: EnvironmentSummary; project?: string }
+  | { kind: "clone"; environment: EnvironmentSummary; project?: string }
+  | { kind: "remove"; environment: EnvironmentSummary; project?: string }
 
 export function EnvironmentDialog({
   request,
@@ -46,11 +46,15 @@ export function EnvironmentDialog({
 }) {
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
+  const [workingDirectory, setWorkingDirectory] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
 
   const environment = request && request.kind !== "create" ? request.environment : null
+  // Sidebar-initiated requests carry their own project; the detail pane
+  // passes the open project. Either way there is one dialog implementation.
+  const targetProject = request?.project ?? project
 
   useEffect(() => {
     if (!request) return
@@ -64,6 +68,7 @@ export function EnvironmentDialog({
             : "",
     )
     setDescription(environment?.description ?? "")
+    setWorkingDirectory(environment?.workingDirectory ?? "")
     setBusy(false)
     setError(null)
     setNameError(null)
@@ -86,16 +91,23 @@ export function EnvironmentDialog({
     setError(null)
     try {
       if (request.kind === "create") {
-        await service.createEnvironment(project, trimmed, description || undefined)
+        await service.createEnvironment(targetProject, trimmed, description || undefined, workingDirectory.trim() || undefined)
         onChanged(trimmed)
       } else if (request.kind === "rename") {
-        await service.updateEnvironment(project, request.environment.name, {
+        const segment = workingDirectory.trim()
+        const originalSegment = request.environment.workingDirectory ?? ""
+        await service.updateEnvironment(targetProject, request.environment.name, {
           name: trimmed !== request.environment.name ? trimmed : undefined,
           description,
+          ...(segment !== originalSegment
+            ? segment
+              ? { workingDirectory: segment }
+              : { clearWorkingDirectory: true }
+            : {}),
         })
         onChanged(trimmed)
       } else if (request.kind === "clone") {
-        await service.cloneEnvironment(project, request.environment.name, trimmed)
+        await service.cloneEnvironment(targetProject, request.environment.name, trimmed)
         onChanged(trimmed)
       }
       onClose()
@@ -133,7 +145,7 @@ export function EnvironmentDialog({
                 setBusy(true)
                 setError(null)
                 service
-                  .removeEnvironment(project, request.environment.name)
+                  .removeEnvironment(targetProject, request.environment.name)
                   .then(() => {
                     onChanged()
                     onClose()
@@ -199,6 +211,24 @@ export function EnvironmentDialog({
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
               />
+            </div>
+          ) : null}
+          {request.kind !== "clone" ? (
+            <div className="grid gap-1.5">
+              <Label htmlFor="environment-working-directory">Working directory segment (optional)</Label>
+              <Input
+                id="environment-working-directory"
+                value={workingDirectory}
+                onChange={(event) => setWorkingDirectory(event.target.value)}
+                placeholder="apps/api"
+                className="font-mono text-xs"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={1024}
+              />
+              <p className="text-xs text-muted-foreground">
+                Relative to the project directory on this machine. Runs use the first selected environment that sets one.
+              </p>
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">

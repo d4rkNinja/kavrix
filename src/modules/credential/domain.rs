@@ -610,6 +610,11 @@ pub(crate) enum CredentialError {
     /// Unlock/authentication failed without differentiating the cause.
     #[error("credential unlock authentication failed")]
     Authentication,
+    /// The profile's vault or owner key artifact is absent from this device,
+    /// so no passphrase can unlock anything. Deliberately distinct from
+    /// Authentication: retrying a passphrase cannot fix a missing file.
+    #[error("vault artifact is missing from this device")]
+    ArtifactMissing,
     /// The requested object is absent.
     #[error("credential object not found")]
     NotFound,

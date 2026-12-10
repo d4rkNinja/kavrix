@@ -1,6 +1,9 @@
 import { useId, useState } from "react"
+import { Eye, EyeOff } from "lucide-react"
 
+import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { DateTimePicker } from "@/components/ui/date-time-picker"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -121,6 +124,7 @@ export function CredentialFieldRenderer({
   const [flag, setFlag] = useState(false)
   const [booleanReplacement, setBooleanReplacement] = useState("keep")
   const [inputWarning, setInputWarning] = useState<string | null>(null)
+  const [revealed, setRevealed] = useState(false)
 
   if (mode === "readonly") {
     return (
@@ -274,42 +278,96 @@ export function CredentialFieldRenderer({
             ? "Required"
             : "Optional"
 
+  const isSecretInput = SECRET_LIKE.has(fieldType) || sensitive
   const inputType =
     fieldType === "number"
       ? "number"
-      : SECRET_LIKE.has(fieldType) || sensitive
-        ? "password"
-        : fieldType === "date"
-          ? "date"
-          : fieldType === "email"
-            ? "email"
-            : fieldType === "url"
-              ? "url"
-              : "text"
+      : isSecretInput
+        ? revealed
+          ? "text"
+          : "password"
+        : fieldType === "email"
+          ? "email"
+          : fieldType === "url"
+            ? "url"
+            : "text"
+
+  // Date fields use the shared shadcn calendar picker instead of a native
+  // date input; the stored contract value stays a `YYYY-MM-DD` string.
+  if (fieldType === "date" && !repeatable) {
+    return (
+      <div className="grid gap-1.5">
+        <DateTimePicker
+          id={inputId}
+          value={text}
+          withTime={false}
+          clearable={!required}
+          placeholder={editingSecret ? placeholder : required ? "Pick a date" : "Optional"}
+          ariaLabel={label}
+          onChange={(next) => emitText(next)}
+        />
+        {mode === "edit" && text.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            Leave empty to keep the stored value; use Clear stored value to erase it.
+          </p>
+        ) : null}
+        {inputWarning ? (
+          <p className="text-xs text-destructive" role="status">
+            {inputWarning}
+          </p>
+        ) : null}
+      </div>
+    )
+  }
+
+  const revealToggle = isSecretInput ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      className="absolute top-0.5 right-1"
+      onClick={() => setRevealed((current) => !current)}
+      aria-label={revealed ? `Hide ${label} value` : `Show ${label} value`}
+      aria-pressed={revealed}
+      title={revealed ? "Hide value" : "Show value"}
+    >
+      {revealed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+    </Button>
+  ) : null
 
   return (
     <div className="grid gap-1.5">
       {multiline ? (
-        <Textarea
-          id={inputId}
-          value={text}
-          onChange={(event) => emitText(event.target.value)}
-          placeholder={placeholder}
-          rows={fieldType === "environment-map" ? 5 : 4}
-          aria-label={label}
-          className={SECRET_LIKE.has(fieldType) || sensitive ? "font-mono" : undefined}
-        />
+        <div className="relative">
+          <Textarea
+            id={inputId}
+            value={text}
+            onChange={(event) => emitText(event.target.value)}
+            placeholder={placeholder}
+            rows={fieldType === "environment-map" ? 5 : 4}
+            aria-label={label}
+            className={
+              isSecretInput
+                ? `font-mono ${revealed ? "secret-input-revealed" : "secret-input-masked"}`
+                : undefined
+            }
+          />
+          {revealToggle}
+        </div>
       ) : (
-        <Input
-          id={inputId}
-          type={inputType}
-          value={text}
-          onChange={(event) => emitText(event.target.value)}
-          placeholder={placeholder}
-          aria-label={label}
-          autoComplete="off"
-          className={SECRET_LIKE.has(fieldType) || sensitive ? "font-mono" : undefined}
-        />
+        <div className="relative">
+          <Input
+            id={inputId}
+            type={inputType}
+            value={text}
+            onChange={(event) => emitText(event.target.value)}
+            placeholder={placeholder}
+            aria-label={label}
+            autoComplete="off"
+            className={isSecretInput ? "font-mono" : undefined}
+          />
+          {revealToggle}
+        </div>
       )}
       {mode === "edit" && text.length === 0 ? (
         <p className="text-xs text-muted-foreground">

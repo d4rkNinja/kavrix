@@ -30,6 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { EntityAppearanceEditor } from "@/components/pickers"
 import type { EnvironmentSummary, ProjectSummary, ProjectsService } from "../service"
 
 export type ProjectDialogRequest =
@@ -112,11 +113,16 @@ export function ProjectDialog({
         await service.createProject(trimmed, description || undefined, icon || undefined, color || undefined)
         onChanged(trimmed)
       } else if (request.kind === "edit") {
+        // Shared picker vocabulary: "" = none. Only changed fields are sent;
+        // clearing sends the explicit clear flag so the stored value is
+        // actually unset (previously an empty field meant "keep").
+        const iconChanged = icon !== (request.project.icon ?? "")
+        const colorChanged = color !== (request.project.color ?? "")
         await service.updateProject(request.project.name, {
           name: trimmed !== request.project.name ? trimmed : undefined,
           description,
-          icon: icon || undefined,
-          color: color || undefined,
+          ...(iconChanged ? (icon ? { icon } : { clearIcon: true }) : {}),
+          ...(colorChanged ? (color ? { color } : { clearColor: true }) : {}),
         })
         onChanged(trimmed)
       } else if (request.kind === "duplicate") {
@@ -253,16 +259,16 @@ export function ProjectDialog({
                     onChange={(event) => setDescription(event.target.value)}
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="project-icon">Icon (optional)</Label>
-                    <Input id="project-icon" maxLength={64} value={icon} onChange={(event) => setIcon(event.target.value)} placeholder="server" />
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="project-color">Color (optional)</Label>
-                    <Input id="project-color" maxLength={64} value={color} onChange={(event) => setColor(event.target.value)} placeholder="#2563eb" />
-                  </div>
-                </div>
+                <EntityAppearanceEditor
+                  icon={icon}
+                  color={color}
+                  entityName={name}
+                  disabled={busy}
+                  iconLabelText="Icon (optional)"
+                  colorLabelText="Color (optional)"
+                  onIconChange={setIcon}
+                  onColorChange={setColor}
+                />
               </>
             ) : null}
           </div>

@@ -71,6 +71,10 @@ pub(crate) fn credential_error(error: CredentialError) -> AppError {
             ErrorCode::CredentialMissing,
             "The requested credential object was not found.".to_owned(),
         ),
+        CredentialError::ArtifactMissing => (
+            ErrorCode::CredentialMissing,
+            "The vault or owner key file for this profile is missing from this device. Restore the files before unlocking.".to_owned(),
+        ),
         CredentialError::AuthorizationDenied | CredentialError::CrossVault => (
             ErrorCode::AuthorizationDenied,
             "Credential authorization denied.".to_owned(),

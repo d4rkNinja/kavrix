@@ -1,11 +1,12 @@
 /**
- * Engine execution status vocabulary: requested, running, completed, failed,
- * timed-out. Presentation never invents a status; it only maps the stored one
- * to a badge variant.
+ * Engine execution status vocabulary: requested, resolving, authorized,
+ * starting, running, completed, failed, denied, cancelled, timed-out,
+ * interrupted, terminated. Presentation never invents a status; it only maps
+ * the stored one to a badge variant.
  */
 export function executionStatusVariant(status: string): "secondary" | "destructive" | "outline" {
   if (status === "completed") return "secondary"
-  if (status === "failed" || status === "timed-out") return "destructive"
+  if (status === "failed" || status === "timed-out" || status === "denied") return "destructive"
   return "outline"
 }
 

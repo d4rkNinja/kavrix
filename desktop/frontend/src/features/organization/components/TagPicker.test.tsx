@@ -80,4 +80,39 @@ describe("TagPicker", () => {
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Backspace" })
     expect(onChange).toHaveBeenCalledWith(["prod"])
   })
+
+  it("offers no create option when allowCreate is false (filter surfaces)", async () => {
+    const onChange = vi.fn()
+    render(
+      <TagPicker service={fakeService([tag("t1", "production")])} selected={[]} onChange={onChange} allowCreate={false} />,
+    )
+    const input = screen.getByRole("combobox")
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: "brand-new" } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByRole("option", { name: /Create/ })).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("rejects names over the engine 64-byte limit inline", async () => {
+    const onChange = vi.fn()
+    render(<TagPicker service={fakeService([])} selected={[]} onChange={onChange} />)
+    const input = screen.getByRole("combobox")
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: "x".repeat(65) } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByRole("option", { name: /Create/ })).toBeNull()
+  })
+
+  it("shows a load failure with retry instead of silently emptying", async () => {
+    const service = {
+      isBackendAvailable: () => true,
+      tagList: vi.fn(async () => {
+        throw new Error("backend offline")
+      }),
+    } as unknown as OrganizationService
+    render(<TagPicker service={service} selected={[]} onChange={vi.fn()} />)
+    expect(await screen.findByText(/Tags could not be loaded/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+  })
 })

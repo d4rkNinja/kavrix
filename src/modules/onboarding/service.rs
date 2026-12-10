@@ -1253,24 +1253,69 @@ impl OnboardingEngine<'_> {
 
     pub fn onboarding_status(&self, config_dir: Option<&str>) -> serde_json::Value {
         let registry_path = self.registry_path(config_dir);
-        let (profiles, current) = match registry_path {
+        let (profiles, current, current_entry) = match registry_path {
             Ok(path) => match self.read_registry(&path) {
-                Ok(registry) => (
-                    registry
-                        .profiles
-                        .iter()
-                        .map(|p| p.id.clone())
-                        .collect::<Vec<_>>(),
-                    registry.current,
-                ),
-                Err(_) => (vec![], None),
+                Ok(registry) => {
+                    let current_entry = registry
+                        .current
+                        .as_deref()
+                        .and_then(|id| registry.profiles.iter().find(|p| p.id == id))
+                        .or_else(|| {
+                            if registry.profiles.len() == 1 {
+                                registry.profiles.first()
+                            } else {
+                                None
+                            }
+                        })
+                        .cloned();
+                    (
+                        registry
+                            .profiles
+                            .iter()
+                            .map(|p| p.id.clone())
+                            .collect::<Vec<_>>(),
+                        registry.current,
+                        current_entry,
+                    )
+                }
+                Err(_) => (vec![], None, None),
             },
-            Err(_) => (vec![], None),
+            Err(_) => (vec![], None, None),
+        };
+        // A registry entry records intent; only the filesystem proves the
+        // vault and owner key files are actually on this computer. Report
+        // verified presence for the resolved current profile so interfaces
+        // never claim a missing file is stored. MongoDB routing and
+        // unresolvable profiles report null ("not applicable").
+        let inspect_present = |path: &str, protected_only: bool| -> bool {
+            ProtectedPathBuf::new(path)
+                .ok()
+                .and_then(|candidate| self.fs.inspect_path(&candidate).ok())
+                .is_some_and(|occupant| match occupant {
+                    PathOccupant::ProtectedFile { .. } => true,
+                    PathOccupant::ExposedFile { .. } => !protected_only,
+                    _ => false,
+                })
+        };
+        let (storage_file_present, key_file_present) = match &current_entry {
+            Some(entry) => {
+                let storage_present = match &entry.storage {
+                    ProfileStorage::File { data_file } => Some(inspect_present(data_file, false)),
+                    ProfileStorage::MongoDb { .. } => None,
+                };
+                (
+                    storage_present,
+                    Some(inspect_present(&entry.key_file, true)),
+                )
+            }
+            None => (None, None),
         };
         json!({
             "installed": !profiles.is_empty(),
             "profiles": profiles,
             "currentProfile": current,
+            "storageFilePresent": storage_file_present,
+            "keyFilePresent": key_file_present,
             "version": 1,
         })
     }

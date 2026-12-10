@@ -63,7 +63,7 @@ export function ModeSwitcher({
     >
       <TabsList
         aria-label="Vault workspace mode"
-        className="grid h-(--density-control) w-full grid-cols-2 gap-0.5 rounded-surface border bg-muted/40 p-1 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:w-9 group-data-[collapsible=icon]:grid-cols-1"
+        className="grid h-auto w-full grid-cols-2 grid-rows-[calc(var(--density-control)-0.5rem)] items-stretch gap-0.5 rounded-surface border bg-muted/40 p-1 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:w-10 group-data-[collapsible=icon]:grid-cols-1 group-data-[collapsible=icon]:grid-rows-[repeat(2,calc(var(--density-control)-0.5rem))]"
       >
         {SEGMENTS.map((segment, index) => {
           const Icon = segment.icon
@@ -75,10 +75,10 @@ export function ModeSwitcher({
               aria-controls="vault-workspace-panel"
               title={segment.label}
               onKeyDown={(event) => onKeyDown(event, index)}
-              className="h-full min-w-0 gap-0.5 rounded-control px-1.5 text-xs font-medium group-data-[collapsible=icon]:size-7 group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:p-0"
+              className="flex-none h-full w-full min-w-0 items-center justify-center gap-1 rounded-control px-2 py-0 text-sm font-medium group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-self-center group-data-[collapsible=icon]:gap-0 group-data-[collapsible=icon]:p-0"
             >
               <Icon aria-hidden="true" className="size-4 shrink-0" />
-              <span className="whitespace-nowrap group-data-[collapsible=icon]:sr-only">{segment.label}</span>
+              <span className="leading-none whitespace-nowrap group-data-[collapsible=icon]:sr-only">{segment.label}</span>
             </TabsTrigger>
           )
         })}

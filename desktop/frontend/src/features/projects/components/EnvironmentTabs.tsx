@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Copy, MoreHorizontal, Pencil, Plus, Search, Star, Trash2 } from "lucide-react"
+import { Bot, Copy, MoreHorizontal, Pencil, Plus, Search, Star, Trash2 } from "lucide-react"
 
 import { Toolbar } from "@/components/layout/section"
 import { Button } from "@/components/ui/button"
@@ -24,6 +24,7 @@ export interface EnvironmentTabActions {
   onClone: (environment: EnvironmentSummary) => void
   onRemove: (environment: EnvironmentSummary) => void
   onSetDefault: (environment: EnvironmentSummary) => void
+  onAgentInstructions?: (environment: EnvironmentSummary) => void
 }
 
 /**
@@ -78,6 +79,11 @@ export function EnvironmentTabs({
           >
             <Star /> {environment.isDefault ? "Default environment" : "Set as default"}
           </DropdownMenuItem>
+          {actions.onAgentInstructions ? (
+            <DropdownMenuItem onClick={() => actions.onAgentInstructions?.(environment)}>
+              <Bot /> Copy agent instructions
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={() => actions.onRemove(environment)}>
             <Trash2 /> Remove

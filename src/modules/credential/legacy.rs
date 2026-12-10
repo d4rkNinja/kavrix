@@ -18,7 +18,8 @@ use crate::modules::credential::domain::{
     validate_opaque_id, validate_tag,
 };
 use crate::modules::project::model::{
-    MAX_ENVIRONMENTS_PER_PROJECT, ProjectRecord, validate_environment, validate_project,
+    MAX_ENVIRONMENTS_PER_PROJECT, MAX_RUN_CONFIGURATIONS_PER_PROJECT, ProjectRecord,
+    RunConfigurationRecord, validate_environment, validate_project, validate_run_configuration,
     validate_variable,
 };
 use crate::security::crypto::CryptoPrimitives;
@@ -404,6 +405,8 @@ pub(crate) struct StructuredVaultPayload {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<ProjectRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub run_configurations: Vec<RunConfigurationRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usage_events: Vec<UsageEventRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub executions: Vec<ExecutionRecord>,
@@ -591,7 +594,7 @@ fn validate_opaque_array(
 pub(crate) fn validate_structured_payload(
     payload: &StructuredVaultPayload,
 ) -> Result<(), CredentialError> {
-    if !(1..=4).contains(&payload.version) || !is_legacy_opaque_id(&payload.vault_id) {
+    if !(1..=5).contains(&payload.version) || !is_legacy_opaque_id(&payload.vault_id) {
         return Err(malformed());
     }
     if payload.version == 1
@@ -772,6 +775,7 @@ pub(crate) fn validate_structured_payload(
             .filter_map(|record| record.get("id").and_then(Value::as_str))
             .collect::<std::collections::BTreeSet<_>>();
         let mut per_item = std::collections::BTreeMap::<String, usize>::new();
+        let mut per_note = std::collections::BTreeMap::<String, usize>::new();
         for snapshot in snapshots {
             let Some(object) = snapshot.as_object() else {
                 return Err(malformed());
@@ -794,6 +798,37 @@ pub(crate) fn validate_structured_payload(
             };
             if history_ids.contains(id) {
                 return Err(malformed());
+            }
+            // Secure-note snapshots share this array and cap, keyed by
+            // `"note"` instead of `"item"`. They are validated against the
+            // live note record with their own per-note retention bound.
+            if let Some(note_value) = object.get("note") {
+                if object.contains_key("item") || snapshot_schema_version != 2 {
+                    return Err(malformed());
+                }
+                let snapshot_note: LegacySecureNote =
+                    serde_json::from_value(note_value.clone()).map_err(|_| malformed())?;
+                let Some(owner_note) = payload
+                    .secure_notes
+                    .iter()
+                    .find(|note| note.id == snapshot_note.id)
+                else {
+                    return Err(malformed());
+                };
+                if snapshot_note.vault_id != payload.vault_id || snapshot_note.id != owner_note.id {
+                    return Err(malformed());
+                }
+                crate::modules::credential::history::validate_note_snapshot_object(
+                    snapshot,
+                    &snapshot_note,
+                    &payload.vault_id,
+                )?;
+                let count = per_note.entry(snapshot_note.id.clone()).or_insert(0);
+                *count += 1;
+                if *count > crate::modules::credential::history::MAX_VERSIONS_PER_NOTE {
+                    return Err(malformed());
+                }
+                continue;
             }
             let Some(item_value) = object.get("item") else {
                 return Err(malformed());
@@ -852,6 +887,68 @@ pub(crate) fn validate_structured_payload(
     Ok(())
 }
 
+/// Run configurations are vault-owned children keyed by project. Every
+/// mutation re-checks the whole collection: parent existence, per-project
+/// count/name/default uniqueness, and that every selected environment name
+/// still exists in the parent project.
+fn validate_run_configurations(
+    payload: &StructuredVaultPayload,
+    global_ids: &mut std::collections::BTreeSet<String>,
+) -> Result<(), CredentialError> {
+    let mut run_configuration_ids = std::collections::BTreeSet::new();
+    let mut run_configuration_names =
+        std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+    let mut run_configuration_counts = std::collections::BTreeMap::<String, usize>::new();
+    let mut run_configuration_defaults = std::collections::BTreeSet::new();
+    for configuration in &payload.run_configurations {
+        let Some(project) = payload
+            .projects
+            .iter()
+            .find(|project| project.id == configuration.project_id)
+        else {
+            return Err(malformed());
+        };
+        if !validate_run_configuration(configuration, &project.id, &payload.vault_id)
+            || !run_configuration_ids.insert(configuration.id.clone())
+            || !global_ids.insert(configuration.id.clone())
+        {
+            return Err(malformed());
+        }
+        let count = run_configuration_counts
+            .entry(configuration.project_id.clone())
+            .or_insert(0);
+        *count += 1;
+        if *count > MAX_RUN_CONFIGURATIONS_PER_PROJECT {
+            return Err(malformed());
+        }
+        if !run_configuration_names
+            .entry(configuration.project_id.clone())
+            .or_default()
+            .insert(configuration.normalized_name.clone())
+        {
+            return Err(malformed());
+        }
+        if configuration.is_default
+            && !run_configuration_defaults.insert(configuration.project_id.clone())
+        {
+            return Err(malformed());
+        }
+        let mut environment_names = std::collections::BTreeSet::new();
+        for environment_name in &configuration.environments {
+            let normalized = crate::modules::project::model::normalize_name(environment_name);
+            if !environment_names.insert(normalized.clone())
+                || !project
+                    .environments
+                    .iter()
+                    .any(|environment| environment.normalized_name == normalized)
+            {
+                return Err(malformed());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_projects_usage_and_executions(
     payload: &StructuredVaultPayload,
     global_ids: &mut std::collections::BTreeSet<String>,
@@ -900,6 +997,8 @@ fn validate_projects_usage_and_executions(
             return Err(malformed());
         }
     }
+
+    validate_run_configurations(payload, global_ids)?;
 
     let mut usage_ids = std::collections::BTreeSet::new();
     for event in &payload.usage_events {
@@ -2094,5 +2193,70 @@ mod tests {
     #[test]
     fn explicit_missing_and_empty_are_distinct() {
         assert_ne!(empty_field_value(), missing_field_value());
+    }
+
+    #[test]
+    fn version4_payload_without_v5_fields_parses_with_defaults() {
+        // Backward compatibility: a payload written by a v4 binary has no
+        // `runConfigurations` collection and no `workingDirectory` fields.
+        // It must parse with empty/None defaults and validate.
+        let mut payload = empty_vault_payload(
+            "vault_00000000-0000-4000-8000-000000000000",
+            "2025-01-01T00:00:00.000Z",
+        );
+        payload["version"] = serde_json::json!(4);
+        let parsed = parse_structured_payload(&payload).unwrap();
+        assert_eq!(parsed.version, 4);
+        assert!(parsed.run_configurations.is_empty());
+        assert!(parsed.projects.is_empty());
+    }
+
+    #[test]
+    fn version5_run_configuration_referencing_missing_environment_fails_closed() {
+        // A run configuration whose environment name does not exist in its
+        // project must make the whole payload invalid (fail closed), never
+        // silently drop the selection.
+        let mut payload = empty_vault_payload(
+            "vault_00000000-0000-4000-8000-000000000000",
+            "2025-01-01T00:00:00.000Z",
+        );
+        payload["version"] = serde_json::json!(5);
+        payload["projects"] = serde_json::json!([{
+            "id": "project_00000000-0000-4000-8000-000000000001",
+            "vaultId": "vault_00000000-0000-4000-8000-000000000000",
+            "name": "App",
+            "normalizedName": "app",
+            "environments": [{
+                "id": "env_00000000-0000-4000-8000-000000000002",
+                "projectId": "project_00000000-0000-4000-8000-000000000001",
+                "vaultId": "vault_00000000-0000-4000-8000-000000000000",
+                "name": "production",
+                "normalizedName": "production",
+                "variables": [],
+                "history": [],
+                "revision": 0,
+                "createdAt": "2025-01-01T00:00:00.000Z",
+                "updatedAt": "2025-01-01T00:00:00.000Z"
+            }],
+            "revision": 0,
+            "createdAt": "2025-01-01T00:00:00.000Z",
+            "updatedAt": "2025-01-01T00:00:00.000Z"
+        }]);
+        payload["runConfigurations"] = serde_json::json!([{
+            "id": "runconfig_00000000-0000-4000-8000-000000000003",
+            "projectId": "project_00000000-0000-4000-8000-000000000001",
+            "vaultId": "vault_00000000-0000-4000-8000-000000000000",
+            "name": "worker",
+            "normalizedName": "worker",
+            "executable": "node",
+            "environments": ["staging"],
+            "revision": 0,
+            "createdAt": "2025-01-01T00:00:00.000Z",
+            "updatedAt": "2025-01-01T00:00:00.000Z"
+        }]);
+        assert!(
+            parse_structured_payload(&payload).is_err(),
+            "orphaned run-configuration environment reference must fail closed"
+        );
     }
 }

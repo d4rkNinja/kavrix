@@ -178,6 +178,14 @@ const validStatus = {
   profileId: "default",
   message: "No existing installation was detected.",
 }
+const validConfiguredStatus = {
+  state: "configured",
+  canInitialize: true,
+  canAddProfile: true,
+  profileId: "default",
+  profiles: ["default"],
+  message: "Kavrix is already configured. You can add another profile without overwriting it.",
+}
 const validDefaults = {
   profileId: "default",
   storage: { type: "local", dataFile: "/tmp/kavrix/container.kvx" },
@@ -516,6 +524,154 @@ describe("inspectIncomplete mongodbServer parser shape", () => {
         ...baseInspection,
         mongodbServer: { ...validServer, mongoUri: "mongodb://localhost/x" },
       },
+    )
+  })
+
+  it("parses configured status with additional-profile capability", async () => {
+    await expect(
+      serviceReturning(validConfiguredStatus).status(),
+    ).resolves.toEqual(validConfiguredStatus)
+  })
+
+  it("rejects malformed additional-profile status fields", async () => {
+    await expectMalformedResponse(
+      (service) => service.status(),
+      { ...validConfiguredStatus, canAddProfile: "true" },
+    )
+    await expectMalformedResponse(
+      (service) => service.status(),
+      { ...validConfiguredStatus, profiles: "default" },
+    )
+    await expectMalformedResponse(
+      (service) => service.status(),
+      { ...validConfiguredStatus, profiles: [""] },
+    )
+    await expectMalformedResponse(
+      (service) => service.status(),
+      { ...validConfiguredStatus, profiles: ["bad\u0001profile"] },
+    )
+    await expectMalformedResponse(
+      (service) => service.status(),
+      { ...validConfiguredStatus, profiles: ["x".repeat(129)] },
+    )
+    await expectMalformedResponse(
+      (service) => service.status(),
+      { ...validConfiguredStatus, storageFilePresent: "false" },
+    )
+    await expectMalformedResponse(
+      (service) => service.status(),
+      { ...validConfiguredStatus, keyFilePresent: 0 },
+    )
+  })
+
+  it("parses configured status when the engine verifies profile files are missing", async () => {
+    const missingStatus = {
+      ...validConfiguredStatus,
+      storageFilePresent: false,
+      keyFilePresent: true,
+      message:
+        "This device has a Kavrix profile, but its vault file is not on this computer.",
+    }
+    await expect(
+      serviceReturning(missingStatus).status(),
+    ).resolves.toEqual(missingStatus)
+  })
+
+  it("maps existing-vault registration onto profile_register and adapts its result", async () => {
+    const profileOut = {
+      id: "second",
+      current: true,
+      keyFile: "/tmp/existing/owner.key",
+      storage: {
+        kind: "local",
+        location: "/tmp/existing/container.kvx",
+        dataFile: "/tmp/existing/container.kvx",
+      },
+      databaseId: "database-1",
+      defaultVaultId: null,
+      keyFilePresent: true,
+      storagePresent: true,
+      databasePresent: true,
+    }
+    const invokeFn = vi.fn(async () => profileOut)
+    const service = createTauriOnboardingService({
+      invokeFn: invokeFn as never,
+      isTauriFn: () => true,
+    })
+
+    await expect(
+      service.registerExisting({
+        profileId: "second",
+        storage: { type: "local", dataFile: "/tmp/existing/container.kvx" },
+        keyFile: "/tmp/existing/owner.key",
+        passphrase: "existing-master-secret",
+      }),
+    ).resolves.toMatchObject({
+      status: "completed",
+      outcome: "registered",
+      profileId: "second",
+      databaseId: "database-1",
+      vaultId: "",
+      storageType: "local",
+      storageLocation: "/tmp/existing/container.kvx",
+      keyFile: "/tmp/existing/owner.key",
+      recoveryFile: "",
+      recoveryReady: false,
+      verification: {
+        keyFileAuthenticated: true,
+        datastoreReadbackAuthenticated: true,
+        recoveryKitAuthenticated: false,
+        profileSelected: true,
+      },
+    })
+    expect(invokeFn).toHaveBeenCalledTimes(1)
+    expect(invokeFn).toHaveBeenCalledWith("profile_register", {
+      request: {
+        profileId: "second",
+        kind: "file",
+        dataFile: "/tmp/existing/container.kvx",
+        database: null,
+        databaseCollection: null,
+        vaultCollection: null,
+        allowInsecureTransport: null,
+        keyFile: "/tmp/existing/owner.key",
+        passphrase: "existing-master-secret",
+        mongoUri: null,
+      },
+    })
+  })
+
+  it("rejects malformed or secret-bearing registration results", async () => {
+    const profileOut = {
+      id: "second",
+      current: true,
+      keyFile: "/tmp/existing/owner.key",
+      storage: { kind: "local", location: "/tmp/existing/container.kvx" },
+      databaseId: "database-1",
+      defaultVaultId: null,
+      keyFilePresent: true,
+      storagePresent: true,
+      databasePresent: true,
+    }
+    await expectMalformedResponse(
+      (service) =>
+        service.registerExisting({
+          profileId: "second",
+          storage: { type: "local", dataFile: "/tmp/existing/container.kvx" },
+          keyFile: "/tmp/existing/owner.key",
+          passphrase: "existing-master-secret",
+        }),
+      { ...profileOut, passphrase: "leaked" },
+    )
+    await expectMalformedResponse(
+      (service) =>
+        service.registerExisting({
+          profileId: "second",
+          storage: { type: "local", dataFile: "/tmp/existing/container.kvx" },
+          keyFile: "/tmp/existing/owner.key",
+          passphrase: "existing-master-secret",
+        }),
+      { ...profileOut, current: "yes" },
     )
   })
 })

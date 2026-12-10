@@ -89,7 +89,7 @@ export function CredentialOrganizeDialog({
         {kind === "move" ? (
           <div className="grid gap-1.5">
             <Label htmlFor="organize-move-folder">Destination folder</Label>
-            <FolderPicker id="organize-move-folder" service={service} value={folder} onChange={setFolder} />
+            <FolderPicker id="organize-move-folder" service={service} value={folder} allowCreate onChange={setFolder} />
           </div>
         ) : (
           <div className="grid gap-1.5">

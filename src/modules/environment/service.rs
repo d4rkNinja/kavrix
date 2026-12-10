@@ -30,6 +30,7 @@ pub(crate) struct EnvironmentSummary {
     pub vault_id: String,
     pub name: String,
     pub description: Option<String>,
+    pub working_directory: Option<String>,
     pub variable_count: usize,
     pub sensitive_count: usize,
     pub revision: u64,
@@ -99,6 +100,10 @@ pub(crate) struct EnvironmentVariableInput {
     pub required: bool,
 }
 
+/// Hard bound on one atomic batch add. The per-environment cap (1000) still
+/// applies on top of this request-size bound.
+pub(crate) const MAX_BATCH_VARIABLES: usize = 200;
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct EnvironmentVariableUpdate {
     pub rename: Option<String>,
@@ -113,7 +118,6 @@ pub(crate) struct ResolvedEnvironmentVariable {
     pub name: String,
     pub value: Zeroizing<String>,
     pub sensitive: bool,
-    pub environment_id: String,
     pub credential_id: Option<String>,
     pub credential_revision: Option<u64>,
     pub field_key: Option<String>,
@@ -181,6 +185,42 @@ pub(crate) enum DotenvConflictStrategy {
     Reject,
     Skip,
     Replace,
+}
+
+/// How managed execution merges several environments when two of them define
+/// the same variable name. `Reject` is the historical fail-closed behavior;
+/// `LastWins` lets later environments in the requested order override earlier
+/// ones and reports how many definitions were overridden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ExecutionConflictStrategy {
+    #[default]
+    Reject,
+    LastWins,
+}
+
+impl ExecutionConflictStrategy {
+    #[must_use]
+    pub(crate) fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "reject" => Some(Self::Reject),
+            "lastWins" => Some(Self::LastWins),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn as_wire(self) -> &'static str {
+        match self {
+            Self::Reject => "reject",
+            Self::LastWins => "lastWins",
+        }
+    }
+}
+
+/// Secret-free resolution outcome beside the variables themselves.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct AuthorizedResolution {
+    pub overridden_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -435,6 +475,7 @@ impl EnvironmentService {
             vault_id: environment.vault_id.clone(),
             name: environment.name.clone(),
             description: environment.description.clone(),
+            working_directory: environment.working_directory.clone(),
             variable_count: environment.variables.len(),
             sensitive_count: environment
                 .variables
@@ -459,6 +500,7 @@ impl EnvironmentService {
             &str,
             &dyn crate::security::crypto::CryptoPrimitives,
             &EnvironmentMutationContext<'_>,
+            &mut Vec<crate::modules::project::model::RunConfigurationRecord>,
         ) -> Result<T, CredentialError>,
     ) -> Result<(T, u64), CredentialError> {
         self.credential()
@@ -476,7 +518,14 @@ impl EnvironmentService {
                     Some(reference) => Some(Self::index_in_project(project, reference)?),
                     None => None,
                 };
-                operation(project, environment_index, timestamp, crypto, &context)
+                operation(
+                    project,
+                    environment_index,
+                    timestamp,
+                    crypto,
+                    &context,
+                    &mut payload.run_configurations,
+                )
             })
     }
 
@@ -486,16 +535,24 @@ impl EnvironmentService {
         project_reference: &str,
         name: &str,
         description: Option<String>,
+        working_directory: Option<String>,
     ) -> Result<EnvironmentMutationReceipt, EnvironmentError> {
         if !valid_display_name(name, 128) || !valid_optional_text(description.as_deref(), 1_024) {
             return Err(invalid("environment name or description is invalid"));
         }
+        let working_directory = match working_directory {
+            None => None,
+            Some(segment) => Some(
+                crate::modules::project::model::normalize_working_directory_segment(&segment)
+                    .ok_or_else(|| invalid("environment working directory segment is invalid"))?,
+            ),
+        };
         let normalized = normalize_name(name);
         let ((project_id, environment_id, revision), vault_revision) = self.mutate_environment(
             vault_id,
             project_reference,
             None,
-            |project, _index, timestamp, crypto, context| {
+            |project, _index, timestamp, crypto, context, _run_configurations| {
                 if project.environments.len() >= MAX_ENVIRONMENTS_PER_PROJECT {
                     return Err(invalid("environment count exceeds the per-project bound"));
                 }
@@ -519,6 +576,7 @@ impl EnvironmentService {
                     name: name.into(),
                     normalized_name: normalized.clone(),
                     description,
+                    working_directory,
                     variables: Vec::new(),
                     history: initial_history(0, timestamp, "created"),
                     revision: 0,
@@ -613,11 +671,26 @@ impl EnvironmentService {
                 vault_id,
                 project_reference,
                 Some(reference),
-                |project, index, timestamp, _crypto, context| {
+                |project, index, timestamp, _crypto, context, run_configurations| {
                     let index = index.ok_or(CredentialError::Internal)?;
                     let environment = &project.environments[index];
                     if environment.name != confirmation_name {
                         return Err(CredentialError::ConfirmationRequired);
+                    }
+                    // Run configurations reference environments by name;
+                    // refuse removal while any configuration still selects
+                    // this environment instead of orphaning the reference.
+                    if run_configurations.iter().any(|configuration| {
+                        configuration.project_id == project.id
+                            && configuration
+                                .environments
+                                .iter()
+                                .any(|name| normalize_name(name) == environment.normalized_name)
+                    }) {
+                        return Err(CredentialError::Validation(
+                            "environment is referenced by one or more run configurations; remove or update those configurations first"
+                                .into(),
+                        ));
                     }
                     let environment_id = environment.id.clone();
                     if context.executions.iter().any(|execution| {
@@ -657,6 +730,7 @@ impl EnvironmentService {
     }
 
     #[allow(clippy::option_option)] // Some(None) clears the description; None leaves it unchanged.
+    #[allow(clippy::too_many_arguments)] // Metadata patch keeps one explicit parameter per field.
     pub(crate) fn update_metadata(
         &self,
         vault_id: Option<&str>,
@@ -665,12 +739,13 @@ impl EnvironmentService {
         expected_revision: u64,
         name: Option<&str>,
         description: Option<Option<String>>,
+        working_directory: Option<Option<String>>,
     ) -> Result<EnvironmentMutationReceipt, EnvironmentError> {
         let ((project_id, environment_id, revision), vault_revision) = self.mutate_environment(
             vault_id,
             project_reference,
             Some(reference),
-            |project, index, timestamp, _crypto, _context| {
+            |project, index, timestamp, _crypto, _context, run_configurations| {
                 let index = index.ok_or(CredentialError::Internal)?;
                 if project.environments[index].revision != expected_revision {
                     return Err(CredentialError::Conflict);
@@ -691,6 +766,31 @@ impl EnvironmentService {
                     {
                         return Err(CredentialError::DuplicateName);
                     }
+                    // Run configurations reference this environment by name;
+                    // cascade the rename inside the same transaction so no
+                    // configuration is orphaned by the new name.
+                    let previous_normalized = project.environments[index].normalized_name.clone();
+                    if previous_normalized != normalized {
+                        for configuration in run_configurations
+                            .iter_mut()
+                            .filter(|configuration| configuration.project_id == project.id)
+                        {
+                            let mut touched = false;
+                            for selected in &mut configuration.environments {
+                                if normalize_name(selected) == previous_normalized {
+                                    name.clone_into(selected);
+                                    touched = true;
+                                }
+                            }
+                            if touched {
+                                configuration.revision = configuration
+                                    .revision
+                                    .checked_add(1)
+                                    .ok_or(CredentialError::Conflict)?;
+                                timestamp.clone_into(&mut configuration.updated_at);
+                            }
+                        }
+                    }
                     project.environments[index].name = name.into();
                     project.environments[index].normalized_name = normalized;
                     changed = true;
@@ -701,6 +801,23 @@ impl EnvironmentService {
                     }
                     project.environments[index].description = description;
                     changed = true;
+                }
+                if let Some(working_directory) = working_directory {
+                    let normalized = match working_directory.as_deref() {
+                        None => None,
+                        Some(segment) => Some(
+                            crate::modules::project::model::normalize_working_directory_segment(
+                                segment,
+                            )
+                            .ok_or_else(|| {
+                                invalid("environment working directory segment is invalid")
+                            })?,
+                        ),
+                    };
+                    if project.environments[index].working_directory != normalized {
+                        project.environments[index].working_directory = normalized;
+                        changed = true;
+                    }
                 }
                 if changed {
                     let _ = touch_environment(
@@ -743,7 +860,7 @@ impl EnvironmentService {
             vault_id,
             project_reference,
             Some(reference),
-            |project, index, timestamp, crypto, _context| {
+            |project, index, timestamp, crypto, _context, _run_configurations| {
                 if project.environments.len() >= MAX_ENVIRONMENTS_PER_PROJECT {
                     return Err(invalid("environment count exceeds the per-project bound"));
                 }
@@ -807,7 +924,7 @@ impl EnvironmentService {
             vault_id,
             project_reference,
             Some(environment_reference),
-            |project, index, timestamp, crypto, context| {
+            |project, index, timestamp, crypto, context, _run_configurations| {
                 let index = index.ok_or(CredentialError::Internal)?;
                 let environment = &mut project.environments[index];
                 if environment.variables.len() >= MAX_VARIABLES_PER_ENVIRONMENT {
@@ -867,6 +984,98 @@ impl EnvironmentService {
         })
     }
 
+    /// Atomically adds every input inside one encrypted vault transaction:
+    /// either the whole batch lands or none of it does. All name, bounds,
+    /// description, and credential-reference validation runs against live
+    /// vault state inside the transaction (including duplicates within the
+    /// batch itself), so a failure changes nothing.
+    pub(crate) fn add_variables(
+        &self,
+        vault_id: Option<&str>,
+        project_reference: &str,
+        environment_reference: &str,
+        inputs: Vec<EnvironmentVariableInput>,
+    ) -> Result<EnvironmentMutationReceipt, EnvironmentError> {
+        if inputs.is_empty() || inputs.len() > MAX_BATCH_VARIABLES {
+            return Err(invalid("batch must contain between 1 and 200 variables"));
+        }
+        // Validate every source up front (bounds, field-key shape); the
+        // transaction then re-checks names/references against live state.
+        let records = inputs
+            .into_iter()
+            .map(|input| {
+                let record = source_to_record(input.source.clone())?;
+                Ok::<(EnvironmentVariableInput, EnvironmentValueSourceRecord), CredentialError>((
+                    input, record,
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let ((project_id, environment_id, revision), vault_revision) = self.mutate_environment(
+            vault_id,
+            project_reference,
+            Some(environment_reference),
+            |project, index, timestamp, crypto, context, _run_configurations| {
+                let index = index.ok_or(CredentialError::Internal)?;
+                let environment = &mut project.environments[index];
+                if environment.variables.len() + records.len() > MAX_VARIABLES_PER_ENVIRONMENT {
+                    return Err(invalid("environment variable count exceeds the bound"));
+                }
+                for (input, source) in &records {
+                    validate_variable_input(environment, &input.name, None)?;
+                    if let EnvironmentValueSourceRecord::CredentialReference {
+                        credential_id,
+                        field_key,
+                    } = source
+                        && !credential_reference_exists_in(
+                            context.items,
+                            context.groups,
+                            credential_id.as_str(),
+                            field_key.as_str(),
+                        )
+                    {
+                        return Err(CredentialError::NotFound);
+                    }
+                    if !valid_optional_text(input.description.as_deref(), 512) {
+                        return Err(invalid("variable description is invalid"));
+                    }
+                    let bytes = crypto
+                        .random_bytes(16)
+                        .map_err(|_| CredentialError::Crypto)?;
+                    let mut raw = [0u8; 16];
+                    raw.copy_from_slice(bytes.expose_secret());
+                    environment.variables.push(EnvironmentVariableRecord {
+                        id: prefixed_uuid4_from_bytes("envvar_", &raw),
+                        name: input.name.clone(),
+                        source: source.clone(),
+                        sensitive: input.sensitive,
+                        description: input.description.clone(),
+                        required: input.required,
+                        revision: 0,
+                        created_at: timestamp.into(),
+                        updated_at: timestamp.into(),
+                    });
+                }
+                let _ = touch_environment(environment, timestamp, "updated", None)?;
+                project.revision = project
+                    .revision
+                    .checked_add(1)
+                    .ok_or(CredentialError::Conflict)?;
+                project.updated_at = timestamp.into();
+                Ok((
+                    project.id.clone(),
+                    environment.id.clone(),
+                    environment.revision,
+                ))
+            },
+        )?;
+        Ok(EnvironmentMutationReceipt {
+            project_id,
+            environment_id,
+            environment_revision: revision,
+            vault_revision,
+        })
+    }
+
     #[allow(clippy::needless_pass_by_value)] // Patch struct is consumed field by field; callers build it inline.
     pub(crate) fn update_variable(
         &self,
@@ -876,29 +1085,19 @@ impl EnvironmentService {
         variable_name: &str,
         update: EnvironmentVariableUpdate,
     ) -> Result<EnvironmentMutationReceipt, EnvironmentError> {
+        // Same bounds/ref-shape validation as add: direct values capped at
+        // 1 MiB with no NUL, reference field keys validated — never trusted
+        // to payload re-validation alone.
         let new_source = update
             .source
             .as_ref()
-            .map(|source| match source {
-                EnvironmentVariableSourceInput::Direct { value } => {
-                    Ok(EnvironmentValueSourceRecord::Direct {
-                        value: value.to_string(),
-                    })
-                }
-                EnvironmentVariableSourceInput::CredentialReference {
-                    credential_id,
-                    field_key,
-                } => Ok(EnvironmentValueSourceRecord::CredentialReference {
-                    credential_id: credential_id.clone(),
-                    field_key: field_key.clone(),
-                }),
-            })
+            .map(|source| source_to_record(source.clone()))
             .transpose()?;
         let ((project_id, environment_id, revision), vault_revision) = self.mutate_environment(
             vault_id,
             project_reference,
             Some(environment_reference),
-            |project, index, timestamp, _crypto, context| {
+            |project, index, timestamp, _crypto, context, _run_configurations| {
                 let environment_index = index.ok_or(CredentialError::Internal)?;
                 let environment = &mut project.environments[environment_index];
                 let lower = variable_name.to_ascii_lowercase();
@@ -982,7 +1181,7 @@ impl EnvironmentService {
             vault_id,
             project_reference,
             Some(environment_reference),
-            |project, index, timestamp, _crypto, _context| {
+            |project, index, timestamp, _crypto, _context, _run_configurations| {
                 let environment =
                     &mut project.environments[index.ok_or(CredentialError::Internal)?];
                 let lower = variable_name.to_ascii_lowercase();
@@ -1189,6 +1388,64 @@ impl EnvironmentService {
     ) -> Result<DotenvImportReceipt, EnvironmentError> {
         let parsed = super::dotenv::parse_dotenv(input)
             .map_err(|_error| invalid("dotenv file is malformed or unsafe"))?;
+        self.import_parsed_dotenv(
+            vault_id,
+            project_reference,
+            environment_reference,
+            &parsed,
+            strategy,
+            None,
+        )
+    }
+
+    /// Selective import: `selected` names (case-insensitive) exactly what the
+    /// user chose in the preview. Names that no longer exist in the file are
+    /// ignored — a selection cannot invent values. Conflicts among selected
+    /// names still follow `strategy`; unselected conflicts never abort.
+    pub(crate) fn import_dotenv_selected(
+        &self,
+        vault_id: Option<&str>,
+        project_reference: &str,
+        environment_reference: &str,
+        input: &[u8],
+        strategy: DotenvConflictStrategy,
+        selected: Vec<String>,
+    ) -> Result<DotenvImportReceipt, EnvironmentError> {
+        if selected.is_empty() || selected.len() > MAX_VARIABLES_PER_ENVIRONMENT {
+            return Err(invalid(
+                "select at least one variable to import (up to 1000)",
+            ));
+        }
+        let parsed = super::dotenv::parse_dotenv(input)
+            .map_err(|_error| invalid("dotenv file is malformed or unsafe"))?;
+        let selected_count = selected.len();
+        let selected_lower: BTreeSet<String> = selected
+            .into_iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        if selected_lower.len() != selected_count {
+            return Err(invalid("duplicate names in import selection"));
+        }
+        self.import_parsed_dotenv(
+            vault_id,
+            project_reference,
+            environment_reference,
+            &parsed,
+            strategy,
+            Some(selected_lower),
+        )
+    }
+
+    #[allow(clippy::needless_pass_by_value)] // Copy conflict strategy; callers pass it by value.
+    fn import_parsed_dotenv(
+        &self,
+        vault_id: Option<&str>,
+        project_reference: &str,
+        environment_reference: &str,
+        parsed: &BTreeMap<String, String>,
+        strategy: DotenvConflictStrategy,
+        selected: Option<BTreeSet<String>>,
+    ) -> Result<DotenvImportReceipt, EnvironmentError> {
         let mut added = 0usize;
         let mut updated = 0usize;
         let mut skipped = 0usize;
@@ -1196,10 +1453,15 @@ impl EnvironmentService {
             vault_id,
             project_reference,
             Some(environment_reference),
-            |project, index, timestamp, crypto, _context| {
+            |project, index, timestamp, crypto, _context, _run_configurations| {
                 let environment =
                     &mut project.environments[index.ok_or(CredentialError::Internal)?];
-                for (name, value) in &parsed {
+                for (name, value) in parsed {
+                    if let Some(selection) = &selected
+                        && !selection.contains(&name.to_ascii_lowercase())
+                    {
+                        continue;
+                    }
                     let existing = environment
                         .variables
                         .iter()
@@ -1208,8 +1470,7 @@ impl EnvironmentService {
                         (Some(_), DotenvConflictStrategy::Reject) => {
                             return Err(CredentialError::Conflict);
                         }
-                        (Some(position), DotenvConflictStrategy::Skip) => {
-                            let _ = position;
+                        (Some(_position), DotenvConflictStrategy::Skip) => {
                             skipped += 1;
                         }
                         (Some(position), DotenvConflictStrategy::Replace) => {
@@ -1267,7 +1528,6 @@ impl EnvironmentService {
                 ))
             },
         )?;
-        let _ = parsed;
         Ok(DotenvImportReceipt {
             mutation: EnvironmentMutationReceipt {
                 project_id,
@@ -1281,26 +1541,36 @@ impl EnvironmentService {
         })
     }
 
+    #[allow(clippy::too_many_arguments)] // Explicit resolution inputs stay one-per-field for auditability.
     pub(crate) fn resolve_authorized(
         &self,
         vault_id: Option<&str>,
         project_reference: &str,
         environment_references: &[String],
         confirmed: bool,
-    ) -> Result<Vec<ResolvedEnvironmentVariable>, EnvironmentError> {
+        conflict_strategy: ExecutionConflictStrategy,
+    ) -> Result<(Vec<ResolvedEnvironmentVariable>, AuthorizedResolution), EnvironmentError> {
         if environment_references.is_empty() || environment_references.len() > 8 {
             return Err(invalid("one to eight environments may be merged"));
         }
         self.credential().read_payload(vault_id, |payload| {
             let project = &payload.projects[project_index(payload, project_reference)?];
             let mut output = BTreeMap::<String, ResolvedEnvironmentVariable>::new();
+            let mut overridden_count = 0usize;
             for environment_reference in environment_references {
                 let environment =
                     &project.environments[Self::index_in_project(project, environment_reference)?];
                 for variable in &environment.variables {
                     let lower = variable.name.to_ascii_lowercase();
                     if output.contains_key(&lower) {
-                        return Err(CredentialError::Conflict);
+                        match conflict_strategy {
+                            ExecutionConflictStrategy::Reject => {
+                                return Err(CredentialError::Conflict);
+                            }
+                            ExecutionConflictStrategy::LastWins => {
+                                overridden_count = overridden_count.saturating_add(1);
+                            }
+                        }
                     }
                     let (value, credential_id, credential_revision, field_key) =
                         match &variable.source {
@@ -1339,13 +1609,14 @@ impl EnvironmentService {
                                 )
                             }
                         };
+                    // LastWins: the later definition replaces the earlier one
+                    // wholesale (value, source, and owning environment).
                     output.insert(
                         lower,
                         ResolvedEnvironmentVariable {
                             name: variable.name.clone(),
                             value,
                             sensitive: variable.sensitive,
-                            environment_id: environment.id.clone(),
                             credential_id,
                             credential_revision,
                             field_key,
@@ -1353,7 +1624,10 @@ impl EnvironmentService {
                     );
                 }
             }
-            Ok(output.into_values().collect())
+            Ok((
+                output.into_values().collect(),
+                AuthorizedResolution { overridden_count },
+            ))
         })
     }
 }

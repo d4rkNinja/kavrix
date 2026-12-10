@@ -20,7 +20,10 @@ import { SecurityStep } from "../steps/SecurityStep"
 import { StorageStep } from "../steps/StorageStep"
 import { VaultStep } from "../steps/VaultStep"
 import { WelcomeStep } from "../steps/WelcomeStep"
-import { ONBOARDING_STEP_COPY } from "./onboarding-copy"
+import {
+  ONBOARDING_EXISTING_STEP_COPY,
+  ONBOARDING_STEP_COPY,
+} from "./onboarding-copy"
 
 export function OnboardingScreen({
   service: providedService,
@@ -38,14 +41,30 @@ export function OnboardingScreen({
   const currentStepIndex = ONBOARDING_STEPS.findIndex(
     (step) => step.id === state.currentStep,
   )
-  const copy = ONBOARDING_STEP_COPY[state.currentStep]
+  const activeStepCount =
+    state.draft.mode === "existing"
+      ? ONBOARDING_STEPS.length - 1
+      : ONBOARDING_STEPS.length
+  const activeStepNumber = flow.stepperSteps.findIndex(
+    (step) => step.id === state.currentStep,
+  )
+  const copy =
+    state.draft.mode === "existing"
+      ? ONBOARDING_EXISTING_STEP_COPY[state.currentStep]
+      : ONBOARDING_STEP_COPY[state.currentStep]
   const initializing = state.initialization.phase === "submitting"
   const completed = state.initialization.phase === "completed"
 
   function renderStep() {
     switch (state.currentStep) {
       case "welcome":
-        return <WelcomeStep />
+        return (
+          <WelcomeStep
+            draft={state.draft}
+            disabled={initializing}
+            onDraftChange={(patch) => flow.updateDraft("welcome", patch)}
+          />
+        )
       case "storage":
         return (
           <StorageStep
@@ -132,12 +151,17 @@ export function OnboardingScreen({
     flow.canInitialize &&
     state.preview.status === "valid" &&
     state.preview.revision === state.formRevision
+  const existingMode = state.draft.mode === "existing"
   const primaryLabel = onReview
     ? reviewReady
-      ? "Create vault"
+      ? existingMode
+        ? "Register existing vault"
+        : "Create vault"
       : "Review configuration"
     : state.currentStep === "welcome"
-      ? "Begin setup"
+      ? existingMode
+        ? "Continue with existing vault"
+        : "Begin setup"
       : state.currentStep === "recovery"
         ? "Configure recovery"
         : "Continue"
@@ -189,14 +213,41 @@ export function OnboardingScreen({
         {state.backend.status !== null &&
         (state.backend.status.state !== "not-configured" ||
           !state.backend.status.canInitialize) ? (
-          <Alert className="mb-6">
-            <TriangleAlert aria-hidden="true" />
-            <AlertTitle>Existing or incomplete installation detected</AlertTitle>
-            <AlertDescription>
-              {state.backend.status.message ??
-                "Setup will not overwrite what already exists. Inspect the incomplete installation for safe recovery guidance before trying again."}
-            </AlertDescription>
-          </Alert>
+          state.backend.status.storageFilePresent === false ||
+          state.backend.status.keyFilePresent === false ? (
+            <Alert className="mb-6" variant="destructive">
+              <TriangleAlert aria-hidden="true" />
+              <AlertTitle>Configured vault files are missing on this computer</AlertTitle>
+              <AlertDescription>
+                {state.backend.status.message ??
+                  "This device has a Kavrix profile, but its vault or owner key file is not on this computer."}{" "}
+                Restore those files to use the existing profile, or use “Use an
+                existing vault” on the first step to register a vault whose
+                files are present. Setup never overwrites the registered
+                profile.
+              </AlertDescription>
+            </Alert>
+          ) : state.backend.status.canAddProfile ? (
+            <Alert className="mb-6">
+              <ShieldCheck aria-hidden="true" />
+              <AlertTitle>Adding a profile beside the existing setup</AlertTitle>
+              <AlertDescription>
+                {state.backend.status.message ??
+                  "Kavrix is already configured. You can add another profile without overwriting it."}{" "}
+                Choose a new profile id and new storage, owner key, and recovery
+                files below. Occupied destinations are refused by the engine.
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <Alert className="mb-6">
+              <TriangleAlert aria-hidden="true" />
+              <AlertTitle>Existing or incomplete installation detected</AlertTitle>
+              <AlertDescription>
+                {state.backend.status.message ??
+                  "Setup will not overwrite what already exists. Inspect the incomplete installation for safe recovery guidance before trying again."}
+              </AlertDescription>
+            </Alert>
+          )
         ) : null}
 
         <div className="grid items-start gap-6 pt-2 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-6">
@@ -215,8 +266,8 @@ export function OnboardingScreen({
             aria-label={`${ONBOARDING_STEPS[currentStepIndex].title} step`}
           >
             <OnboardingStepHeader
-              step={currentStepIndex + 1}
-              total={ONBOARDING_STEPS.length}
+              step={(activeStepNumber >= 0 ? activeStepNumber : currentStepIndex) + 1}
+              total={activeStepCount}
               heading={copy.heading}
               summary={copy.summary}
             />

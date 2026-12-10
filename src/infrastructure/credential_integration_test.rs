@@ -166,6 +166,178 @@ mod tests {
         }
     }
 
+    fn generated_key_field(
+        key: &str,
+        label: &str,
+        field_type: CredentialFieldType,
+        required: bool,
+        value: &str,
+    ) -> crate::modules::credential::service::CustomFieldInput {
+        crate::modules::credential::service::CustomFieldInput {
+            key: key.into(),
+            label: label.into(),
+            description: None,
+            field_type,
+            required,
+            repeatable: false,
+            sensitive: None,
+            validation: ValidationConstraints::default(),
+            value: Some(FieldValueInput::Secret(SecretString::new(value.to_owned()))),
+        }
+    }
+
+    /// Full path: empty keys are generated collision-checked by the service.
+    /// A label that already satisfies the stable-key grammar becomes the key;
+    /// any other label gets an opaque generated key. Two fields of the same
+    /// type with the same label therefore coexist under distinct keys.
+    #[test]
+    fn create_generates_stable_keys_for_empty_key_fields() {
+        let fixture = Fixture::new();
+        let receipt = fixture
+            .service
+            .create_credential(CreateCredentialRequest {
+                vault_id: None,
+                name: "Generated keys".into(),
+                description: None,
+                folder: None,
+                tags: vec![],
+                expires_at: None,
+                rotation_interval_days: None,
+                custom_fields: vec![
+                    generated_key_field(
+                        "",
+                        "password",
+                        CredentialFieldType::Password,
+                        true,
+                        "synthetic-primary",
+                    ),
+                    generated_key_field(
+                        "",
+                        "password",
+                        CredentialFieldType::Password,
+                        false,
+                        "synthetic-secondary",
+                    ),
+                    generated_key_field(
+                        "",
+                        "Recovery Phrase 2026",
+                        CredentialFieldType::ApiKey,
+                        false,
+                        "synthetic-third",
+                    ),
+                ],
+            })
+            .expect("create with generated keys must succeed");
+        let details = fixture
+            .service
+            .get_credential_details(
+                None,
+                &CredentialReference::Id(receipt.credential_id.clone()),
+            )
+            .expect("details read-back");
+        assert_eq!(details.fields.len(), 3);
+        let keys: Vec<&str> = details
+            .fields
+            .iter()
+            .map(|field| field.key.as_str())
+            .collect();
+        assert_eq!(keys[0], "password", "grammar-valid label becomes the key");
+        assert_ne!(keys[1], keys[0], "duplicate label must not reuse the key");
+        assert!(
+            keys[2].starts_with("field"),
+            "non-grammar label gets an opaque generated key: {}",
+            keys[2]
+        );
+        assert_eq!(
+            keys.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            3,
+            "all generated keys are unique"
+        );
+    }
+
+    #[test]
+    fn explicit_duplicate_keys_still_fail_closed() {
+        let fixture = Fixture::new();
+        let text_field = |label: &str| crate::modules::credential::service::CustomFieldInput {
+            key: "same".into(),
+            label: label.into(),
+            description: None,
+            field_type: CredentialFieldType::Text,
+            required: false,
+            repeatable: false,
+            sensitive: Some(false),
+            validation: ValidationConstraints::default(),
+            value: None,
+        };
+        let duplicate = fixture.service.create_credential(CreateCredentialRequest {
+            vault_id: None,
+            name: "Duplicate keys".into(),
+            description: None,
+            folder: None,
+            tags: vec![],
+            expires_at: None,
+            rotation_interval_days: None,
+            custom_fields: vec![text_field("One"), text_field("Two")],
+        });
+        assert!(
+            matches!(duplicate, Err(CredentialError::DuplicateFieldKey)),
+            "explicit duplicate keys must be rejected"
+        );
+    }
+
+    #[test]
+    fn add_field_generates_key_against_existing_fields() {
+        let fixture = Fixture::new();
+        let receipt = fixture
+            .service
+            .create_credential(CreateCredentialRequest {
+                vault_id: None,
+                name: "Add generation".into(),
+                description: None,
+                folder: None,
+                tags: vec![],
+                expires_at: None,
+                rotation_interval_days: None,
+                custom_fields: vec![generated_key_field(
+                    "password",
+                    "Password",
+                    CredentialFieldType::Password,
+                    true,
+                    "synthetic-primary",
+                )],
+            })
+            .expect("seed credential must be created");
+        // add_field with an empty key generates against existing field keys.
+        let added = fixture
+            .service
+            .add_field(AddFieldRequest {
+                vault_id: None,
+                reference: CredentialReference::Id(receipt.credential_id.clone()),
+                expected_revision: receipt.credential_revision,
+                field: generated_key_field(
+                    "",
+                    "password",
+                    CredentialFieldType::Password,
+                    false,
+                    "synthetic-added",
+                ),
+            })
+            .expect("add with generated key must succeed");
+        let details = fixture
+            .service
+            .get_credential_details(None, &CredentialReference::Id(receipt.credential_id))
+            .expect("details read-back after add");
+        assert_eq!(details.fields.len(), 2);
+        assert_eq!(details.revision, added.credential_revision);
+        let all_keys: std::collections::BTreeSet<&str> = details
+            .fields
+            .iter()
+            .map(|field| field.key.as_str())
+            .collect();
+        assert_eq!(all_keys.len(), 2, "generated add key must not collide");
+        assert!(all_keys.contains("password"));
+    }
+
     fn independently_unlocked_service(dir: &std::path::Path) -> Arc<CredentialService> {
         let service = Arc::new(CredentialService::new(
             Arc::new(RustCryptoPrimitives::new()),
@@ -1588,6 +1760,184 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
+    fn secure_note_history_duplicate_and_restore_are_revision_safe() {
+        use crate::modules::note::{
+            CreateNoteRequest, NoteFormat, NoteHistoryListRequest, NoteHistoryRestoreRequest,
+            NoteHistoryVersionRequest, NoteReference, NoteSensitivity, NoteService,
+            UpdateNoteRequest,
+        };
+
+        let fixture = Fixture::new();
+        let notes = NoteService::new(fixture.service.clone());
+        let reference = NoteReference {
+            reference: "Runbook".into(),
+            credential: None,
+        };
+        let created = notes
+            .create(CreateNoteRequest {
+                vault_id: None,
+                title: "Runbook".into(),
+                content: SecretString::new("version one"),
+                format: NoteFormat::Markdown,
+                sensitivity: NoteSensitivity::Sensitive,
+                credential: None,
+                folder: None,
+                tags: vec![],
+                pinned: false,
+            })
+            .expect("create sensitive note");
+        assert_eq!(created.note_revision, 0);
+        // Duplicate of a sensitive note requires explicit confirmation and
+        // never returns plaintext to the caller.
+        assert!(matches!(
+            notes.duplicate(None, &reference, None, false),
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        let copy = notes
+            .duplicate(None, &reference, None, true)
+            .expect("confirmed duplicate");
+        assert_eq!(copy.note_revision, 0);
+        let copy_reference = NoteReference {
+            reference: copy.note_id.clone(),
+            credential: None,
+        };
+        let copy_metadata = notes
+            .get_metadata(None, &copy_reference)
+            .expect("copy metadata");
+        assert_eq!(copy_metadata.title, "Runbook (copy)");
+        assert_eq!(copy_metadata.sensitivity, "sensitive");
+        assert!(matches!(
+            notes.reveal_content(None, &copy_reference, false),
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        assert_eq!(
+            notes
+                .reveal_content(None, &copy_reference, true)
+                .expect("copy reveal")
+                .expose_secret(),
+            "version one"
+        );
+
+        // Editing captures the prior state as history.
+        notes
+            .update(UpdateNoteRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                expected_revision: 0,
+                title: MaskedUpdate::Keep,
+                content: MaskedUpdate::Replace(SecretString::new("version two")),
+                format: MaskedUpdate::Keep,
+                sensitivity: MaskedUpdate::Keep,
+                folder: MaskedUpdate::Keep,
+                tags: MaskedUpdate::Keep,
+                pinned: MaskedUpdate::Keep,
+                confirm_sensitivity_downgrade: false,
+            })
+            .expect("edit note");
+        let history = notes
+            .history_list(&NoteHistoryListRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                include_archived: false,
+                limit: 10,
+            })
+            .expect("history list");
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].source_revision, 0);
+        assert_eq!(history[0].changed_fields, vec!["content".to_owned()]);
+        // Historical reveal keeps the sensitive gate.
+        assert!(matches!(
+            notes.history_reveal(&NoteHistoryVersionRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                version_id: history[0].version_id.clone(),
+                include_archived: false,
+                confirmed: false,
+            }),
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        let historical = notes
+            .history_reveal(&NoteHistoryVersionRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                version_id: history[0].version_id.clone(),
+                include_archived: false,
+                confirmed: true,
+            })
+            .expect("confirmed history reveal");
+        assert_eq!(historical.expose_secret(), "version one");
+
+        // Restore creates a new revision; the pre-restore state is captured
+        // as the next history entry (undo chain).
+        let restored = notes
+            .history_restore(&NoteHistoryRestoreRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                version_id: history[0].version_id.clone(),
+                expected_revision: 1,
+                confirmed: true,
+                include_archived: false,
+            })
+            .expect("history restore");
+        assert_eq!(restored.note_revision, 2);
+        assert_eq!(
+            notes
+                .reveal_content(None, &reference, true)
+                .expect("restored reveal")
+                .expose_secret(),
+            "version one"
+        );
+        let after_restore = notes
+            .history_list(&NoteHistoryListRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                include_archived: false,
+                limit: 10,
+            })
+            .expect("history after restore");
+        assert_eq!(after_restore.len(), 2);
+        assert_eq!(after_restore[0].change_category, "restoration");
+        assert_eq!(after_restore[0].source_revision, 1);
+
+        // Archiving keeps content reachable only through history/unarchive.
+        notes
+            .remove(None, &reference, 2, true)
+            .expect("archive note");
+        assert!(matches!(
+            notes.get_metadata(None, &reference),
+            Err(CredentialError::NotFound)
+        ));
+        let archived = notes.list_archived(None, None, 10).expect("archived list");
+        assert_eq!(archived.len(), 1);
+        assert!(matches!(
+            notes.restore_archived(None, &reference, 3, false),
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        let unarchived = notes
+            .restore_archived(None, &reference, 3, true)
+            .expect("unarchive");
+        assert_eq!(unarchived.note_revision, 4);
+        assert_eq!(
+            notes
+                .reveal_content(None, &reference, true)
+                .expect("unarchived reveal")
+                .expose_secret(),
+            "version one"
+        );
+        let final_history = notes
+            .history_list(&NoteHistoryListRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                include_archived: true,
+                limit: 10,
+            })
+            .expect("final history");
+        // edit, restore, archive, unarchive transitions were all captured.
+        assert!(final_history.len() >= 4);
+    }
+
+    #[test]
     #[allow(clippy::too_many_lines)] // End-to-end history evidence keeps setup, tampering, and restoration assertions ordered.
     fn automatic_history_compare_and_restore_are_revision_safe() {
         let fixture = Fixture::new();
@@ -1997,5 +2347,263 @@ mod tests {
             assert_eq!(vault.id, vault_id);
             assert_eq!(fs.reads(), 1, "the paired read parses the container once");
         }
+    }
+
+    #[test]
+    fn missing_local_artifacts_are_reported_as_missing_not_authentication() {
+        let fixture = Fixture::new();
+        fixture.service.lock().expect("lock initialized fixture");
+
+        let config_dir = fixture.dir.join("config").to_string_lossy().into_owned();
+        let unlock = |service: &CredentialService| {
+            service.unlock(&UnlockRequest {
+                passphrase: SecretString::new("owner-passphrase-16+".to_owned()),
+                profile_id: None,
+                config_dir: Some(config_dir.clone()),
+                vault_id: None,
+                mongo_uri: None,
+                allow_insecure_transport: false,
+            })
+        };
+
+        // Owner key removed first: unlock must identify the missing artifact
+        // instead of blaming the (correct) passphrase.
+        let key_file = fixture.dir.join("kavrix.key");
+        std::fs::remove_file(&key_file).expect("remove owner key fixture");
+        assert!(
+            matches!(
+                unlock(&fixture.service),
+                Err(CredentialError::ArtifactMissing)
+            ),
+            "absent owner key file must not collapse into authentication failure"
+        );
+
+        // Restore the key by rebuilding the fixture artifacts is not possible
+        // without reinitializing; use a fresh fixture for the vault-file case.
+        drop(fixture);
+        let fixture = Fixture::new();
+        fixture.service.lock().expect("lock second fixture");
+        let config_dir = fixture.dir.join("config").to_string_lossy().into_owned();
+        std::fs::remove_file(fixture.dir.join("kavrix.vault")).expect("remove vault fixture");
+        let error = fixture
+            .service
+            .unlock(&UnlockRequest {
+                passphrase: SecretString::new("owner-passphrase-16+".to_owned()),
+                profile_id: None,
+                config_dir: Some(config_dir),
+                vault_id: None,
+                mongo_uri: None,
+                allow_insecure_transport: false,
+            })
+            .expect_err("absent vault file must not unlock");
+        assert!(
+            matches!(error, CredentialError::ArtifactMissing),
+            "absent vault file must be ArtifactMissing, got {error:?}"
+        );
+    }
+
+    struct FailingClipboard;
+
+    impl crate::modules::credential::clipboard::ClipboardPort for FailingClipboard {
+        fn copy_text(
+            &self,
+            _text: &SecretString,
+            _clear_after_seconds: Option<u64>,
+        ) -> Result<(), CredentialError> {
+            Err(CredentialError::Unsupported)
+        }
+    }
+
+    fn unlocked_service(dir: &std::path::Path) -> CredentialService {
+        let service = CredentialService::new(
+            Arc::new(RustCryptoPrimitives::new()),
+            Arc::new(LocalProtectedFileSystem::new()),
+            Arc::new(LocalDatabaseStoreFactory::new()),
+            Arc::new(crate::core::types::time::SystemClock),
+            Arc::new(crate::infrastructure::locking::LocalLocking::new()),
+        );
+        service
+            .unlock(&UnlockRequest {
+                passphrase: SecretString::new("owner-passphrase-16+".to_string()),
+                profile_id: None,
+                config_dir: Some(dir.join("config").to_string_lossy().into_owned()),
+                vault_id: None,
+                mongo_uri: None,
+                allow_insecure_transport: false,
+            })
+            .expect("unlock extra service");
+        service
+    }
+
+    fn list_usage_events(
+        usage: &crate::modules::activity::UsageService,
+    ) -> Vec<crate::modules::activity::UsageEventOutput> {
+        usage
+            .list_events(&crate::modules::activity::UsageListRequest {
+                limit: 200,
+                ..Default::default()
+            })
+            .expect("list usage events")
+            .events
+    }
+
+    fn count_event_type(
+        events: &[crate::modules::activity::UsageEventOutput],
+        event_type: &str,
+    ) -> usize {
+        events
+            .iter()
+            .filter(|event| event.event_type == event_type)
+            .count()
+    }
+
+    /// Credential disclosure seam: denied and failed-clipboard operations
+    /// record nothing; successful reveal/copy record exactly one
+    /// value-free event each.
+    #[test]
+    fn credential_disclosures_record_once_and_never_carry_values() {
+        use crate::modules::activity::UsageService;
+        use crate::modules::credential::service::CopyFieldRequest;
+
+        let fixture = Fixture::new();
+        let created = fixture
+            .service
+            .create_credential(login_create("disclosure-check", "synthetic-password"))
+            .expect("create credential");
+        let credential_id = created.credential_id;
+        let reference = CredentialReference::Id(credential_id.clone());
+        let usage = UsageService::new(fixture.service.clone());
+
+        // Unconfirmed reveal is denied before recording.
+        assert!(matches!(
+            fixture.service.reveal_field(&RevealFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                field_key: "password".into(),
+                confirmed: false,
+            }),
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        assert_eq!(
+            count_event_type(&list_usage_events(&usage), "credential-reveal"),
+            0
+        );
+
+        // Confirmed reveal records exactly one event keyed by field only.
+        fixture
+            .service
+            .reveal_field(&RevealFieldRequest {
+                vault_id: None,
+                reference: reference.clone(),
+                field_key: "password".into(),
+                confirmed: true,
+            })
+            .expect("confirmed reveal");
+        let events = list_usage_events(&usage);
+        assert_eq!(count_event_type(&events, "credential-reveal"), 1);
+        let reveal_event = events
+            .iter()
+            .find(|event| event.event_type == "credential-reveal")
+            .expect("reveal event");
+        assert_eq!(
+            reveal_event.credential_id.as_deref(),
+            Some(credential_id.as_str())
+        );
+        let metadata = reveal_event.metadata.clone().expect("field key metadata");
+        assert_eq!(
+            metadata.get("fieldKey").and_then(|v| v.as_str()),
+            Some("password")
+        );
+        assert!(
+            !serde_json::to_string(&events)
+                .expect("serialize events")
+                .contains("synthetic-password"),
+            "usage events must never carry the revealed value"
+        );
+
+        // Failed clipboard write records nothing; a working clipboard
+        // records exactly once.
+        let mut copier = unlocked_service(&fixture.dir);
+        copier.set_clipboard_port(Arc::new(FailingClipboard));
+        let copy_request = |confirmed| CopyFieldRequest {
+            vault_id: None,
+            reference: reference.clone(),
+            field_key: "password".into(),
+            confirmed,
+            auto_clear_seconds: None,
+        };
+        assert!(copier.copy_field(&copy_request(true)).is_err());
+        assert_eq!(
+            count_event_type(&list_usage_events(&usage), "credential-copy"),
+            0
+        );
+        copier.set_clipboard_port(Arc::new(RecordingClipboard {
+            copied: std::sync::Mutex::new(None),
+        }));
+        copier
+            .copy_field(&copy_request(true))
+            .expect("confirmed copy");
+        assert_eq!(
+            count_event_type(&list_usage_events(&usage), "credential-copy"),
+            1
+        );
+    }
+
+    /// Note disclosure seam: unconfirmed sensitive reveal records nothing;
+    /// confirmed reveal and copy each record exactly one value-free event.
+    #[test]
+    fn note_disclosures_record_once_and_never_carry_values() {
+        use crate::modules::activity::UsageService;
+        use crate::modules::note::{
+            CreateNoteRequest, NoteFormat, NoteReference, NoteSensitivity, NoteService,
+        };
+
+        let fixture = Fixture::new();
+        let usage = UsageService::new(fixture.service.clone());
+        let mut note_credentials = unlocked_service(&fixture.dir);
+        note_credentials.set_clipboard_port(Arc::new(RecordingClipboard {
+            copied: std::sync::Mutex::new(None),
+        }));
+        let notes = NoteService::new(Arc::new(note_credentials));
+        notes
+            .create(CreateNoteRequest {
+                vault_id: None,
+                title: "Disclosure note".into(),
+                content: SecretString::new("note-canary-body".to_owned()),
+                format: NoteFormat::Markdown,
+                sensitivity: NoteSensitivity::Sensitive,
+                credential: None,
+                folder: None,
+                tags: Vec::new(),
+                pinned: false,
+            })
+            .expect("create note");
+        let note_reference = NoteReference {
+            reference: "Disclosure note".into(),
+            credential: None,
+        };
+        assert!(matches!(
+            notes.reveal_content(None, &note_reference, false),
+            Err(CredentialError::ConfirmationRequired)
+        ));
+        assert_eq!(
+            count_event_type(&list_usage_events(&usage), "note-reveal"),
+            0
+        );
+        notes
+            .reveal_content(None, &note_reference, true)
+            .expect("confirmed note reveal");
+        notes
+            .copy_content(None, &note_reference, true, None)
+            .expect("confirmed note copy");
+        let events = list_usage_events(&usage);
+        assert_eq!(count_event_type(&events, "note-reveal"), 1);
+        assert_eq!(count_event_type(&events, "note-copy"), 1);
+        assert!(
+            !serde_json::to_string(&events)
+                .expect("serialize events")
+                .contains("note-canary-body"),
+            "usage events must never carry note content"
+        );
     }
 }

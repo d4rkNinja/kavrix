@@ -15,7 +15,7 @@ the mode switcher segments.
 | Section padding | 12px (`--spacing-panel`) |
 | Screen gutter | 12px / 16px lg via `--spacing-page-x` / `--spacing-page-x-lg` (single owner: layout primitives) |
 | Dialog padding | 16px |
-| Table row height | 40px comfortable / 32px dense via `--density-row` |
+| Table row height | 40px comfortable / 36px compact via `--density-row` |
 
 Every layout boundary has exactly one spacing owner. The effective
 sidebar-to-content distance is the 8px shell gutter plus the page inset
@@ -29,12 +29,12 @@ structure. Every value is consumed from shared tokens in `index.css`:
 | Token | Compact | Comfortable | Spacious | Consumed by |
 | --- | --- | --- | --- | --- |
 | `--density-pad` | 8px | 12px | 16px | Standard and advanced table cells |
-| `--density-control` | 28px | 32px | 36px | Buttons, inputs, select/native-select triggers, toggles, input groups (default size) |
-| `--density-form-gap` | 4px | 8px | 12px | Field and field-group spacing |
-| `--density-row` | 32px | 40px | 48px | Table head/`density-cell` row height |
+| `--density-control` | 32px | 36px | 40px | Buttons, inputs, select/native-select triggers, toggles, input groups (default size) |
+| `--density-form-gap` | 6px | 10px | 12px | Field and field-group spacing |
+| `--density-row` | 36px | 40px | 48px | Table head/`density-cell` row height |
 
 Sidebar navigation rows deliberately do not follow density
-(`--shell-nav-height`, 34px at every density) so collapsed/expanded
+(`--shell-nav-height`, 36px at every density) so collapsed/expanded
 geometry never shifts when density changes.
 
 Density is a user preference in Settings → Appearance. It must not reorder
@@ -42,14 +42,15 @@ navigation, hide content, or change which actions exist.
 
 ## Controls
 
-- Button/input/select height: density-driven default (32px comfortable),
-  28px small, 36px large. `sm`/`xs` sizes are intentionally below the
-  comfortable default — they mark secondary inline actions, not primary
-  targets.
+- Button/input/select height: density-driven default (36px comfortable),
+  32px small, 40px large. `xs` (28px) and `sm` (32px) sizes are
+  intentionally below the comfortable default - they mark secondary inline
+  actions, not primary targets.
 - Minimum pointer target: 40x40px, or 44x44 on touch layouts.
 - Icon-only buttons always have `aria-label` and a tooltip.
-- The mode switcher is a compact 36px segmented tablist with equal-height
-  segments; it is a tablist, not a switch.
+- The mode switcher is a density-driven segmented tablist (36px at the
+  comfortable default) with equal-height segments; it is a tablist, not a
+  switch.
 
 ## Motion and layering
 

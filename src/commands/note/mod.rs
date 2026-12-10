@@ -1,11 +1,14 @@
 pub(crate) mod add;
 pub(crate) mod copy;
 pub(crate) mod create;
+pub(crate) mod duplicate;
 pub(crate) mod edit;
+pub(crate) mod history;
 pub(crate) mod list;
 pub(crate) mod pin;
 pub(crate) mod remove;
 pub(crate) mod rename;
+pub(crate) mod restore;
 pub(crate) mod show;
 pub(crate) mod unpin;
 
@@ -26,4 +29,7 @@ pub(crate) fn command() -> clap::Command {
         .subcommand(list::command())
         .subcommand(remove::command())
         .subcommand(show::command())
+        .subcommand(duplicate::command())
+        .subcommand(restore::command())
+        .subcommand(history::command())
 }

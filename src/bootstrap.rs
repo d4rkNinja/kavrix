@@ -13,6 +13,7 @@ use crate::infrastructure::filesystem::LocalProtectedFileSystem;
 use crate::infrastructure::ipc::tauri::TauriDesktopLauncher;
 use crate::infrastructure::locking::LocalLocking;
 use crate::infrastructure::process::LocalProcessRunner;
+use crate::infrastructure::project_roots::FsProjectRootResolver;
 use crate::infrastructure::storage::LocalDatabaseStoreFactory;
 use crate::modules::activity::UsageService;
 use crate::modules::credential::folders::FolderService;
@@ -21,7 +22,7 @@ use crate::modules::environment::EnvironmentService;
 use crate::modules::migration::MigrationService;
 use crate::modules::note::NoteService;
 use crate::modules::onboarding::application::OnboardingService;
-use crate::modules::project::ProjectService;
+use crate::modules::project::{ProjectService, RunConfigurationService};
 use crate::modules::{
     agent::AgentService, audit::AuditService, backup::BackupService, credential::CredentialService,
     database::DatabaseService, execution::ExecutionService, grant::GrantService, key::KeyService,
@@ -111,18 +112,24 @@ pub fn bootstrap() -> AppContext {
         .with_migration_service(migration);
     let projects = Arc::new(ProjectService::new(credential.clone()));
     let environments = Arc::new(EnvironmentService::new(projects.clone()));
+    let run_configurations = Arc::new(RunConfigurationService::new(credential.clone()));
     let usage = Arc::new(UsageService::new(credential.clone()));
     let process = Arc::new(LocalProcessRunner::new());
+    let roots = Arc::new(FsProjectRootResolver::new(filesystem.clone(), None));
     let execution = Arc::new(ExecutionService::new(
         projects.clone(),
         environments.clone(),
+        run_configurations.clone(),
         usage.clone(),
         process,
+        roots.clone(),
     ));
     let registry = registry
         .with_service(FeatureArea::Execution, execution.clone())
         .with_project_service(projects.clone())
         .with_environment_service(environments.clone())
+        .with_run_configuration_service(run_configurations.clone())
+        .with_project_roots(roots.clone())
         .with_usage_service(usage.clone())
         .with_execution_service(execution.clone());
     let onboarding = Arc::new(OnboardingService::new(
@@ -169,6 +176,8 @@ pub fn bootstrap() -> AppContext {
             security.clone(),
             projects.clone(),
             environments.clone(),
+            run_configurations.clone(),
+            roots.clone(),
             usage.clone(),
             execution.clone(),
             folders,

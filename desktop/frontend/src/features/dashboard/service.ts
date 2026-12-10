@@ -8,24 +8,38 @@ import type {
   AnalyticsSeries,
   AnalyticsTotals,
   CategoryCount,
+  CoverageSummary,
   CredentialActivityRow,
+  CredentialDependencyEdge,
   CredentialUsageRow,
   CredentialsDashboard,
   CredentialsOverview,
   DashboardRequest,
+  DistributionGroup,
+  DistributionRow,
   DurationStats,
   EnvironmentUsageRow,
   ExecutionRow,
+  ExpiryBuckets,
+  FailureClassRow,
   ForecastPoint,
   HealthFinding,
   HeatmapCell,
+  LifecycleBucket,
+  LifecycleSeries,
+  OutcomeBucket,
   OutcomeCount,
+  OutcomeSeries,
+  PolicyDenialGroup,
+  ProjectConfigSummary,
   ProjectFinding,
   ProjectUsageRow,
   ProjectsDashboard,
   ProjectsOverview,
   RetentionSummary,
+  RotationSummary,
   SeriesBucket,
+  SourceCount,
   ThresholdCrossing,
   UsageForecast,
 } from "./contracts"
@@ -218,6 +232,106 @@ function credentialsOverview(value: unknown, operation: string): CredentialsOver
     attention: count(v.attention, operation),
     projectReferenced: count(v.projectReferenced, operation),
     lastRecordedAt: optTimestamp(v.lastRecordedAt, operation),
+    totalSecureNotes: count(v.totalSecureNotes, operation),
+    noRecordedUsage: count(v.noRecordedUsage, operation),
+    expiringSoon: count(v.expiringSoon, operation),
+    rotationOverdue: count(v.rotationOverdue, operation),
+    recordedDeniedAttempts: count(v.recordedDeniedAttempts, operation),
+  }
+}
+
+function distributionRow(value: unknown, operation: string): DistributionRow {
+  const v = rec(value, operation)
+  return {
+    id: text(v.id, operation, 256),
+    label: text(v.label, operation, 256),
+    count: count(v.count, operation),
+    total: count(v.total, operation),
+    truncated: bool(v.truncated, operation),
+  }
+}
+
+function distributionGroup(value: unknown, operation: string): DistributionGroup {
+  const v = rec(value, operation)
+  return {
+    id: text(v.id, operation, 64),
+    label: text(v.label, operation, 128),
+    unit: text(v.unit, operation, 32),
+    rows: array(v.rows, operation, 64).map((entry) => distributionRow(entry, operation)),
+    truncated: bool(v.truncated, operation),
+  }
+}
+
+function coverageSummary(value: unknown, operation: string): CoverageSummary {
+  const v = rec(value, operation)
+  return {
+    retainedEvents: count(v.retainedEvents, operation),
+    maxEvents: count(v.maxEvents, operation),
+    retainedExecutions: count(v.retainedExecutions, operation),
+    maxExecutions: count(v.maxExecutions, operation),
+    earliestEventAt: optTimestamp(v.earliestEventAt, operation),
+    earliestExecutionAt: optTimestamp(v.earliestExecutionAt, operation),
+    executionsAtCap: bool(v.executionsAtCap, operation),
+    eventsAtCap: bool(v.eventsAtCap, operation),
+    windowStartCovered: bool(v.windowStartCovered, operation),
+    windowEndCovered: bool(v.windowEndCovered, operation),
+  }
+}
+
+function sourceCount(value: unknown, operation: string): SourceCount {
+  const v = rec(value, operation)
+  return {
+    id: text(v.id, operation, 64),
+    label: text(v.label, operation, 128),
+    executions: count(v.executions, operation),
+    deliveries: count(v.deliveries, operation),
+    denied: count(v.denied, operation),
+    references: count(v.references, operation),
+  }
+}
+
+function lifecycleBucket(value: unknown, operation: string): LifecycleBucket {
+  const v = rec(value, operation)
+  return {
+    start: timestamp(v.start, operation),
+    label: text(v.label, operation, 32),
+    created: count(v.created, operation),
+    updated: count(v.updated, operation),
+    deleted: count(v.deleted, operation),
+  }
+}
+
+function lifecycleSeries(value: unknown, operation: string): LifecycleSeries {
+  const v = rec(value, operation)
+  return {
+    buckets: array(v.buckets, operation, 2_200).map((entry) => lifecycleBucket(entry, operation)),
+    includeDeletedHistory: bool(v.includeDeletedHistory, operation),
+    snapshotBounded: bool(v.snapshotBounded, operation),
+  }
+}
+
+function expiryBuckets(value: unknown, operation: string): ExpiryBuckets {
+  const v = rec(value, operation)
+  return {
+    expired: count(v.expired, operation),
+    within7Days: count(v.within7Days, operation),
+    within30Days: count(v.within30Days, operation),
+    within90Days: count(v.within90Days, operation),
+    later: count(v.later, operation),
+    noExpiry: count(v.noExpiry, operation),
+    total: count(v.total, operation),
+  }
+}
+
+function rotationSummary(value: unknown, operation: string): RotationSummary {
+  const v = rec(value, operation)
+  return {
+    overdue: count(v.overdue, operation),
+    dueSoon: count(v.dueSoon, operation),
+    current: count(v.current, operation),
+    noInterval: count(v.noInterval, operation),
+    total: count(v.total, operation),
+    intervalBased: bool(v.intervalBased, operation),
   }
 }
 
@@ -269,6 +383,16 @@ export function parseCredentialsDashboard(value: unknown): CredentialsDashboard 
     heatmap: heatmap(v.heatmap, operation),
     recent: array(v.recent, operation, 20).map((entry) => activityRow(entry, operation)),
     retention: retention(v.retention, operation),
+    coverage: coverageSummary(v.coverage, operation),
+    distributions: array(v.distributions, operation, 8).map((entry) =>
+      distributionGroup(entry, operation),
+    ),
+    sources: array(v.sources, operation, 32).map((entry) => sourceCount(entry, operation)),
+    lifecycle: lifecycleSeries(v.lifecycle, operation),
+    expiry: expiryBuckets(v.expiry, operation),
+    rotation: rotationSummary(v.rotation, operation),
+    healthDistribution: categories(v.healthDistribution, operation),
+    topCredentialIds: textArray(v.topCredentialIds, operation, 20, 256),
   }
 }
 
@@ -284,6 +408,84 @@ function projectsOverview(value: unknown, operation: string): ProjectsOverview {
     activeExecutions: count(v.activeExecutions, operation),
     attention: count(v.attention, operation),
     lastRecordedAt: optTimestamp(v.lastRecordedAt, operation),
+    successfulExecutions: count(v.successfulExecutions, operation),
+    failedExecutions: count(v.failedExecutions, operation),
+    finishedExecutions: count(v.finishedExecutions, operation),
+    linkedCredentials: count(v.linkedCredentials, operation),
+    recordedAgentIdentities: count(v.recordedAgentIdentities, operation),
+    unattributedExecutions: count(v.unattributedExecutions, operation),
+  }
+}
+
+function outcomeBucket(value: unknown, operation: string): OutcomeBucket {
+  const v = rec(value, operation)
+  return {
+    start: timestamp(v.start, operation),
+    label: text(v.label, operation, 32),
+    completed: count(v.completed, operation),
+    failed: count(v.failed, operation),
+    denied: count(v.denied, operation),
+    cancelled: count(v.cancelled, operation),
+    timedOut: count(v.timedOut, operation),
+    interrupted: count(v.interrupted, operation),
+    terminated: count(v.terminated, operation),
+    active: count(v.active, operation),
+    other: count(v.other, operation),
+  }
+}
+
+function outcomeSeries(value: unknown, operation: string): OutcomeSeries {
+  const v = rec(value, operation)
+  return {
+    buckets: array(v.buckets, operation, 2_200).map((entry) => outcomeBucket(entry, operation)),
+  }
+}
+
+function projectConfigSummary(value: unknown, operation: string): ProjectConfigSummary {
+  const v = rec(value, operation)
+  return {
+    projectId: text(v.projectId, operation, 256),
+    name: text(v.name, operation, 256),
+    icon: optText(v.icon, operation, 256),
+    environments: count(v.environments, operation),
+    configuredVariables: count(v.configuredVariables, operation),
+    credentialReferences: count(v.credentialReferences, operation),
+    unresolvedReferences: count(v.unresolvedReferences, operation),
+    linkedCredentials: count(v.linkedCredentials, operation),
+    recordedExecutions: count(v.recordedExecutions, operation),
+    lastRecordedAt: optTimestamp(v.lastRecordedAt, operation),
+    findings: count(v.findings, operation),
+  }
+}
+
+function failureClassRow(value: unknown, operation: string): FailureClassRow {
+  const v = rec(value, operation)
+  return {
+    id: text(v.id, operation, 128),
+    label: text(v.label, operation, 128),
+    count: count(v.count, operation),
+  }
+}
+
+function credentialDependencyEdge(value: unknown, operation: string): CredentialDependencyEdge {
+  const v = rec(value, operation)
+  return {
+    credentialId: text(v.credentialId, operation, 256),
+    credentialName: text(v.credentialName, operation, 256),
+    projectId: text(v.projectId, operation, 256),
+    projectName: text(v.projectName, operation, 256),
+    references: count(v.references, operation),
+    executions: count(v.executions, operation),
+    lastRecordedAt: optTimestamp(v.lastRecordedAt, operation),
+  }
+}
+
+function policyDenialGroup(value: unknown, operation: string): PolicyDenialGroup {
+  const v = rec(value, operation)
+  return {
+    id: text(v.id, operation, 512),
+    label: text(v.label, operation, 512),
+    denied: count(v.denied, operation),
   }
 }
 
@@ -445,6 +647,20 @@ export function parseProjectsDashboard(value: unknown): ProjectsDashboard {
     attention: array(v.attention, operation, 10_000).map((entry) => projectFinding(entry, operation)),
     recent: array(v.recent, operation, 20).map((entry) => executionRow(entry, operation)),
     retention: retention(v.retention, operation),
+    coverage: coverageSummary(v.coverage, operation),
+    outcomeSeries: outcomeSeries(v.outcomeSeries, operation),
+    configurations: array(v.configurations, operation, 1_000).map((entry) =>
+      projectConfigSummary(entry, operation),
+    ),
+    failureClasses: array(v.failureClasses, operation, 64).map((entry) =>
+      failureClassRow(entry, operation),
+    ),
+    dependencies: array(v.dependencies, operation, 200).map((entry) =>
+      credentialDependencyEdge(entry, operation),
+    ),
+    policyDenials: array(v.policyDenials, operation, 64).map((entry) =>
+      policyDenialGroup(entry, operation),
+    ),
   }
 }
 

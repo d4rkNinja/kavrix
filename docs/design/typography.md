@@ -21,21 +21,22 @@ and squares the radius scale.
 | --- | --- | --- | --- |
 | Page title | 24 / 1.3 | 600 | Interface |
 | Setup step title | 28-32 / 1.2 | 600 | Interface |
-| Section title | 16 / 1.4 | 600 | Interface |
-| Panel title | 14 / 1.4 | 600 | Interface |
+| Section title | 18 / 1.45 | 600 | Interface |
+| Panel title | 15 / 1.45 | 600 | Interface |
 | Body | 14 / 1.5 | 400 | Interface |
 | Control / label | 13 / 1.5 | 500 | Interface |
 | Secondary | 12-13 / 1.4 | 400 | Interface |
 | Metric value | 24 / 1 | 500 | Display |
 | Code / value | 13 / 1.5 | 400 | Technical |
 
-Token mapping: `--text-page-title` (24px/32px — kept at 24px rather than
-20px so the page title stays 1.5× the section role; see the page hierarchy
-in `design-system.md`), `--text-section-title` (16px/24px),
-`--text-panel-title` (14px/20px), `--text-control` (13px/20px — nav,
-buttons, inputs, labels, tabs; body text stays `text-sm` 14px),
+Token mapping: `--text-page-title` (24px/32px - kept at 24px so the page
+title stays clearly above the section role; see the page hierarchy in
+`design-system.md`), `--text-section-title` (18px/26px),
+`--text-panel-title` (15px/22px), `--text-control` (13px/20px - labels,
+toggles, field titles, and dense chips; buttons and inputs render at body
+size, `text-sm` 14px, so text never underfills a 36px control),
 `--text-metric` (24px/1). Mobile text inputs keep `text-base` (16px) as the
-iOS zoom guard; that is the one deliberate exception to the control role.
+iOS zoom guard; that is the one deliberate exception to the input role.
 
 Rules:
 
@@ -43,7 +44,7 @@ Rules:
   security decision the user must read carefully.
 - One page title per screen; hierarchy comes from size and weight, not color.
 - Uppercase micro-labels are allowed only for table headers and metadata
-  keys, with letter-spacing and 11-12px.
+  keys, with letter-spacing and 12px.
 - Numbers that users compare use tabular figures.
 - Timestamps, identifiers, paths, and command output use the technical layer.
 - Never truncate a security-relevant name without a tooltip or detail view.

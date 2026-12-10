@@ -21,6 +21,7 @@ pub(crate) struct ProjectSummary {
     pub description: Option<String>,
     pub icon: Option<String>,
     pub color: Option<String>,
+    pub working_directory: Option<String>,
     pub default_environment_id: Option<String>,
     pub environment_count: usize,
     pub variable_count: usize,
@@ -120,6 +121,7 @@ pub(crate) fn project_summary(
         description: project.description.clone(),
         icon: project.icon.clone(),
         color: project.color.clone(),
+        working_directory: project.working_directory.clone(),
         default_environment_id: project.default_environment_id.clone(),
         environment_count: project.environments.len(),
         variable_count: project
@@ -177,7 +179,7 @@ impl ProjectService {
                     let mut raw = [0u8; 16];
                     raw.copy_from_slice(bytes.expose_secret());
                     let id = prefixed_uuid4_from_bytes("project_", &raw);
-                    payload.version = payload.version.max(4);
+                    payload.version = payload.version.max(5);
                     payload.projects.push(ProjectRecord {
                         id: id.clone(),
                         vault_id: payload.vault_id.clone(),
@@ -186,6 +188,7 @@ impl ProjectService {
                         description,
                         icon,
                         color,
+                        working_directory: None,
                         default_environment_id: None,
                         environments: Vec::new(),
                         revision: 0,
@@ -260,6 +263,7 @@ impl ProjectService {
         description: Option<Option<String>>,
         icon: Option<Option<String>>,
         color: Option<Option<String>>,
+        working_directory: Option<Option<String>>,
     ) -> Result<ProjectMutationReceipt, ProjectError> {
         let ((id, revision), vault_revision) =
             self.credential
@@ -303,6 +307,24 @@ impl ProjectService {
                         project.color = color;
                         changed = true;
                     }
+                    if let Some(working_directory) = working_directory {
+                        let normalized = match working_directory.as_deref() {
+                            None => None,
+                            Some(segment) => Some(
+                                crate::modules::project::model::normalize_working_directory_segment(
+                                    segment,
+                                )
+                                .ok_or_else(|| {
+                                    invalid("project working directory segment is invalid")
+                                })?,
+                            ),
+                        };
+                        if project.working_directory != normalized {
+                            project.working_directory = normalized;
+                            payload.version = payload.version.max(5);
+                            changed = true;
+                        }
+                    }
                     if changed {
                         project.revision = project
                             .revision
@@ -334,6 +356,7 @@ impl ProjectService {
             reference,
             current.revision,
             Some(new_name),
+            None,
             None,
             None,
             None,
@@ -375,6 +398,11 @@ impl ProjectService {
                     let id = project.id.clone();
                     let revision = project.revision;
                     payload.projects.remove(index);
+                    // Run configurations are vault children of the project;
+                    // removing the project must not orphan them.
+                    payload
+                        .run_configurations
+                        .retain(|configuration| configuration.project_id != id);
                     Ok((id, revision))
                 })?;
         Ok(ProjectMutationReceipt {
@@ -436,8 +464,25 @@ impl ProjectService {
             }
             copy.default_environment_id = copy.default_environment_id.and_then(|old| id_map.get(&old).cloned());
             let id = copy.id.clone();
-            payload.version = payload.version.max(4);
+            // Clone the source project's run configurations with fresh
+            // identities. Environment names are unchanged by duplication, so
+            // the copied selections still resolve inside the new project.
+            let source_project_id = payload.projects[source_index].id.clone();
+            let mut configuration_copies = Vec::new();
+            for configuration in &payload.run_configurations {
+                if configuration.project_id == source_project_id {
+                    let mut cloned = configuration.clone();
+                    cloned.id = raw_bytes("runconfig_")?;
+                    id.clone_into(&mut cloned.project_id);
+                    cloned.revision = 0;
+                    timestamp.clone_into(&mut cloned.created_at);
+                    timestamp.clone_into(&mut cloned.updated_at);
+                    configuration_copies.push(cloned);
+                }
+            }
+            payload.version = payload.version.max(5);
             payload.projects.push(copy);
+            payload.run_configurations.extend(configuration_copies);
             Ok((id, 0))
         })?;
         Ok(ProjectMutationReceipt {

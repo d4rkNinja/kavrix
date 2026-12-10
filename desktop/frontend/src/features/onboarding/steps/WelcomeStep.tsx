@@ -1,10 +1,18 @@
-﻿import { ChevronDown, Code2, KeyRound, LifeBuoy } from "lucide-react"
+﻿import { ChevronDown, Code2, FolderOpen, KeyRound, LifeBuoy, Sparkles } from "lucide-react"
 
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import type { OnboardingDraft, OnboardingMode } from "../contracts"
+import { cn } from "@/lib/utils"
+
+const OPTION_CLASS =
+  "flex cursor-pointer items-start gap-3 rounded-surface border bg-card p-3 transition-colors outline-none hover:bg-hover has-focus-visible:ring-2 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60 motion-reduce:transition-none"
+const ICON_CLASS =
+  "flex size-9 shrink-0 items-center justify-center rounded-control bg-secondary text-secondary-foreground"
 
 const capabilities = [
   {
@@ -27,9 +35,76 @@ const capabilities = [
   },
 ]
 
-export function WelcomeStep() {
+export function WelcomeStep({
+  draft,
+  disabled = false,
+  onDraftChange,
+}: {
+  draft: OnboardingDraft
+  disabled?: boolean
+  onDraftChange: (patch: Partial<OnboardingDraft>) => void
+}) {
   return (
     <div className="flex flex-col gap-4">
+      <RadioGroup
+        value={draft.mode}
+        disabled={disabled}
+        onValueChange={(nextValue) => {
+          if (nextValue === "create" || nextValue === "existing") {
+            onDraftChange({ mode: nextValue as OnboardingMode })
+          }
+        }}
+        className="gap-3"
+        aria-label="Setup type"
+      >
+        <label
+          className={cn(
+            OPTION_CLASS,
+            draft.mode === "create" && "border-primary/50 bg-primary/5",
+          )}
+        >
+          <RadioGroupItem value="create" aria-label="Create a new vault" className="mt-1" />
+          <span className="flex min-w-0 flex-1 items-start gap-3">
+            <span className={ICON_CLASS}>
+              <Sparkles className="size-4" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                Create a new vault
+              </span>
+              <span className="mt-1 block text-sm leading-5 text-muted-foreground">
+                Initialize a brand-new encrypted vault, owner key, and recovery
+                kit on this device.
+              </span>
+            </span>
+          </span>
+        </label>
+
+        <label
+          className={cn(
+            OPTION_CLASS,
+            draft.mode === "existing" && "border-primary/50 bg-primary/5",
+          )}
+        >
+          <RadioGroupItem value="existing" aria-label="Use an existing vault" className="mt-1" />
+          <span className="flex min-w-0 flex-1 items-start gap-3">
+            <span className={ICON_CLASS}>
+              <FolderOpen className="size-4" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                Use an existing vault
+              </span>
+              <span className="mt-1 block text-sm leading-5 text-muted-foreground">
+                Register a vault you already initialized (for example on another
+                machine) by giving its container path, owner key file, and
+                master passphrase. Nothing is created or overwritten.
+              </span>
+            </span>
+          </span>
+        </label>
+      </RadioGroup>
+
       <ul className="flex flex-col gap-4">
         {capabilities.map((item) => (
           <li key={item.title} className="flex items-start gap-3">

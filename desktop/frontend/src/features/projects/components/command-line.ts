@@ -24,12 +24,27 @@ export function buildCommand(input: {
   environments: string[]
   executable: string
   arguments: string[]
+  /** One-time absolute directory override (CLI --working-directory). */
+  workingDirectory?: string
+  /** Saved run configuration id or exact name (CLI --run-config). */
+  runConfigurationId?: string
+  conflictStrategy?: "reject" | "lastWins"
+  dryRun?: boolean
 }): string {
   const parts = ["kavrix", "run", "--project", quoteArgument(input.project)]
   for (const environment of input.environments) {
     parts.push("--environment", quoteArgument(environment))
   }
-  parts.push("--confirm", "--", quoteArgument(input.executable), ...input.arguments.map(quoteArgument))
+  if (input.runConfigurationId) {
+    parts.push("--run-config", quoteArgument(input.runConfigurationId))
+  }
+  if (input.workingDirectory) {
+    parts.push("--working-directory", quoteArgument(input.workingDirectory))
+  }
+  if (input.conflictStrategy) {
+    parts.push("--on-conflict", input.conflictStrategy)
+  }
+  parts.push(input.dryRun ? "--dry-run" : "--confirm", "--", quoteArgument(input.executable), ...input.arguments.map(quoteArgument))
   return parts.join(" ")
 }
 

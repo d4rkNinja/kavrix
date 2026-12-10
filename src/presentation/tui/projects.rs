@@ -1178,12 +1178,15 @@ fn execute_run(org: &OrgServices, state: &mut AppState) {
     }
     let request = ManagedRunRequest {
         vault_id: None,
+        profile_id: org.key_context.profile_id.clone(),
         project: project.id,
         environments: run.environment_ids.iter().cloned().collect(),
         executable: run.executable.trim().to_owned(),
         arguments: run.arguments.clone(),
         working_directory: (!run.working_directory.trim().is_empty())
             .then(|| PathBuf::from(run.working_directory.trim())),
+        run_configuration_id: None,
+        conflict_strategy: None,
         confirmed: true,
         timeout_ms: run.timeout_ms,
         capture_output: run.capture_output,
@@ -1382,6 +1385,7 @@ pub(crate) fn submit_text(
                 Some(description),
                 None,
                 None,
+                None,
             ) {
                 Ok(_) => {
                     refresh(org, state);
@@ -1420,7 +1424,7 @@ pub(crate) fn submit_text(
             let project = project(state)?;
             match org
                 .environments
-                .create(None, &project.id, buffer.trim(), None)
+                .create(None, &project.id, buffer.trim(), None, None)
             {
                 Ok(receipt) => {
                     refresh_environments(org, state);
@@ -1443,6 +1447,7 @@ pub(crate) fn submit_text(
                 environment.revision,
                 Some(buffer.trim()),
                 None,
+                None,
             ) {
                 Ok(_) => {
                     refresh_environments(org, state);
@@ -1464,6 +1469,7 @@ pub(crate) fn submit_text(
                 environment.revision,
                 None,
                 Some(description),
+                None,
             ) {
                 Ok(_) => {
                     refresh_environments(org, state);

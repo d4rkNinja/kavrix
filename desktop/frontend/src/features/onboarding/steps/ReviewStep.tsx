@@ -161,6 +161,7 @@ export function ReviewStep({
   onValidatePreview: () => Promise<boolean>
   onNavigateToStep: (step: OnboardingStepId) => boolean | void
 }) {
+  const existingMode = draft.mode === "existing"
   const plan = preview.result?.plan ?? null
   const storageLocation =
     plan?.storageLocation ??
@@ -199,29 +200,33 @@ export function ReviewStep({
             <ReviewRow label="Profile" value={safe(plan?.profileId ?? draft.profileId)} />
             <ReviewRow label="Owner key file" value={safe(plan?.keyFile ?? draft.keyFile)} mono />
             <ReviewRow
-              label="Master passphrase"
+              label={existingMode ? "Existing master passphrase" : "Master passphrase"}
               value={masterSecretPresent ? "entered" : "not entered"}
               sensitive={masterSecretPresent}
             />
           </dl>
         </ReviewSection>
 
-        <ReviewSection title="Recovery" onEdit={() => onNavigateToStep("recovery")}>
-          <dl className="divide-y">
-            <ReviewRow label="Recovery kit" value={safe(plan?.recoveryFile ?? draft.recoveryFile)} mono />
-            <ReviewRow
-              label="Recovery passphrase"
-              value={recoverySecretPresent ? "entered" : "not entered"}
-              sensitive={recoverySecretPresent}
-            />
-          </dl>
-        </ReviewSection>
+        {existingMode ? null : (
+          <>
+            <ReviewSection title="Recovery" onEdit={() => onNavigateToStep("recovery")}>
+              <dl className="divide-y">
+                <ReviewRow label="Recovery kit" value={safe(plan?.recoveryFile ?? draft.recoveryFile)} mono />
+                <ReviewRow
+                  label="Recovery passphrase"
+                  value={recoverySecretPresent ? "entered" : "not entered"}
+                  sensitive={recoverySecretPresent}
+                />
+              </dl>
+            </ReviewSection>
 
-        <ReviewSection title="Vault" onEdit={() => onNavigateToStep("vault")}>
-          <dl>
-            <ReviewRow label="Vault name" value={safe(plan?.vaultName ?? draft.vaultName)} />
-          </dl>
-        </ReviewSection>
+            <ReviewSection title="Vault" onEdit={() => onNavigateToStep("vault")}>
+              <dl>
+                <ReviewRow label="Vault name" value={safe(plan?.vaultName ?? draft.vaultName)} />
+              </dl>
+            </ReviewSection>
+          </>
+        )}
       </div>
 
       {draft.storageType === "mongodb" && draft.mongoAllowInsecureTransport ? (
@@ -240,8 +245,9 @@ export function ReviewStep({
           <div>
             <h2 className="text-section-title font-semibold">Validate setup plan</h2>
             <p className="mt-1 text-sm leading-5 text-muted-foreground">
-              The engine checks the complete plan, including your secrets, and
-              returns only non-secret results.
+              {existingMode
+                ? "Checks the entered locations and profile id. The passphrase itself is proved by the engine during registration — that is the authoritative check."
+                : "The engine checks the complete plan, including your secrets, and returns only non-secret results."}
             </p>
           </div>
           <Button
@@ -264,8 +270,9 @@ export function ReviewStep({
             <TriangleAlert aria-hidden="true" />
             <AlertTitle>Validation unavailable</AlertTitle>
             <AlertDescription>
-              Initialization cannot run without the engine. The summary above is
-              what you entered. It is not proof of a valid or completed setup.
+              {existingMode
+                ? "Registration cannot run without the engine. The summary above is what you entered. It is not proof that the vault or owner key is valid."
+                : "Initialization cannot run without the engine. The summary above is what you entered. It is not proof of a valid or completed setup."}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -273,11 +280,15 @@ export function ReviewStep({
         {preview.status === "valid" ? (
           <Alert>
             <CircleCheck aria-hidden="true" />
-            <AlertTitle>Backend validated the setup plan</AlertTitle>
+            <AlertTitle>
+              {existingMode
+                ? "Setup entries are complete"
+                : "Backend validated the setup plan"}
+            </AlertTitle>
             <AlertDescription>
-              The plan passed validation at the time it was checked.
-              Initialization still performs its own final validation, protected
-              writes, and verification before reporting completion.
+              {existingMode
+                ? "Registration still performs the authoritative proof: your passphrase must open the owner key file, and that key must belong to a database present in the chosen storage."
+                : "The plan passed validation at the time it was checked. Initialization still performs its own final validation, protected writes, and verification before reporting completion."}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -345,9 +356,9 @@ export function ReviewStep({
       <p className="flex items-start gap-2 border-t pt-4 text-xs leading-5 text-muted-foreground">
         <ClipboardCheck className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
         No secret is shown in this review. Passphrases are cleared from the form
-        when initialization finishes, but no application can guarantee erasure
-        of every copy made by the operating system, the window runtime, or crash
-        artifacts.
+        when {existingMode ? "registration" : "initialization"} finishes, but no
+        application can guarantee erasure of every copy made by the operating
+        system, the window runtime, or crash artifacts.
       </p>
     </div>
   )

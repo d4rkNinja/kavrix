@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { CSSProperties } from "react"
 import {
   Activity,
@@ -9,6 +9,7 @@ import {
   TriangleAlert,
 } from "lucide-react"
 
+import { AppErrorBoundary } from "@/components/app-error-boundary"
 import { AppTitleBar } from "@/components/app-titlebar"
 import { SplashScreen } from "@/components/splash-screen"
 import { splashDelays } from "@/components/splash-timing"
@@ -44,6 +45,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Toaster } from "@/components/ui/toast"
 import { createTauriOnboardingService } from "@/features/onboarding/service"
 import { createTauriCredentialService } from "@/features/credentials/service"
 import type { CredentialAccessStatus, VaultSummary } from "@/features/credentials/contracts"
@@ -59,15 +61,18 @@ import {
   type OrganizationSelection,
 } from "@/features/organization"
 import { createTauriDashboardService } from "@/features/dashboard/service"
-import { shortId } from "@/features/dashboard/shared/format"
-import { CredentialsDashboardScreen } from "@/features/dashboard/credentials/CredentialsDashboardScreen"
-import { ProjectsDashboardScreen } from "@/features/dashboard/projects/ProjectsDashboardScreen"
 import { ProjectsInventory } from "@/features/dashboard/projects/ProjectsInventory"
 import { ExecutionDetailSheet } from "@/features/projects/components/ExecutionDetailSheet"
 import { ModeSwitcher } from "@/features/workspace/ModeSwitcher"
-import { ProjectNavigation, type ProjectsDestination } from "@/features/workspace/ProjectNavigation"
+import {
+  ProjectNavigation,
+  type ProjectSidebarAction,
+  type ProjectsDestination,
+} from "@/features/workspace/ProjectNavigation"
 import { VaultSelector } from "@/features/workspace/VaultSelector"
+import { useProjectEnvironments } from "@/features/workspace/use-project-environments"
 import { useProjectInventory } from "@/features/workspace/use-project-inventory"
+import type { ProjectsScreenDialogRequest } from "@/features/projects/screens/ProjectsScreen"
 import { useVaultMode, type VaultMode } from "@/features/workspace/use-vault-mode"
 import { ModeSwitchPanel } from "@/features/workspace/mode-switch"
 import {
@@ -123,6 +128,18 @@ const StorageScreen = lazy(() =>
     default: module.StorageScreen,
   })),
 )
+// Dashboard screens pull in the chart library; loading them lazily keeps it
+// out of the initial shell bundle (same split as the other workspace screens).
+const CredentialsDashboardScreen = lazy(() =>
+  import("@/features/dashboard/credentials/CredentialsDashboardScreen").then((module) => ({
+    default: module.CredentialsDashboardScreen,
+  })),
+)
+const ProjectsDashboardScreen = lazy(() =>
+  import("@/features/dashboard/projects/ProjectsDashboardScreen").then((module) => ({
+    default: module.ProjectsDashboardScreen,
+  })),
+)
 
 /**
  * Suspense fallback for lazy workspace screens. Delegates to SplashScreen
@@ -149,19 +166,28 @@ type Phase =
   | { kind: "loading" }
   | { kind: "error"; message: string }
   | { kind: "onboarding" }
-  | { kind: "locked"; vaultId?: string; storageKind?: string; storageLocation?: string }
+  | {
+      kind: "locked"
+      vaultId?: string
+      storageKind?: string
+      storageLocation?: string
+      storageFilePresent?: boolean
+      keyFilePresent?: boolean
+      /** Set while the exit-to-lock transition plays; content is already gone. */
+      locking?: boolean
+    }
   | { kind: "unlocked"; status: CredentialAccessStatus }
 
 type ManagementView = "usage" | "security" | "settings"
 
 const MANAGEMENT_ITEMS = [
-  { id: "usage", label: "Usage", icon: Activity },
+  { id: "usage", label: "Runtime Activity", icon: Activity },
   { id: "security", label: "Security", icon: ShieldCheck },
   { id: "settings", label: "Settings", icon: Settings2 },
 ] as const
 
 const MANAGEMENT_LABELS: Record<ManagementView, string> = {
-  usage: "Usage",
+  usage: "Runtime Activity",
   security: "Security",
   settings: "Settings",
 }
@@ -169,33 +195,38 @@ const MANAGEMENT_LABELS: Record<ManagementView, string> = {
 function ManagementNavigation({
   active,
   onSelect,
+  inline = false,
 }: {
   active: ManagementView | null
   onSelect: (view: ManagementView) => void
+  /** Footer-anchored variant: same rows, no group label wrapper. */
+  inline?: boolean
 }) {
+  const menu = (
+    <SidebarMenu>
+      {MANAGEMENT_ITEMS.map((item) => {
+        const Icon = item.icon
+        return (
+          <SidebarMenuItem key={item.id}>
+            <SidebarMenuButton
+              isActive={active === item.id}
+              aria-current={active === item.id ? "page" : undefined}
+              tooltip={item.label}
+              onClick={() => onSelect(item.id)}
+            >
+              <Icon aria-hidden="true" />
+              <span className="group-data-[collapsible=icon]:sr-only">{item.label}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )
+      })}
+    </SidebarMenu>
+  )
+  if (inline) return menu
   return (
     <SidebarGroup className="shrink-0">
       <SidebarGroupLabel>Management</SidebarGroupLabel>
-      <SidebarGroupContent>
-        <SidebarMenu>
-          {MANAGEMENT_ITEMS.map((item) => {
-            const Icon = item.icon
-            return (
-              <SidebarMenuItem key={item.id}>
-                <SidebarMenuButton
-                  isActive={active === item.id}
-                  aria-current={active === item.id ? "page" : undefined}
-                  tooltip={item.label}
-                  onClick={() => onSelect(item.id)}
-                >
-                  <Icon aria-hidden="true" />
-                  <span className="group-data-[collapsible=icon]:sr-only">{item.label}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )
-          })}
-        </SidebarMenu>
-      </SidebarGroupContent>
+      <SidebarGroupContent>{menu}</SidebarGroupContent>
     </SidebarGroup>
   )
 }
@@ -220,6 +251,32 @@ function AppContent() {
   // Bumped after a successful recovery reset so the unlock form remounts with
   // cleared secret state — the old passphrase no longer unlocks the vault.
   const [unlockNonce, setUnlockNonce] = useState(0)
+
+  const lockTimer = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (lockTimer.current !== null) window.clearTimeout(lockTimer.current)
+    },
+    [],
+  )
+
+  async function transitionToLockedNow(extra?: { vaultId?: string }) {
+    try {
+      await credentialService.lock()
+    } finally {
+      setPhase({ kind: "locked", vaultId: extra?.vaultId })
+    }
+  }
+
+  function transitionToLockedWithBeat(extra?: { vaultId?: string }) {
+    // The engine lock is synchronous; the beat exists only so the exit
+    // reads as a deliberate reverse of unlock. Content is gone the moment
+    // this runs — the unlocked shell never renders during it.
+    setPhase({ kind: "locked", vaultId: extra?.vaultId, locking: true })
+    lockTimer.current = window.setTimeout(() => {
+      void transitionToLockedNow(extra)
+    }, 320)
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -250,12 +307,26 @@ function AppContent() {
           settle({ kind: "onboarding" })
           return
         }
+        // The profile registry points at a local vault/key file that the
+        // engine verified is absent on this computer. There is nothing to
+        // unlock, so route to onboarding (create new / register existing)
+        // instead of showing an unlock form for a phantom vault. Flags that
+        // are true or absent (MongoDB, unlocked) keep the locked route.
+        if (
+          access.locked &&
+          (access.storageFilePresent === false || access.keyFilePresent === false)
+        ) {
+          settle({ kind: "onboarding" })
+          return
+        }
         settle(
           access.locked
             ? {
                 kind: "locked",
                 storageKind: access.storageKind,
                 storageLocation: access.storageLocation,
+                storageFilePresent: access.storageFilePresent,
+                keyFilePresent: access.keyFilePresent,
               }
             : { kind: "unlocked", status: access },
         )
@@ -325,7 +396,10 @@ function AppContent() {
   }
   if (phase.kind === "locked") {
     return (
-      <ViewTransition className="flex min-h-0 flex-1 flex-col">
+      <ViewTransition
+        key={phase.locking ? "locking" : "locked"}
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <Suspense fallback={<LoadingScreen />}>
           <UnlockScreen
             key={unlockNonce}
@@ -333,6 +407,8 @@ function AppContent() {
             vaultId={phase.vaultId}
             storageKind={phase.storageKind}
             storageLocation={phase.storageLocation}
+            storageFilePresent={phase.storageFilePresent}
+            keyFilePresent={phase.keyFilePresent}
             onForgotPassphrase={() => setForgotOpen(true)}
             onStartOver={() => {
               // Escape hatch from a locked installation the user cannot open
@@ -375,8 +451,8 @@ function AppContent() {
       securityService={securityService}
       organizationService={organizationService}
       dashboardService={dashboardService}
-      onLocked={() => setPhase({ kind: "locked" })}
-      onVaultSwitch={(vaultId) => setPhase({ kind: "locked", vaultId })}
+      onLocked={() => transitionToLockedWithBeat()}
+      onVaultSwitch={(vaultId) => transitionToLockedWithBeat({ vaultId })}
     />
   )
 }
@@ -395,13 +471,67 @@ type UnlockedShellProps = {
   onVaultSwitch: (vaultId?: string) => void
 }
 
+const SIDEBAR_WIDTH_STORAGE_KEY = "kavrix.sidebar-width.v1"
+const SIDEBAR_WIDTH_MIN_REM = 13
+const SIDEBAR_WIDTH_MAX_REM = 26
+const SIDEBAR_WIDTH_DEFAULT_REM = 16
+
+function readSidebarWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)
+    if (raw === null) return SIDEBAR_WIDTH_DEFAULT_REM
+    const parsed = Number((JSON.parse(raw) as { width?: unknown }).width)
+    if (!Number.isFinite(parsed)) return SIDEBAR_WIDTH_DEFAULT_REM
+    return Math.min(SIDEBAR_WIDTH_MAX_REM, Math.max(SIDEBAR_WIDTH_MIN_REM, parsed))
+  } catch {
+    return SIDEBAR_WIDTH_DEFAULT_REM
+  }
+}
+
+function writeSidebarWidth(widthRem: number) {
+  try {
+    window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, JSON.stringify({ width: widthRem }))
+  } catch {
+    // Presentation-only persistence; failing to save must never break the shell.
+  }
+}
+
 function UnlockedShell(props: UnlockedShellProps) {
+  const [widthRem, setWidthRem] = useState<number>(() =>
+    typeof window === "undefined" ? SIDEBAR_WIDTH_DEFAULT_REM : readSidebarWidth(),
+  )
+  const widthRef = useRef(widthRem)
+
+  const onRailPointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = widthRef.current
+    const remPx = Number.parseFloat(
+      getComputedStyle(document.documentElement).fontSize || "16",
+    ) || 16
+    function onMove(move: PointerEvent) {
+      const next = Math.min(
+        SIDEBAR_WIDTH_MAX_REM,
+        Math.max(SIDEBAR_WIDTH_MIN_REM, startWidth + (move.clientX - startX) / remPx),
+      )
+      widthRef.current = next
+      setWidthRem(next)
+    }
+    function onUp() {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      writeSidebarWidth(widthRef.current)
+    }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+  }, [])
+
   return (
     <SidebarProvider
-      style={{ "--sidebar-width": "var(--shell-sidebar-width)" } as CSSProperties}
+      style={{ "--sidebar-width": `${widthRem}rem` } as CSSProperties}
       className="relative h-full overflow-hidden"
     >
-      <UnlockedWorkspace {...props} />
+      <UnlockedWorkspace {...props} sidebarRailProps={{ onPointerDown: onRailPointerDown }} />
     </SidebarProvider>
   )
 }
@@ -418,7 +548,10 @@ function UnlockedWorkspace({
   dashboardService,
   onLocked,
   onVaultSwitch,
-}: UnlockedShellProps) {
+  sidebarRailProps,
+}: UnlockedShellProps & {
+  sidebarRailProps?: { onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => void }
+}) {
   const { isMobile, setOpenMobile } = useSidebar()
   const { mode, pendingMode, requestMode, confirmSwitch, cancelSwitch } =
     useVaultMode(initialMode)
@@ -435,9 +568,22 @@ function UnlockedWorkspace({
   const [organizationSelection, setOrganizationSelection] = useState<OrganizationSelection>({ kind: "all" })
   const [organizationRevision, setOrganizationRevision] = useState(0)
   const [selectedProject, setSelectedProject] = useState("")
+  // Environment selection lives in the shell so the sidebar explorer and
+  // the detail screen always agree; cleared whenever the project changes.
+  const [selectedEnvironment, setSelectedEnvironment] = useState<string | null>(null)
   const [createProjectSignal, setCreateProjectSignal] = useState(0)
+  const [projectDialogSignal, setProjectDialogSignal] = useState<{
+    request: ProjectsScreenDialogRequest
+    nonce: number
+  } | null>(null)
+  const [createCredentialRequest, setCreateCredentialRequest] = useState<{ folderId: string; nonce: number } | null>(null)
+  const [createNoteRequest, setCreateNoteRequest] = useState<{ folderId: string; nonce: number } | null>(null)
   const [usageProjectId, setUsageProjectId] = useState<string | undefined>(undefined)
+  const [usageEnvironmentId, setUsageEnvironmentId] = useState<string | undefined>(undefined)
+  const [usageCredentialId, setUsageCredentialId] = useState<string | undefined>(undefined)
+  const [vaultNames, setVaultNames] = useState<Record<string, string>>({})
   const [pendingProject, setPendingProject] = useState<{ name: string; usage: boolean } | null>(null)
+  const [pendingCredentialId, setPendingCredentialId] = useState<string | null>(null)
   const [selectedExecutionId, setSelectedExecutionId] = useState<string | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
   // Keyboard switches skip the panel fade so focus and content land together.
@@ -446,10 +592,32 @@ function UnlockedWorkspace({
   // Set when Usage navigates into a project: keeps the project-selection
   // effect from falling back to the first project before the inventory loads.
   const requestedProject = useRef<string | null>(null)
+  // Environment requested with a project selection, consumed once
+  // ProjectsScreen reconciles it against the loaded project's real
+  // environments (sidebar clicks, deep-links). Presentation state only;
+  // a state value (not a ref) so render-time readers stay consistent.
+  const [requestedEnvironment, setRequestedEnvironment] = useState<string | null>(null)
   const [vaults, setVaults] = useState<VaultSummary[]>([])
   const [pendingVault, setPendingVault] = useState<string | null>(null)
   const credentialSelection = useRef<string | null>(null)
+  // Sidebar summary of the currently selected credential (id + folder + tags)
+  // so folder breadcrumbs can expand/highlight the associated folder without
+  // changing the location filter. Metadata only; never secret values.
+  const [selectedCredentialSidebar, setSelectedCredentialSidebar] = useState<{
+    id: string
+    folderId: string | null
+    tagIds: string[]
+  } | null>(null)
   const projectInventory = useProjectInventory(projectsService, mode === "projects")
+  // Bumped on every inventory mutation so the sidebar environment cache
+  // drops and refetches lazily; presentation-only invalidation.
+  const [projectInventoryRevision, setProjectInventoryRevision] = useState(0)
+  const projectEnvironments = useProjectEnvironments(
+    projectsService,
+    mode === "projects",
+    projectInventory.projects,
+    projectInventoryRevision,
+  )
   const activeVaultId = status.vaultId
 
   useEffect(() => {
@@ -466,6 +634,73 @@ function UnlockedWorkspace({
       cancelled = true
     }
   }, [credentialService])
+
+  // Human vault names exist only in the encrypted catalog and are available
+  // after unlock. The engine falls back to the vault id when no label was
+  // seeded; never present that raw id as a name.
+  useEffect(() => {
+    let cancelled = false
+    storageService
+      .listVaults()
+      .then((rows) => {
+        if (cancelled) return
+        const names: Record<string, string> = {}
+        for (const vault of rows) {
+          const name = vault.name.trim()
+          if (name && name !== vault.id) names[vault.id] = name
+        }
+        setVaultNames(names)
+      })
+      .catch(() => {
+        if (!cancelled) setVaultNames({})
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [storageService])
+
+  const vaultLabel = activeVaultId
+    ? (vaultNames[activeVaultId] ?? "Active vault")
+    : undefined
+
+  function openUsage(seed?: { projectId?: string; environmentId?: string; credentialId?: string }) {
+    setUsageProjectId(seed?.projectId)
+    setUsageEnvironmentId(seed?.environmentId)
+    setUsageCredentialId(seed?.credentialId)
+    setManagement("usage")
+  }
+
+  /**
+   * Deep-link to an exact credential in the All Credentials workspace. The
+   * location resets to "all" so the restored id is vehicle-independent: the
+   * credential's own folder/tag association is shown via breadcrumb + sidebar
+   * highlight, and selecting it never silently falls back to another row.
+   */
+  function openCredentialFromInsight(credentialId: string) {
+    credentialSelection.current = credentialId
+    setOrganizationSelection({ kind: "all" })
+    setSelectedCredentialSidebar(null)
+    setCredentialSection("credentials")
+    setManagement(null)
+  }
+
+  /**
+   * Cross-mode deep-link from a project variable reference. Mirrors the
+   * usage → project path: with unsaved editor state the switch is deferred
+   * behind the same confirmation, and the pending selection is applied
+   * only when the operator confirms switching.
+   */
+  function openCredentialFromVariable(credentialId: string) {
+    if (dirty) {
+      requestMode("credentials", true)
+      setPendingCredentialId(credentialId)
+      return
+    }
+    setAnimateNextSwitch(true)
+    requestMode("credentials", false)
+    openCredentialFromInsight(credentialId)
+    if (isMobile) setOpenMobile(false)
+  }
 
   useEffect(() => {
     if (mode !== "projects" || management !== null || projectsDestination !== "workspace") return
@@ -515,7 +750,11 @@ function UnlockedWorkspace({
   function selectManagement(view: ManagementView) {
     // Direct navigation from the sidebar always starts from the full picture;
     // only a resource-scoped entry point pre-filters the investigation.
-    if (view === "usage") setUsageProjectId(undefined)
+    if (view === "usage") {
+      setUsageProjectId(undefined)
+      setUsageEnvironmentId(undefined)
+      setUsageCredentialId(undefined)
+    }
     setManagement(view)
     if (isMobile) setOpenMobile(false)
   }
@@ -528,6 +767,9 @@ function UnlockedWorkspace({
 
   function selectOrganization(next: OrganizationSelection) {
     setOrganizationSelection(next)
+    // A location change is the only thing that clears the associated-folder
+    // highlight; credential selection alone never touches the location.
+    setSelectedCredentialSidebar(null)
     setCredentialSection("credentials")
     setManagement(null)
     if (isMobile) setOpenMobile(false)
@@ -543,14 +785,20 @@ function UnlockedWorkspace({
     setAnimateNextSwitch(true)
     requestMode("projects", false)
     setSelectedProject(projectName)
+    // Keep the shell environment in step with the loaded project: the
+    // detail screen resolves its default environment during load.
+    setSelectedEnvironment(null)
+    setRequestedEnvironment(null)
     setProjectsDestination("workspace")
     setManagement("usage", "projects")
     if (isMobile) setOpenMobile(false)
   }
 
-  function selectProject(name: string) {
+  function selectProject(name: string, environment?: string | null) {
     requestedProject.current = null
+    setRequestedEnvironment(environment ?? null)
     setSelectedProject(name)
+    setSelectedEnvironment(environment ?? null)
     setProjectsDestination("workspace")
     setManagement(null)
     if (isMobile) setOpenMobile(false)
@@ -560,6 +808,116 @@ function UnlockedWorkspace({
     setProjectsDestination(destination)
     setManagement(null)
     if (isMobile) setOpenMobile(false)
+  }
+
+  function notifyProjectsChanged() {
+    void projectInventory.reload()
+    setProjectInventoryRevision((revision) => revision + 1)
+  }
+
+  // ProjectsScreen reports every environment it actually opens. A
+  // pending request is consumed as soon as the screen confirms an
+  // environment (the requested one, or the resolved default); after
+  // that the reported value is the source of truth, so a stale request
+  // can never resurrect a superseded environment.
+  function handleEnvironmentReported(name: string | null) {
+    setRequestedEnvironment((current) => (current !== null ? name : current))
+    setSelectedEnvironment(name)
+  }
+
+  // A requested environment that does not exist in the loaded project
+  // clears the pending request and the shell selection together.
+  function handleEnvironmentRequestCleared() {
+    setRequestedEnvironment(null)
+    setSelectedEnvironment(null)
+  }
+
+  function requestProjectDialog(request: ProjectsScreenDialogRequest) {
+    setProjectDialogSignal((current) => ({
+      request,
+      nonce: (current?.nonce ?? 0) + 1,
+    }))
+  }
+
+  async function handleProjectSidebarAction(action: ProjectSidebarAction) {
+    // Mutation dialogs stay owned by ProjectsScreen (one implementation per
+    // operation); the sidebar only signals, then the screen reloads the
+    // shared inventory on completion, which also invalidates env caches.
+    switch (action.kind) {
+      case "open-project":
+        selectProject(action.project.name)
+        return
+      case "open-environment":
+        selectProject(action.project.name, action.environment.name)
+        return
+      case "manage-environment":
+        selectProject(action.project.name, action.environment.name)
+        return
+      case "project-usage":
+        openUsage({ projectId: action.project.id })
+        return
+      case "environment-usage":
+        openUsage({ projectId: action.project.id, environmentId: action.environment.id })
+        return
+      case "agent-instructions":
+        selectProject(action.project.name, action.environment.name)
+        requestProjectDialog({
+          kind: "agent-instructions",
+          project: action.project,
+          environment: action.environment,
+        })
+        return
+      case "edit-project":
+        selectProject(action.project.name)
+        requestProjectDialog({ kind: "project", request: { kind: "edit", project: action.project } })
+        return
+      case "duplicate-project":
+        selectProject(action.project.name)
+        requestProjectDialog({ kind: "project", request: { kind: "duplicate", project: action.project } })
+        return
+      case "remove-project":
+        selectProject(action.project.name)
+        requestProjectDialog({ kind: "project", request: { kind: "remove", project: action.project } })
+        return
+      case "create-environment":
+        selectProject(action.project.name)
+        requestProjectDialog({
+          kind: "environment",
+          request: { kind: "create", project: action.project.name },
+        })
+        return
+      case "rename-environment":
+        selectProject(action.project.name, action.environment.name)
+        requestProjectDialog({
+          kind: "environment",
+          request: { kind: "rename", environment: action.environment, project: action.project.name },
+        })
+        return
+      case "clone-environment":
+        selectProject(action.project.name, action.environment.name)
+        requestProjectDialog({
+          kind: "environment",
+          request: { kind: "clone", environment: action.environment, project: action.project.name },
+        })
+        return
+      case "remove-environment":
+        selectProject(action.project.name, action.environment.name)
+        requestProjectDialog({
+          kind: "environment",
+          request: { kind: "remove", environment: action.environment, project: action.project.name },
+        })
+        return
+      case "set-default-environment":
+        try {
+          await projectsService.setDefaultEnvironment(action.project.name, action.environment.name)
+          notifyProjectsChanged()
+        } catch {
+          // The detail screen surfaces the authoritative error on retry;
+          // the sidebar never reports a change the engine did not confirm.
+          notifyProjectsChanged()
+        }
+        return
+    }
   }
 
 
@@ -574,10 +932,18 @@ function UnlockedWorkspace({
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
+  const [locking, setLocking] = useState(false)
+
+  // Locking is a real engine operation: the shell leaves immediately (no
+  // unlocked content lingers), and the button stays disabled until the
+  // engine confirms the session is dropped.
   async function lock() {
+    if (locking) return
+    setLocking(true)
     try {
       await credentialService.lock()
     } finally {
+      setLocking(false)
       onLocked()
     }
   }
@@ -587,10 +953,12 @@ function UnlockedWorkspace({
   // so the current session is explicitly locked (zeroizing key material) and
   // the user re-authenticates against the chosen vault.
   async function switchVault(vaultId?: string) {
-    if (!vaultId) return
+    if (!vaultId || locking) return
+    setLocking(true)
     try {
       await credentialService.lock()
     } finally {
+      setLocking(false)
       onVaultSwitch(vaultId)
     }
   }
@@ -663,7 +1031,12 @@ function UnlockedWorkspace({
               ordinary controls, visually distinct from navigation rows by
               their bordered surfaces rather than nested containers. */}
           <div className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
-            <VaultSelector vaults={vaults} activeVaultId={activeVaultId} onRequestSwitch={setPendingVault} />
+            <VaultSelector
+              vaults={vaults}
+              activeVaultId={activeVaultId}
+              vaultNames={vaultNames}
+              onRequestSwitch={setPendingVault}
+            />
           </div>
           <ModeSwitcher mode={mode} onRequestMode={selectMode} />
         </SidebarHeader>
@@ -676,6 +1049,21 @@ function UnlockedWorkspace({
                 section={credentialSection}
                 onSectionChange={selectCredentialSection}
                 onSelect={selectOrganization}
+                highlightFolderId={selectedCredentialSidebar?.folderId ?? null}
+                onCreateCredential={(folder) => {
+                  setCredentialSection("credentials")
+                  setCreateCredentialRequest((current) => ({
+                    folderId: folder.id,
+                    nonce: (current?.nonce ?? 0) + 1,
+                  }))
+                }}
+                onCreateNote={(folder) => {
+                  setCredentialSection("notes")
+                  setCreateNoteRequest((current) => ({
+                    folderId: folder.id,
+                    nonce: (current?.nonce ?? 0) + 1,
+                  }))
+                }}
                 onChanged={() => setOrganizationRevision((revision) => revision + 1)}
               />
             </div>
@@ -683,9 +1071,17 @@ function UnlockedWorkspace({
             <ProjectNavigation
               projects={projectInventory.projects}
               loading={projectInventory.loading}
+              error={projectInventory.error}
               destination={projectsDestination}
               selectedProject={selectedProject}
-              onSelectProject={selectProject}
+              selectedEnvironment={selectedEnvironment}
+              onSelectProject={(name) => selectProject(name)}
+              onSelectEnvironment={(projectName, environmentName) =>
+                selectProject(projectName, environmentName)
+              }
+              environmentsByProject={projectEnvironments.cache}
+              onLoadEnvironments={(projectId) => void projectEnvironments.load(projectId)}
+              onEnsureEnvironments={projectEnvironments.ensureAll}
               onOpenDashboard={() => openProjectsDestination("dashboard")}
               onOpenAllProjects={() => openProjectsDestination("inventory")}
               onCreate={() => {
@@ -693,23 +1089,38 @@ function UnlockedWorkspace({
                 setManagement(null)
                 setCreateProjectSignal((signal) => signal + 1)
               }}
+              onAction={(action) => void handleProjectSidebarAction(action)}
             />
           )}
-          <ManagementNavigation active={management} onSelect={selectManagement} />
         </SidebarContent>
         <SidebarFooter className="gap-1 border-t border-sidebar-border p-2 pt-2">
+          <ManagementNavigation active={management} onSelect={selectManagement} inline />
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton tooltip="Lock vault" onClick={() => void lock()}>
-                <Lock aria-hidden="true" />
-                <span className="group-data-[collapsible=icon]:sr-only">Lock vault</span>
-              </SidebarMenuButton>
+              <SidebarMenuButton
+                  tooltip="Lock vault"
+                  onClick={() => void lock()}
+                  disabled={locking}
+                  aria-busy={locking || undefined}
+                >
+                  <Lock aria-hidden="true" />
+                  <span className="group-data-[collapsible=icon]:sr-only">
+                    {locking ? "Locking…" : "Lock vault"}
+                  </span>
+                </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>
-        <SidebarRail />
+        <SidebarRail onPointerDown={sidebarRailProps?.onPointerDown} />
       </Sidebar>
       <SidebarInset className="min-h-0 bg-transparent">
+        {/* The one floating workspace surface, owned by the shell (never by
+            a page): gutter padding mirrors the sidebar's floating panel,
+            and this single rounded, ringed `bg-card` panel is the only
+            outer surface every screen renders inside. Pages add their own
+            internal inset only; they never paint a second outer panel. */}
+        <div className="flex min-h-0 flex-1 flex-col p-(--shell-gap) pr-(--shell-gutter)">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-(--shell-workspace-radius) bg-card ring-1 ring-border">
         {/* Compact location strip: one row, vertically centered, owns no
             vertical padding of its own. Each page's header sits directly
             below at the standard page inset. */}
@@ -739,6 +1150,7 @@ function UnlockedWorkspace({
             id="vault-workspace-panel"
             className="flex min-h-0 flex-1 flex-col"
           >
+            <AppErrorBoundary label="The workspace failed to load.">
             <Suspense fallback={<WorkspaceFallback />}>
               <ModeSwitchPanel
                 key={mode}
@@ -747,10 +1159,30 @@ function UnlockedWorkspace({
               >
                 {management === "usage" ? (
                   <UsageScreen
-                    key={usageProjectId ?? "all-usage"}
+                    key={`${usageProjectId ?? "all-projects"}:${usageEnvironmentId ?? "all-environments"}:${usageCredentialId ?? "all-credentials"}`}
                     service={projectsService}
+                    dashboardService={dashboardService}
+                    vaultId={activeVaultId}
+                    vaultLabel={vaultLabel}
+                    mode={mode}
                     initialProjectId={usageProjectId}
+                    initialEnvironmentId={usageEnvironmentId}
+                    initialCredentialId={usageCredentialId}
                     onOpenProject={openProjectFromUsage}
+                    onOpenProjects={() => {
+                      if (!selectMode("projects")) return
+                      openProjectsDestination("workspace")
+                    }}
+                    onOpenCredentials={() => {
+                      selectMode("credentials")
+                      setCredentialSection("credentials")
+                      setOrganizationSelection({ kind: "all" })
+                      setSelectedCredentialSidebar(null)
+                      if (usageCredentialId) {
+                        credentialSelection.current = usageCredentialId
+                      }
+                      setManagement(null)
+                    }}
                   />
                 ) : management === "security" ? (
                   <SecurityScreen service={securityService} />
@@ -765,15 +1197,16 @@ function UnlockedWorkspace({
                     <CredentialsDashboardScreen
                       service={dashboardService}
                       vaultId={activeVaultId}
-                      vaultLabel={activeVaultId ? `Vault ${shortId(activeVaultId)}` : undefined}
-                      onOpenCredential={(credentialId) => {
-                        credentialSelection.current = credentialId
-                        setCredentialSection("credentials")
-                        setManagement(null)
-                      }}
+                      vaultLabel={vaultLabel}
+                      onOpenCredential={openCredentialFromInsight}
+                      onOpenUsage={(seed) => openUsage({ credentialId: seed?.credentialId })}
                     />
                   ) : credentialSection === "notes" ? (
-                    <SecureNotesScreen service={noteService} />
+                    <SecureNotesScreen
+                      service={noteService}
+                      createRequest={createNoteRequest}
+                      onDirtyChange={setDirty}
+                    />
                   ) : (
                     <CredentialsScreen
                       service={credentialService}
@@ -782,10 +1215,26 @@ function UnlockedWorkspace({
                       organizationSelection={organizationSelection}
                       organizationRevision={organizationRevision}
                       usageReader={projectsService}
+                      createCredentialRequest={createCredentialRequest}
+                      onConsumeCreateCredentialRequest={() => setCreateCredentialRequest(null)}
                       restoreSelectionId={credentialSelection.current ?? undefined}
                       onSelectionChange={(id) => {
                         credentialSelection.current = id
                       }}
+                      onSelectedSummaryChange={(summary) => {
+                        setSelectedCredentialSidebar(
+                          summary
+                            ? { id: summary.id, folderId: summary.folderId ?? null, tagIds: summary.tagIds }
+                            : null,
+                        )
+                      }}
+                      onOpenFolder={(folder) => selectOrganization({ kind: "folder", folder })}
+                      onOpenTag={(tag) => selectOrganization({ kind: "tag", tag })}
+                      onClearOrganization={() => selectOrganization({ kind: "all" })}
+                      onOrganizationChanged={() =>
+                        setOrganizationRevision((revision) => revision + 1)
+                      }
+                      vaultLabel={vaultLabel}
                       onDirtyChange={setDirty}
                     />
                   )
@@ -793,10 +1242,12 @@ function UnlockedWorkspace({
                   <ProjectsDashboardScreen
                     service={dashboardService}
                     vaultId={activeVaultId}
-                    vaultLabel={activeVaultId ? `Vault ${shortId(activeVaultId)}` : undefined}
+                    vaultLabel={vaultLabel}
                     projects={projectInventory.projects}
                     onOpenExecution={setSelectedExecutionId}
                     onOpenProject={selectProject}
+                    onOpenUsage={(seed) => openUsage({ projectId: seed?.projectId })}
+                    onOpenInventory={() => openProjectsDestination("inventory")}
                   />
                 ) : projectsDestination === "inventory" ? (
                   <ProjectsInventory
@@ -813,22 +1264,32 @@ function UnlockedWorkspace({
                   <ProjectsScreen
                     service={projectsService}
                     credentialService={credentialService}
+                    organizationService={organizationService}
                     projects={projectInventory.projects}
                     projectsLoading={projectInventory.loading}
-                    onProjectsChanged={() => void projectInventory.reload()}
+                    onProjectsChanged={notifyProjectsChanged}
                     selectedProject={selectedProject}
                     onSelectProject={selectProject}
+                    selectedEnvironment={requestedEnvironment ?? selectedEnvironment}
+                    onSelectEnvironment={handleEnvironmentReported}
+                    onEnvironmentRequestCleared={handleEnvironmentRequestCleared}
                     createProjectSignal={createProjectSignal}
+                    dialogRequestSignal={projectDialogSignal}
+                    onConsumeDialogRequest={() => setProjectDialogSignal(null)}
                     onDirtyChange={setDirty}
                     onOpenUsage={(projectId) => {
                       setUsageProjectId(projectId)
                       setManagement("usage")
                       if (isMobile) setOpenMobile(false)
                     }}
+                    onOpenCredential={openCredentialFromVariable}
                   />
                 )}
               </ModeSwitchPanel>
             </Suspense>
+            </AppErrorBoundary>
+          </div>
+        </div>
           </div>
         </div>
       </SidebarInset>
@@ -857,6 +1318,7 @@ function UnlockedWorkspace({
           if (open) return
           cancelSwitch()
           setPendingProject(null)
+          setPendingCredentialId(null)
         }}
       >
         <AlertDialogContent>
@@ -881,6 +1343,10 @@ function UnlockedWorkspace({
                   if (pendingProject.usage) setManagement("usage", "projects")
                 }
                 setPendingProject(null)
+                if (pendingCredentialId) {
+                  openCredentialFromInsight(pendingCredentialId)
+                }
+                setPendingCredentialId(null)
               }}
             >
               Discard and switch
@@ -895,9 +1361,9 @@ function UnlockedWorkspace({
             <AlertDialogTitle>Switch vault?</AlertDialogTitle>
             <AlertDialogDescription>
               Credential operations are scoped to the vault selected at unlock. Switching to vault{" "}
-              <code className="font-mono text-xs" title={pendingVault ?? undefined}>
-                {pendingVault ? shortId(pendingVault) : ""}
-              </code> locks the current session; you will
+              <strong title={pendingVault ?? undefined}>
+                {pendingVault ? (vaultNames[pendingVault] ?? "Vault") : ""}
+              </strong> locks the current session; you will
               need the master passphrase again. Unsaved edits are discarded.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -926,6 +1392,10 @@ function App() {
       <div className="flex min-h-0 flex-1 flex-col">
         <AppContent />
       </div>
+      {/* One toast viewport for the whole application. Toasts are the only
+          success channel: screens ask through `toast(...)` after the engine
+          confirms a mutation, never before. */}
+      <Toaster />
     </div>
   )
 }

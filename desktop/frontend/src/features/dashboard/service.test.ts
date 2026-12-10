@@ -77,6 +77,84 @@ describe("typed dashboard transport", () => {
     })
   })
 
+  it("fails closed when new credentials fields are malformed", async () => {
+    const badCoverage = {
+      ...credentialsDashboard,
+      coverage: { ...credentialsDashboard.coverage, retainedEvents: -1 },
+    }
+    await expect(serviceReturning(badCoverage).service.credentialsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const badSource = {
+      ...credentialsDashboard,
+      sources: credentialsDashboard.sources.map((row, index) =>
+        index === 0 ? { ...row, denied: -1 } : row,
+      ),
+    }
+    await expect(serviceReturning(badSource).service.credentialsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const badLifecycle = {
+      ...credentialsDashboard,
+      lifecycle: { ...credentialsDashboard.lifecycle, includeDeletedHistory: "yes" },
+    }
+    await expect(serviceReturning(badLifecycle).service.credentialsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const missingExpiry = { ...credentialsDashboard, expiry: undefined }
+    await expect(serviceReturning(missingExpiry).service.credentialsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const missingRotation = { ...credentialsDashboard, rotation: undefined }
+    await expect(serviceReturning(missingRotation).service.credentialsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const badHealthDistribution = {
+      ...credentialsDashboard,
+      healthDistribution: [{ id: "expired", label: "Expired", count: -2 }],
+    }
+    await expect(serviceReturning(badHealthDistribution).service.credentialsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+  })
+
+  it("fails closed when new projects fields are malformed", async () => {
+    const badOutcome = {
+      ...projectsDashboard,
+      outcomeSeries: {
+        buckets: projectsDashboard.outcomeSeries.buckets.map((bucket) => ({
+          ...bucket,
+          completed: -1,
+        })),
+      },
+    }
+    await expect(serviceReturning(badOutcome).service.projectsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const badConfig = {
+      ...projectsDashboard,
+      configurations: projectsDashboard.configurations.map((row) => ({
+        ...row,
+        unresolvedReferences: -1,
+      })),
+    }
+    await expect(serviceReturning(badConfig).service.projectsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const missingDependencies = { ...projectsDashboard, dependencies: undefined }
+    await expect(serviceReturning(missingDependencies).service.projectsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const missingPolicyDenials = { ...projectsDashboard, policyDenials: undefined }
+    await expect(serviceReturning(missingPolicyDenials).service.projectsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+    const missingFailureClasses = { ...projectsDashboard, failureClasses: undefined }
+    await expect(serviceReturning(missingFailureClasses).service.projectsDashboard()).rejects.toMatchObject({
+      code: "MALFORMED_RESPONSE",
+    })
+  })
+
   it("reports backend unavailability without inventing data", async () => {
     const service = createTauriDashboardService({
       invokeFn: vi.fn() as never,

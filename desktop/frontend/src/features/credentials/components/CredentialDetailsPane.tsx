@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ArrowDown, ArrowUp, Copy, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, ChevronDown, Copy, FolderInput, MoreHorizontal, Pencil, Plus, Tag as TagIcon, Trash2 } from "lucide-react"
 
 import { DetailItem, DetailList } from "@/components/layout/section"
 import { formatTimestamp } from "@/lib/format"
@@ -39,8 +39,12 @@ import {
 } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { FolderDetails, TagDetails } from "@/features/organization/contracts"
+import { TagBadge } from "@/features/organization/components/TagBadge"
+import { CredentialBreadcrumb } from "./CredentialBreadcrumbs"
 import { AttachedNotes, createTauriNoteService } from "@/features/notes"
 import type {
   CredentialDetails,
@@ -52,7 +56,11 @@ import type { CredentialUsageReader } from "../usage"
 import { CredentialUsageSection } from "./CredentialUsageSection"
 import { SensitiveValue } from "./SensitiveValue"
 import type { CredentialActionKind, CredentialActionTarget } from "./CredentialActionDialog"
-import { CustomFieldBuilder, createCustomFieldDraft, type CustomFieldDraft } from "./CustomFieldBuilder"
+import {
+  CredentialFieldRepeater,
+  createCredentialFieldDraft,
+  type CredentialFieldDraft,
+} from "./CredentialFieldRepeater"
 
 /**
  * Label editing for inline fields. Fields stored from a legacy template
@@ -247,7 +255,6 @@ export function CredentialField({
               .join(" · ")}
           </span>
         </div>
-        <p className="mt-0.5 font-mono text-xs text-muted-foreground">key: {field.key}</p>
         {field.description ? (
           <p className="mt-0.5 text-xs text-muted-foreground">{field.description}</p>
         ) : null}
@@ -343,8 +350,8 @@ export function CredentialField({
   )
 }
 
-function emptyCustomFieldDraft(): CustomFieldDraft {
-  return createCustomFieldDraft()
+function emptyFieldDraft(): CredentialFieldDraft {
+  return createCredentialFieldDraft({ fieldType: "secret", sensitive: true })
 }
 
 function AddCustomFieldDialog({
@@ -357,12 +364,12 @@ function AddCustomFieldDialog({
   onChanged: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const [fields, setFields] = useState<CustomFieldDraft[]>([])
+  const [fields, setFields] = useState<CredentialFieldDraft[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   function openDialog() {
-    setFields([emptyCustomFieldDraft()])
+    setFields([emptyFieldDraft()])
     setError(null)
     setOpen(true)
   }
@@ -374,34 +381,45 @@ function AddCustomFieldDialog({
   }
 
   async function submit() {
-    const field = fields[0]
-    if (!field || field.key.trim().length === 0) {
-      setError("A lowercase field key is required.")
+    if (fields.length === 0) {
+      setError("Add at least one field.")
       return
     }
     setBusy(true)
     setError(null)
     try {
-      await service.fieldAdd({
-        reference: { id: credential.id },
-        vaultId: credential.vaultId,
-        expectedRevision: credential.revision,
-        field: {
-          key: field.key,
-          label: field.label || field.key,
-          ...(field.description ? { description: field.description } : {}),
-          fieldType: field.fieldType,
-          required: field.required,
-          repeatable: field.repeatable,
-          sensitive: field.sensitive,
-          validation: field.validation,
-          ...(field.value ? { value: field.value } : {}),
-        },
-      })
+      // Each add is its own engine transaction; thread the revision forward
+      // via read-back so a multi-field add never uses a stale precondition.
+      let revision = credential.revision
+      for (const field of fields) {
+        const added = await service.fieldAdd({
+          reference: { id: credential.id },
+          vaultId: credential.vaultId,
+          expectedRevision: revision,
+          field: {
+            label: (field.label || FIELD_TYPE_LABELS[field.fieldType]).trim(),
+            ...(field.description ? { description: field.description } : {}),
+            fieldType: field.fieldType,
+            required: field.required,
+            repeatable: field.repeatable,
+            ...(field.sensitive !== undefined ? { sensitive: field.sensitive } : {}),
+            validation: field.validation,
+            ...(field.value ? { value: field.value } : {}),
+          },
+        })
+        revision = added.credentialRevision
+        const refreshed = await service.get({
+          reference: { id: credential.id },
+          vaultId: credential.vaultId,
+        })
+        revision = refreshed.revision
+      }
       closeDialog()
       onChanged()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Custom field creation failed.")
+      setError(
+        cause instanceof Error ? cause.message : "Custom field creation failed.",
+      )
     } finally {
       setBusy(false)
     }
@@ -424,17 +442,18 @@ function AddCustomFieldDialog({
       >
         <DialogContent size="xl" className="dialog-frame">
           <DialogHeader>
-            <DialogTitle>Add custom field</DialogTitle>
+            <DialogTitle>Add fields</DialogTitle>
             <DialogDescription>
-              Add one field definition and optionally its initial value. Rust validation remains authoritative.
+              Add one or more fields and optionally their initial values. The
+              service assigns stable internal identities; Rust validation
+              remains authoritative.
             </DialogDescription>
           </DialogHeader>
           <div className="dialog-scroll">
           <div className="grid gap-3">
-          <CustomFieldBuilder
+          <CredentialFieldRepeater
             fields={fields}
-            existingKeys={credential.fields.map((field) => field.key)}
-            allowMultiple={false}
+            heading="New fields"
             onChange={setFields}
           />
           {error ? (
@@ -461,9 +480,13 @@ function AddCustomFieldDialog({
 export function CredentialActions({
   credential,
   onAction,
+  onMove,
+  onManageTags,
 }: {
   credential: CredentialDetails
   onAction: (kind: CredentialActionKind, target: CredentialActionTarget) => void
+  onMove?: () => void
+  onManageTags?: () => void
 }) {
   // Every item opens the same screen-level dialog as the row context menu,
   // so the two entry points can never diverge.
@@ -490,7 +513,18 @@ export function CredentialActions({
         >
           <MoreHorizontal className="size-4" aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuContent align="end" className="w-56">
+          {onMove ? (
+            <DropdownMenuItem onClick={onMove}>
+              <FolderInput className="size-4" /> Move to folder…
+            </DropdownMenuItem>
+          ) : null}
+          {onManageTags ? (
+            <DropdownMenuItem onClick={onManageTags}>
+              <TagIcon className="size-4" /> Manage tags…
+            </DropdownMenuItem>
+          ) : null}
+          {onMove || onManageTags ? <DropdownMenuSeparator /> : null}
           <DropdownMenuItem onClick={() => onAction("duplicate", credential)}>
             <Copy className="size-4" /> Duplicate
           </DropdownMenuItem>
@@ -512,17 +546,35 @@ export function CredentialDetailsPane({
   loading,
   service,
   usageReader,
+  folders = [],
+  tags = [],
+  vaultLabel,
   onChanged,
   onEdit,
   onCredentialAction,
+  onMove,
+  onManageTags,
+  onSelectTag,
+  onOpenFolder,
 }: {
   credential: CredentialDetails | null
   loading: boolean
   service: CredentialService
   usageReader?: CredentialUsageReader
+  /** All folders (for breadcrumb derivation); empty when unavailable. */
+  folders?: FolderDetails[]
+  /** Managed tag definitions keyed by id for colored chips. */
+  tags?: TagDetails[]
+  vaultLabel?: string
   onChanged: () => void
   onEdit: () => void
   onCredentialAction: (kind: CredentialActionKind, target: CredentialActionTarget) => void
+  onMove?: () => void
+  onManageTags?: () => void
+  /** Clicking a tag chip filters the workspace to that tag's collection. */
+  onSelectTag?: (tag: TagDetails) => void
+  /** Clicking a breadcrumb folder segment navigates the location there. */
+  onOpenFolder?: (folder: FolderDetails | null) => void
 }) {
   const noteService = useMemo(() => createTauriNoteService(), [])
   const [reorderBusy, setReorderBusy] = useState(false)
@@ -579,6 +631,11 @@ export function CredentialDetailsPane({
     }
   }
 
+  const tagsById = new Map(tags.map((tag) => [tag.id, tag]))
+  const tagByNormalized = new Map(
+    tags.map((tag) => [tag.normalizedName, tag]),
+  )
+
   return (
     <div className="grid w-full gap-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -586,6 +643,13 @@ export function CredentialDetailsPane({
           <h2 className="break-words text-panel-title leading-6 font-semibold">
             {credential.name}
           </h2>
+          <CredentialBreadcrumb
+            vaultLabel={vaultLabel}
+            folders={folders}
+            folderId={credential.folderId ?? null}
+            credentialName={credential.name}
+            onOpenFolder={(folder) => onOpenFolder?.(folder)}
+          />
           {credential.description ? (
             <p className="mt-1 text-sm leading-5 text-muted-foreground">
               {credential.description}
@@ -595,12 +659,39 @@ export function CredentialDetailsPane({
             Updated <span className="font-technical">{formatTimestamp(credential.updatedAt)}</span>
           </p>
           {credential.tags.length > 0 ? (
-            <div className="mt-2 flex flex-wrap gap-1">
-              {credential.tags.map((tag) => (
-                <Badge key={tag} variant="outline">
-                  {tag}
-                </Badge>
-              ))}
+            <div className="mt-2 flex flex-wrap gap-1" aria-label="Tags on this credential">
+              {credential.tags.map((tagName) => {
+                const managed =
+                  tagsById.get(tagName) ??
+                  tagByNormalized.get(tagName.normalize("NFKC").trim().toLowerCase())
+                if (!managed) {
+                  return (
+                    <Badge key={tagName} variant="outline">
+                      {tagName}
+                    </Badge>
+                  )
+                }
+                const chip = (
+                  <TagBadge tag={managed}>
+                    <span className="max-w-48 truncate" title={managed.name}>
+                      {managed.name}
+                    </span>
+                  </TagBadge>
+                )
+                if (!onSelectTag) return <span key={tagName}>{chip}</span>
+                return (
+                  <button
+                    key={tagName}
+                    type="button"
+                    onClick={() => onSelectTag(managed)}
+                    aria-label={`Filter by tag ${managed.name}`}
+                    title={`Filter by tag ${managed.name}`}
+                    className="rounded-full transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  >
+                    {chip}
+                  </button>
+                )
+              })}
             </div>
           ) : null}
         </div>
@@ -611,6 +702,8 @@ export function CredentialDetailsPane({
           <CredentialActions
             credential={credential}
             onAction={onCredentialAction}
+            onMove={onMove}
+            onManageTags={onManageTags}
           />
         </div>
       </div>
@@ -666,17 +759,36 @@ export function CredentialDetailsPane({
         <TabsContent value="usage">
           <CredentialUsageSection credentialId={credential.id} reader={usageReader} />
         </TabsContent>
-        <TabsContent value="details">
+        <TabsContent value="details" className="grid gap-3">
           <DetailList columns={3} className="border-t pt-4 text-xs">
-            <DetailItem mono label="Revision" value={String(credential.revision)} />
-            <DetailItem mono label="Created" value={formatTimestamp(credential.createdAt)} />
-            <DetailItem mono label="Updated" value={formatTimestamp(credential.updatedAt)} />
-            <DetailItem mono label="Expires" value={credential.expiresAt ? formatTimestamp(credential.expiresAt) : "never"} />
-            <DetailItem mono label="Rotation interval" value={credential.rotationIntervalDays ? `${credential.rotationIntervalDays} days` : "not set"} />
-            <DetailItem mono label="Last rotated" value={credential.lastRotatedAt ? formatTimestamp(credential.lastRotatedAt) : "never"} />
-            <DetailItem mono label="Last verified" value={credential.lastVerifiedAt ? formatTimestamp(credential.lastVerifiedAt) : "never"} />
+            <DetailItem label="Template" value={credential.templateId} />
+            <DetailItem label="Folder" value={credential.folderId ? (folders.find((folder) => folder.id === credential.folderId)?.path ?? "Vault folder") : "Vault root"} />
+            <DetailItem label="Tags" value={credential.tags.length > 0 ? credential.tags.join(", ") : "none"} />
+            <DetailItem label="Created" value={formatTimestamp(credential.createdAt)} />
+            <DetailItem label="Updated" value={formatTimestamp(credential.updatedAt)} />
+            <DetailItem label="Expires" value={credential.expiresAt ? formatTimestamp(credential.expiresAt) : "never"} />
+            <DetailItem label="Rotation interval" value={credential.rotationIntervalDays ? `${credential.rotationIntervalDays} days` : "not set"} />
+            <DetailItem label="Last rotated" value={credential.lastRotatedAt ? formatTimestamp(credential.lastRotatedAt) : "never"} />
+            <DetailItem label="Last verified" value={credential.lastVerifiedAt ? formatTimestamp(credential.lastVerifiedAt) : "never"} />
             <DetailItem label="Production sensitive" value={credential.productionSensitive ? "yes" : "no"} />
+            <DetailItem label="Favorite" value={credential.favorite ? "yes" : "no"} />
           </DetailList>
+          <Collapsible>
+            <CollapsibleTrigger variant="inline">
+              Advanced <ChevronDown className="size-3.5" aria-hidden="true" />
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <DetailList columns={3} className="border-t pt-3 text-xs">
+                <DetailItem mono label="Credential ID" value={credential.id} />
+                <DetailItem mono label="Revision" value={String(credential.revision)} />
+                <DetailItem mono label="Field keys" value={orderedFields.map((field) => field.key).join(", ") || "none"} />
+              </DetailList>
+            </CollapsibleContent>
+          </Collapsible>
+          <p className="text-xs text-muted-foreground">
+            Recorded activity for this credential is under the Usage tab; version
+            snapshots are preserved in the encrypted vault history.
+          </p>
         </TabsContent>
       </Tabs>
     </div>

@@ -42,6 +42,10 @@ describe("typed projects service transport", () => {
     expect(invokeFn).toHaveBeenCalledWith("execution_run", { request: { project: "Demo", environments: ["dev", "prod"], executable: "/bin/echo", arguments: ["two words", "--flag=value"], confirmed: true } })
   })
 
+  it("rejects variable rows with an unknown source kind", async () => {
+    await expect(serviceReturning({ environment: environmentRow, variables: [{ ...variableRow, sourceKind: "inline" }] }).getEnvironment("Demo", "dev")).rejects.toMatchObject({ code: "MALFORMED_RESPONSE" })
+  })
+
   it("rejects variable responses that disclose direct values", async () => {
     await expect(serviceReturning({ environment: environmentRow, variables: [{ ...variableRow, value: "secret-canary" }] }).getEnvironment("Demo", "dev")).rejects.toMatchObject({ code: "MALFORMED_RESPONSE" })
   })
@@ -103,6 +107,53 @@ describe("typed projects service transport", () => {
   it("validates removal receipts", async () => {
     await expect(serviceReturning({ removed: true, projectId: projectRow.id, vaultRevision: 4 }).removeProject("Demo")).resolves.toMatchObject({ removed: true })
     await expect(serviceReturning({ removed: false, vaultRevision: 4 }).removeProject("Demo")).rejects.toMatchObject({ code: "MALFORMED_RESPONSE" })
+  })
+
+  it("parses an engine execution preview including tuple source kinds", async () => {
+    const invokeFn = vi.fn(async () => ({
+      vaultId: projectRow.vaultId, projectId: projectRow.id, projectName: "Demo",
+      environmentIds: [environmentRow.id], environmentNames: ["dev"], environmentRevisions: [1],
+      executable: "/bin/echo", resolvedExecutable: "/bin/echo", arguments: ["hello"],
+      workingDirectory: "/work/demo", workingDirectorySource: "project",
+      authorizedVariableCount: 2, deliveredVariableCount: 0, overriddenVariableCount: 1,
+      conflictStrategy: "lastWins", runConfigurationId: "runconfig_1", runConfigurationName: "Dev",
+      sourceKinds: [["direct", 1], ["credentialReference", 1]],
+      sensitiveVariableCount: 1, credentialReferenceCount: 1,
+    }))
+    const service = createTauriProjectsService({ invokeFn: invokeFn as never, isTauriFn: () => true })
+    await expect(service.previewRun({ project: "Demo", environments: ["dev"], executable: "/bin/echo", arguments: ["hello"], confirmed: false, workingDirectory: "/work/demo", runConfigurationId: "runconfig_1", conflictStrategy: "lastWins" })).resolves.toMatchObject({
+      workingDirectorySource: "project", overriddenVariableCount: 1, conflictStrategy: "lastWins",
+      sourceKinds: [{ sourceKind: "direct", count: 1 }, { sourceKind: "credentialReference", count: 1 }],
+    })
+    expect(invokeFn).toHaveBeenCalledWith("execution_preview", { request: { project: "Demo", environments: ["dev"], executable: "/bin/echo", arguments: ["hello"], confirmed: false, workingDirectory: "/work/demo", runConfigurationId: "runconfig_1", conflictStrategy: "lastWins" } })
+  })
+
+  it("rejects previews with an unknown working-directory source tier", async () => {
+    const service = serviceReturning({ workingDirectorySource: "process", conflictStrategy: "reject" })
+    await expect(service.previewRun({ project: "Demo", environments: ["dev"], executable: "x", arguments: [], confirmed: false })).rejects.toMatchObject({ code: "MALFORMED_RESPONSE" })
+  })
+
+  it("serializes run-configuration create and clear-flag updates strictly", async () => {
+    const invokeFn = vi.fn(async () => ({ projectId: projectRow.id, runConfigurationId: "runconfig_1", runConfigurationRevision: 2, vaultRevision: 11 }))
+    const service = createTauriProjectsService({ invokeFn: invokeFn as never, isTauriFn: () => true })
+    await expect(service.createRunConfiguration("Demo", { name: "Dev", executable: "/bin/echo", arguments: ["hi"], workingDirectory: "apps/web", environments: ["dev"], timeoutMs: 1000, conflictStrategy: "lastWins", isDefault: true })).resolves.toMatchObject({ runConfigurationRevision: 2 })
+    expect(invokeFn).toHaveBeenLastCalledWith("run_configuration_create", { request: { project: "Demo", name: "Dev", description: null, executable: "/bin/echo", arguments: ["hi"], workingDirectory: "apps/web", environments: ["dev"], timeoutMs: 1000, conflictStrategy: "lastWins", isDefault: true } })
+    await service.updateRunConfiguration("Demo", "runconfig_1", { revision: 2, clearWorkingDirectory: true, workingDirectory: "ignored", clearTimeoutMs: true, timeoutMs: 5, clearConflictStrategy: true, conflictStrategy: "reject" })
+    expect(invokeFn).toHaveBeenLastCalledWith("run_configuration_update", { request: { project: "Demo", runConfiguration: "runconfig_1", revision: 2, clearWorkingDirectory: true, clearTimeoutMs: true, clearConflictStrategy: true } })
+  })
+
+  it("parses project roots and the native picker purpose", async () => {
+    const invokeFn = vi.fn(async (command: string) => command === "project_pick_directory" ? { path: "/work/demo" } : { projectId: projectRow.id, path: "/work/demo" })
+    const service = createTauriProjectsService({ invokeFn: invokeFn as never, isTauriFn: () => true })
+    await expect(service.setProjectRoot("Demo", "/work/demo")).resolves.toEqual({ projectId: projectRow.id, path: "/work/demo" })
+    await expect(service.pickProjectDirectory("/work")).resolves.toBe("/work/demo")
+    expect(invokeFn).toHaveBeenLastCalledWith("project_pick_directory", { request: { purpose: "project-root-directory", defaultPath: "/work" } })
+  })
+
+  it("rejects execution rows with an unknown conflict strategy", async () => {
+    const invokeFn = vi.fn(async () => ({ items: [{ ...projectRow, id: "exec_1", projectName: "Demo", environmentNames: ["dev"], executable: "x", status: "completed", requestedAt: projectRow.createdAt, conflictStrategy: "merge" }] }))
+    const service = createTauriProjectsService({ invokeFn: invokeFn as never, isTauriFn: () => true })
+    await expect(service.listExecutions()).rejects.toMatchObject({ code: "MALFORMED_RESPONSE" })
   })
 
   it("fails closed outside Tauri without invoking commands", async () => {

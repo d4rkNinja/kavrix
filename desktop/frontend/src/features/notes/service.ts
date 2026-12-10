@@ -1,7 +1,7 @@
 import { invoke as tauriInvoke, isTauri as detectTauri } from "@tauri-apps/api/core"
 
 import { CredentialServiceError } from "@/features/credentials/service"
-import { NOTE_OPERATIONS, type NoteMetadata, type NoteMutationReceipt, type NoteService } from "./contracts"
+import { NOTE_OPERATIONS, type NoteHistoryEntry, type NoteMetadata, type NoteMutationReceipt, type NoteService } from "./contracts"
 
 type RecordValue = Record<string, unknown>
 
@@ -71,6 +71,28 @@ function parseList(value: unknown, operation: string): NoteMetadata[] {
   if (!Array.isArray(root.items) || root.items.length > 10_000) throw malformed(operation)
   return root.items.map((item) => parseNote(item, operation))
 }
+function parseHistoryEntry(value: unknown, operation: string): NoteHistoryEntry {
+  const item = record(value, operation)
+  // History metadata is secret-free by construction; any content key means
+  // the response is not the contract the engine promises.
+  if ("content" in item || "note" in item || "item" in item) throw malformed(operation)
+  return {
+    versionId: text(item.versionId, operation, 128),
+    sourceRevision: count(item.sourceRevision, operation),
+    createdAt: text(item.createdAt, operation, 64),
+    changeCategory: text(item.changeCategory, operation, 64),
+    changeSummary: text(item.changeSummary, operation, 512),
+    changedFields: stringArray(item.changedFields, operation),
+    restoredFromVersion: optionalText(item.restoredFromVersion, operation, 128) ?? null,
+    sensitivity: text(item.sensitivity, operation, 32),
+    archivedAt: optionalText(item.archivedAt, operation, 64) ?? null,
+  }
+}
+function parseHistoryList(value: unknown, operation: string): NoteHistoryEntry[] {
+  const root = record(value, operation)
+  if (!Array.isArray(root.items) || root.items.length > 500) throw malformed(operation)
+  return root.items.map((item) => parseHistoryEntry(item, operation))
+}
 
 export interface NoteServiceDependencies {
   invokeFn?: typeof tauriInvoke
@@ -93,6 +115,7 @@ export function createTauriNoteService(dependencies: NoteServiceDependencies = {
   return {
     isBackendAvailable: () => isTauriFn(),
     list: (request = {}) => invoke(NOTE_OPERATIONS.list, request, parseList),
+    listArchived: (request = {}) => invoke(NOTE_OPERATIONS.listArchived, request, parseList),
     listForCredential: (credential, vaultId) => invoke(NOTE_OPERATIONS.listForCredential, { credential, vaultId }, parseList),
     create: (input) => invoke(NOTE_OPERATIONS.create, input, parseReceipt),
     update: (input) => invoke(NOTE_OPERATIONS.update, input, parseReceipt),
@@ -110,5 +133,13 @@ export function createTauriNoteService(dependencies: NoteServiceDependencies = {
     pin: (input) => invoke(NOTE_OPERATIONS.pin, pinRequest(input, true), parseReceipt),
     unpin: (input) => invoke(NOTE_OPERATIONS.unpin, pinRequest(input, false), parseReceipt),
     remove: (input) => invoke(NOTE_OPERATIONS.remove, input, parseReceipt),
+    duplicate: (input) => invoke(NOTE_OPERATIONS.duplicate, input, parseReceipt),
+    historyList: (input) => invoke(NOTE_OPERATIONS.historyList, input, parseHistoryList),
+    historyReveal: async (input) => {
+      const value = await invoke(NOTE_OPERATIONS.historyReveal, input, (response, operation) => record(response, operation))
+      return text(value.content, NOTE_OPERATIONS.historyReveal, 1_048_576)
+    },
+    historyRestore: (input) => invoke(NOTE_OPERATIONS.historyRestore, input, parseReceipt),
+    restoreArchived: (input) => invoke(NOTE_OPERATIONS.restoreArchived, input, parseReceipt),
   }
 }

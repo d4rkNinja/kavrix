@@ -5,6 +5,7 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/
 import type { CategoryCount } from "../contracts"
 import { EmptyAnalytics } from "./EmptyAnalytics"
 import { SEMANTIC_COLORS, chartConfig } from "./chart-config"
+import { chartSeriesKey } from "./TimeSeriesChart"
 
 /**
  * Donut for one small categorical breakdown with an explicit legend.
@@ -52,7 +53,7 @@ export function DonutChart({
   const total = slices.reduce((sum, row) => sum + row.count, 0)
   const config = chartConfig(
     slices.map((row) => ({
-      id: row.id,
+      id: chartSeriesKey(row.id),
       label: row.label,
       color: colors[row.id] ?? SEMANTIC_COLORS.muted,
     })),
@@ -76,7 +77,7 @@ export function DonutChart({
               stroke="var(--background)"
             >
               {slices.map((row) => (
-                <Cell key={row.id} fill={`var(--color-${row.id})`} />
+                <Cell key={row.id} fill={`var(--color-${chartSeriesKey(row.id)})`} />
               ))}
             </Pie>
           </PieChart>

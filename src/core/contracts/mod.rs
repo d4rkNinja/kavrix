@@ -3,11 +3,71 @@
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::core::context::AppContext;
 use crate::core::errors::AppError;
 use crate::core::types::{ArgumentPresence, CommandPath};
+
+/// Machine-local project-root storage failure. Messages are operator-safe
+/// statics; the category maps to the interface error vocabulary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ProjectRootStoreError {
+    #[error("project root mappings file is malformed or from a newer version")]
+    Malformed,
+    #[error("project root mappings file is unsafe")]
+    Unsafe,
+    #[error("project root must be an existing absolute directory")]
+    NotDirectory,
+    #[error("project root identifiers are invalid")]
+    InvalidIdentifiers,
+    #[error("project root mappings could not be read or written")]
+    Unavailable,
+}
+
+impl ProjectRootStoreError {
+    /// IPC-style category for interface mapping.
+    #[must_use]
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::Malformed | Self::Unsafe | Self::Unavailable => "internal",
+            Self::NotDirectory | Self::InvalidIdentifiers => "validation",
+        }
+    }
+}
+
+/// Machine-local absolute project roots, keyed by
+/// `(profileId, vaultId, projectId)`. Vaults store only portable relative
+/// segments; the mapping itself never enters the vault and holds no
+/// secrets. Implemented by infrastructure adapters over protected storage;
+/// consumed through this contract so interface adapters never depend on
+/// concrete infrastructure types.
+pub trait ProjectRootStore: Send + Sync {
+    /// Returns the mapped root for one triple, or `None` when unmapped.
+    fn project_root(&self, profile_id: &str, vault_id: &str, project_id: &str) -> Option<PathBuf>;
+    /// Records the absolute root for one project on this machine.
+    ///
+    /// # Errors
+    /// Returns a category-tagged store error on invalid input or failure.
+    fn set_project_root(
+        &self,
+        profile_id: &str,
+        vault_id: &str,
+        project_id: &str,
+        root: &Path,
+    ) -> Result<(), ProjectRootStoreError>;
+    /// Removes the local root mapping for one project, if present.
+    ///
+    /// # Errors
+    /// Returns a category-tagged store error on invalid input or failure.
+    fn clear_project_root(
+        &self,
+        profile_id: &str,
+        vault_id: &str,
+        project_id: &str,
+    ) -> Result<(), ProjectRootStoreError>;
+}
 
 /// Feature service families used by the composition root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -250,6 +310,9 @@ pub struct ServiceRegistry {
     security_service: Option<Arc<dyn Any + Send + Sync>>,
     project_service: Option<Arc<dyn Any + Send + Sync>>,
     environment_service: Option<Arc<dyn Any + Send + Sync>>,
+    run_configuration_service: Option<Arc<dyn Any + Send + Sync>>,
+    project_roots: Option<Arc<dyn Any + Send + Sync>>,
+    project_root_store_slot: Option<Arc<dyn ProjectRootStore>>,
     usage_service: Option<Arc<dyn Any + Send + Sync>>,
     execution_service: Option<Arc<dyn Any + Send + Sync>>,
     migration_service: Option<Arc<dyn Any + Send + Sync>>,
@@ -282,6 +345,9 @@ impl ServiceRegistry {
             security_service: None,
             project_service: None,
             environment_service: None,
+            run_configuration_service: None,
+            project_roots: None,
+            project_root_store_slot: None,
             usage_service: None,
             execution_service: None,
             migration_service: None,
@@ -617,6 +683,66 @@ impl ServiceRegistry {
             .clone()
             .and_then(|service| service.downcast::<T>().ok())
             .ok_or_else(|| AppError::internal("The environment service is not composed."))
+    }
+
+    /// Injects the typed run-configuration service.
+    #[must_use]
+    pub fn with_run_configuration_service<T>(mut self, service: Arc<T>) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        self.run_configuration_service = Some(service);
+        self
+    }
+
+    /// Returns the typed run-configuration service.
+    ///
+    /// # Errors
+    /// Returns an internal error when the exact service type was not composed.
+    pub fn run_configuration_service<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.run_configuration_service
+            .clone()
+            .and_then(|service| service.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The run configuration service is not composed."))
+    }
+
+    /// Injects the machine-local project-roots resolver.
+    #[must_use]
+    pub fn with_project_roots<T>(mut self, roots: Arc<T>) -> Self
+    where
+        T: ProjectRootStore + Send + Sync + 'static,
+    {
+        self.project_root_store_slot = Some(roots.clone() as Arc<dyn ProjectRootStore>);
+        self.project_roots = Some(roots);
+        self
+    }
+
+    /// Returns the machine-local project-roots resolver.
+    ///
+    /// # Errors
+    /// Returns an internal error when the resolver was not composed.
+    pub fn project_roots<T>(&self) -> Result<Arc<T>, AppError>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.project_roots
+            .clone()
+            .and_then(|roots| roots.downcast::<T>().ok())
+            .ok_or_else(|| AppError::internal("The project roots resolver is not composed."))
+    }
+
+    /// Returns the machine-local project-root store as a trait object for
+    /// interface adapters that must not name concrete infrastructure types.
+    ///
+    /// # Errors
+    /// Returns an internal error when no store was composed.
+    pub fn project_root_store(&self) -> Result<Arc<dyn ProjectRootStore>, AppError> {
+        self.project_root_store_slot
+            .clone()
+            .ok_or_else(|| AppError::internal("The project roots resolver is not composed."))
     }
 
     /// Injects the typed usage service.

@@ -120,9 +120,9 @@ Rejects self-merge. Rewires every credential and note association from source to
 
 Requires `expected_revision`. When the tag is still in use (any credential or note association, including tombstoned/archived records) `confirmed: true` is required. Associations are stripped transactionally; credentials and notes themselves are never deleted by tag removal.
 
-## Receipt semantics note (implementation inconsistency)
+## Receipt semantics note
 
-`TagMutationReceipt.tag_revision` is populated only for create/update (`tag_update` reports the post-update revision). The assign, unassign, merge, and remove paths currently hardcode `tag_revision: 0` even though merge internally increments the target definition's revision — the authoritative revision is still enforced inside the transaction, but the receipt does not report it. Interfaces must therefore not rely on `tag_revision` from those operations; re-read with `tag_show` when a current revision is needed. This is recorded as an implementation defect/ambiguity for orchestrator triage, not documented as intentional behavior.
+`TagMutationReceipt.tag_revision` reports the affected tag's revision after the operation: create reports `0`, update reports the post-update revision, merge reports the target's new revision, and remove reports the tag's final pre-delete revision. Assign/unassign report the first tag's id/revision only, and their `affectedCredentials` counts changed associations on the one credential — not a credential count — so interfaces derive usage from a re-read (`tag_list`/`tag_get`) rather than trusting those receipts. Interfaces must still re-read a tag's revision immediately before update/merge/remove (merge's `expectedRevision` is the source's); stale revisions fail closed as `conflict`.
 
 ## Interface mapping summary
 

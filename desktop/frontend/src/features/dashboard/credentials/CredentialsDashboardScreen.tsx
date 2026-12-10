@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react"
-import { TriangleAlert } from "lucide-react"
+import { useMemo, useState, type CSSProperties } from "react"
+import { Settings2, TriangleAlert } from "lucide-react"
 
 import { PageBody } from "@/components/layout/page"
 import { MetricSummary } from "@/components/layout/metric-summary"
@@ -22,22 +22,35 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { HealthMatrix, SegmentedActivityChart, type HealthCell } from "@/components/matrix/matrix"
 import type { DashboardRequest, SeriesBucket } from "../contracts"
 import type { DashboardService } from "../service"
 import {
   ActivityHeatmap,
+  CREDENTIALS_LAYOUT_KEY,
+  CREDENTIAL_HEALTH_GROUPS,
   CategoryBreakdown,
   ChartFrame,
+  ChartInfo,
   CredentialActivityTable,
+  CredentialHealthFindings,
+  DashboardCoverage,
+  DashboardCustomizeDialog,
   DashboardHeader,
   DashboardRangeFilter,
+  DistributionRowsChart,
   EmptyAnalytics,
   OPERATION_COLORS,
+  SEMANTIC_COLORS,
+  TimeSeriesChart,
   formatCount,
   formatTimestamp,
+  percentChange,
   useAnalyticsResource,
+  useDashboardLayout,
   useDashboardRange,
+  type DashboardWidgetDef,
 } from "../shared"
 
 const ACTIVITY_METRICS = [
@@ -80,6 +93,44 @@ function healthRank(kind: string): number {
   return index === -1 ? HEALTH_ORDER.length : index
 }
 
+const CREDENTIAL_WIDGETS: DashboardWidgetDef[] = [
+  { widgetId: "access-activity", title: "Access activity", description: "Injections over time", telemetryHint: "Recorded execution references per bucket" },
+  { widgetId: "operation-distribution", title: "Operation distribution", description: "Recorded operation mix", telemetryHint: "Credential operations from retained events and executions" },
+  { widgetId: "health-attention", title: "Health and attention", description: "Grouped findings", telemetryHint: "Credential metadata findings, never secret values" },
+  { widgetId: "most-accessed", title: "Most-accessed credentials", description: "Ranked usage", telemetryHint: "Top credentials by recorded references" },
+  { widgetId: "sources", title: "Access sources", description: "Where activity came from", telemetryHint: "Recorded request source; unattributed is separate" },
+  { widgetId: "field-types", title: "Field types", description: "Fields by type", telemetryHint: "Field instances across active credentials" },
+  { widgetId: "folders", title: "Folders", description: "Credentials by folder", telemetryHint: "Active credentials, including unfiled" },
+  { widgetId: "tags", title: "Tags", description: "Associations by tag", telemetryHint: "Tag associations on active credentials" },
+  { widgetId: "expiry", title: "Expiry", description: "When credentials expire", telemetryHint: "Active credentials by expiry bucket" },
+  { widgetId: "rotation", title: "Rotation readiness", description: "Rotation intervals", telemetryHint: "Interval-based; never implies auto-rotation" },
+  { widgetId: "lifecycle", title: "Lifecycle", description: "Created, updated, deleted", telemetryHint: "Updates are snapshot-bounded" },
+  { widgetId: "calendar", title: "Activity calendar", description: "Daily activity", telemetryHint: "Recorded activity per UTC day" },
+  { widgetId: "recent", title: "Recent activity", description: "Latest operations", telemetryHint: "Newest recorded operations in this period" },
+]
+
+const DEFAULT_WIDGET_ORDER = CREDENTIAL_WIDGETS.map((widget) => widget.widgetId)
+
+function deltaHint(current: number, previous: number | undefined): string | undefined {
+  const change = percentChange(current, previous ?? null)
+  if (change == null) return undefined
+  if (change === 0) return "same as previous period"
+  return `${change > 0 ? "+" : ""}${change}% vs previous period`
+}
+
+function distributionById(
+  groups: Array<{
+    id: string
+    label: string
+    unit: string
+    truncated: boolean
+    rows: Array<{ id: string; label: string; count: number; total: number; truncated: boolean }>
+  }>,
+  id: string,
+) {
+  return groups.find((group) => group.id === id)
+}
+
 /** Maps a real engine finding to a matrix cell; unknown kinds stay warnings. */
 function findingCell(kind: string): HealthCell {
   if (kind === "expired" || kind === "missing-required-field") return "bad"
@@ -99,20 +150,30 @@ export function CredentialsDashboardScreen({
   vaultId,
   vaultLabel,
   onOpenCredential,
+  onOpenUsage,
 }: {
   service: DashboardService
   vaultId?: string
   vaultLabel?: string
   onOpenCredential?: (credentialId: string) => void
+  /** Deep link into the Usage investigation surface, optionally seeded. */
+  onOpenUsage?: (seed?: { credentialId?: string }) => void
 }) {
-  const range = useDashboardRange("7d")
+  const { layout, update: updateLayout, reset: resetLayout } = useDashboardLayout(
+    CREDENTIALS_LAYOUT_KEY,
+    DEFAULT_WIDGET_ORDER,
+  )
+  const range = useDashboardRange(layout.defaultRange)
   const [metric, setMetric] = useState<ActivityMetric>("all")
+  const [customizeOpen, setCustomizeOpen] = useState(false)
+  const [hiddenSeries, setHiddenSeries] = useState<ReadonlySet<string>>(new Set())
   const request = range.request
   const resource = useAnalyticsResource(
     request ? () => service.credentialsDashboard({ ...request, vaultId }) : null,
     [service, vaultId, request?.since, request?.until, request?.bucket],
   )
   const dashboard = resource.data
+  const visibleWidgets = new Set(layout.order.filter((id) => !layout.hidden.includes(id)))
 
   const points = useMemo(
     () =>
@@ -170,7 +231,461 @@ export function CredentialsDashboardScreen({
   const requestLabel = (value: DashboardRequest | undefined) =>
     value ? `${value.since?.slice(0, 10)} to ${value.until?.slice(0, 10)}` : "Select a valid period"
 
+  const previous = dashboard?.series.previous
+  const expiryRows = dashboard
+    ? [
+        { id: "expired", label: "Expired", count: dashboard.expiry.expired, total: dashboard.expiry.total, truncated: false },
+        { id: "within7Days", label: "Within 7 days", count: dashboard.expiry.within7Days, total: dashboard.expiry.total, truncated: false },
+        { id: "within30Days", label: "Within 30 days", count: dashboard.expiry.within30Days, total: dashboard.expiry.total, truncated: false },
+        { id: "within90Days", label: "Within 90 days", count: dashboard.expiry.within90Days, total: dashboard.expiry.total, truncated: false },
+        { id: "later", label: "Later", count: dashboard.expiry.later, total: dashboard.expiry.total, truncated: false },
+        { id: "noExpiry", label: "No expiry", count: dashboard.expiry.noExpiry, total: dashboard.expiry.total, truncated: false },
+      ].filter((row) => row.count > 0)
+    : []
+  const rotationRows = dashboard
+    ? [
+        { id: "overdue", label: "Overdue", count: dashboard.rotation.overdue, total: dashboard.rotation.total, truncated: false },
+        { id: "dueSoon", label: "Due soon", count: dashboard.rotation.dueSoon, total: dashboard.rotation.total, truncated: false },
+        { id: "current", label: "Current", count: dashboard.rotation.current, total: dashboard.rotation.total, truncated: false },
+        { id: "noInterval", label: "No interval", count: dashboard.rotation.noInterval, total: dashboard.rotation.total, truncated: false },
+      ].filter((row) => row.count > 0)
+    : []
+  const sourceRows = dashboard
+    ? dashboard.sources.map((source) => ({
+        id: source.id,
+        label: source.label,
+        count: source.executions,
+        total: dashboard.series.totals.executions,
+        truncated: false,
+      }))
+    : []
+  const fieldTypes = dashboard ? distributionById(dashboard.distributions, "field-types") : undefined
+  const folders = dashboard ? distributionById(dashboard.distributions, "folders") : undefined
+  const tags = dashboard ? distributionById(dashboard.distributions, "tags") : undefined
+  const hasLifecycle = (dashboard?.lifecycle.buckets.some((bucket) => bucket.created + bucket.updated + bucket.deleted > 0) ?? false)
+  const stackedPoints = useMemo(
+    () =>
+      dashboard?.series.buckets.map((bucket) => ({
+        start: bucket.start,
+        label: bucket.label,
+        injections: bucket.references,
+        reveals: bucket.reveals,
+        copies: bucket.copies,
+        denied: bucket.denied,
+      })) ?? [],
+    [dashboard],
+  )
+  const stackedSeries = [
+    { id: "injections", label: "Injections", color: SEMANTIC_COLORS.recorded },
+    { id: "reveals", label: "Reveals", color: SEMANTIC_COLORS.secondary },
+    { id: "copies", label: "Copies", color: SEMANTIC_COLORS.tertiary },
+    { id: "denied", label: "Denied", color: SEMANTIC_COLORS.denied },
+  ]
+  const hasStackedTrend = stackedPoints.some(
+    (point) => point.injections + point.reveals + point.copies + point.denied > 0,
+  ) && stackedPoints.filter((point) => point.injections + point.reveals + point.copies + point.denied > 0).length >= 2
+
+  function toggleSeries(id: string) {
+    setHiddenSeries((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const renderWidget = (widgetId: string) => {
+    if (!dashboard) return null
+    switch (widgetId) {
+      case "access-activity":
+        return (
+          <ChartFrame
+            key={widgetId}
+            className={showOperationDistribution ? "lg:col-span-2" : "lg:col-span-3"}
+            title="Access activity"
+            description={`${metricLabel} per ${dashboard.range.bucket} bucket. ${formatCount(metricTotal)} recorded in this period. Switch to stacked view for injections, reveals, copies, and denials together.`}
+            actions={
+              <>
+                <ChartInfo
+                  label="Access activity"
+                  content="Scope: selected period. Units are recorded operations per bucket. Injections count credential references delivered to managed executions; reveals and copies count authenticated disclosure events recorded from now on (earlier periods have no such events and read zero). Denied counts recorded denied executions only; authorization denials before a run starts are not persisted today."
+                />
+                <Select value={metric} onValueChange={(value) => setMetric(value as ActivityMetric)}>
+                  <SelectTrigger size="sm" className="w-36" aria-label="Activity metric">
+                    <SelectValue>
+                      {ACTIVITY_METRICS.find((entry) => entry.id === metric)?.label}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ACTIVITY_METRICS.map((entry) => (
+                      <SelectItem key={entry.id} value={entry.id}>
+                        {entry.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </>
+            }
+            footer={
+              hasMetricTrend && metricPeak
+                ? `Peak ${formatCount(metricPeak.value)} at ${formatTimestamp(metricPeak.start)}.`
+                : undefined
+            }
+          >
+            {hasMetricTrend ? (
+              metric === "all" && hasStackedTrend ? (
+                <div className="grid gap-2">
+                  <TimeSeriesChart
+                    points={stackedPoints}
+                    series={stackedSeries}
+                    kind="bar"
+                    stacked
+                    hiddenSeries={hiddenSeries}
+                    height={220}
+                    xKey="start"
+                    ariaLabel="Stacked credential access activity per bucket: injections, reveals, copies, denied"
+                  />
+                  <ul className="flex flex-wrap gap-x-4 gap-y-1">
+                    {stackedSeries.map((entry) => {
+                      const hidden = hiddenSeries.has(entry.id)
+                      return (
+                        <li key={entry.id}>
+                          <button
+                            type="button"
+                            aria-pressed={!hidden}
+                            className="flex items-center gap-1.5 text-xs text-muted-foreground transition-opacity hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none data-[hidden=true]:opacity-50"
+                            data-hidden={hidden}
+                            onClick={() => toggleSeries(entry.id)}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="size-2.5 rounded-xs bg-(--series-color)"
+                              style={{ "--series-color": entry.color } as CSSProperties}
+                            />
+                            {entry.label}
+                            {hidden ? " (hidden)" : ""}
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              ) : (
+                <SegmentedActivityChart
+                  points={points}
+                  rows={8}
+                  label={metricLabel}
+                  emptyLabel={`No ${metricLabel.toLowerCase()} recorded in this period.`}
+                />
+              )
+            ) : (
+              <EmptyAnalytics
+                title={metricTotal > 0 ? "Not enough activity for a trend" : "No activity recorded"}
+                description={
+                  metricTotal > 0
+                    ? "The selected metric appears in only one bucket. Recent activity below carries the exact record instead of repeating it as a chart."
+                    : metric === "reveals" || metric === "copies"
+                      ? "No reveal or copy events were recorded in this period. Disclosure recording starts with this version, so earlier activity does not appear here."
+                      : `No ${metricLabel.toLowerCase()} recorded in this period.`
+                }
+              />
+            )}
+          </ChartFrame>
+        )
+      case "operation-distribution":
+        return showOperationDistribution ? (
+          <ChartFrame
+            key={widgetId}
+            title="Operation distribution"
+            description="Recorded credential operations in this period. Counts use different bases (references, events, executions) and are not shares of one total."
+          >
+            <CategoryBreakdown
+              rows={dashboard.distribution}
+              colors={OPERATION_COLORS}
+              ariaLabel="Credential operation distribution"
+              emptyDescription="No credential operation was recorded."
+            />
+          </ChartFrame>
+        ) : null
+      case "health-attention":
+        return (
+          <ChartFrame
+            key={widgetId}
+            className="lg:col-span-2"
+            title="Health and attention"
+            description="Grouped by what needs action, what to review, and what is only informational. Secret values are never read into this list, and no risk score is synthesized."
+            footer={
+              health.length === 0
+                ? "No metadata finding was raised for the active credentials."
+                : `${health.length} finding(s) across ${new Set(health.map((entry) => entry.credentialId)).size} credential(s).`
+            }
+          >
+            {health.length === 0 ? (
+              <EmptyAnalytics
+                title="Nothing needs attention"
+                description="No expiry, rotation, required-field, or reference finding was raised."
+              />
+            ) : (
+              <div className="grid gap-3">
+                {healthMatrix ? (
+                  <HealthMatrix cells={healthMatrix.cells} columns={16} label={healthMatrix.label} />
+                ) : null}
+                {dashboard.healthDistribution.length > 0 ? (
+                  <ul className="flex flex-wrap gap-1.5">
+                    {dashboard.healthDistribution.map((row) => (
+                      <li key={row.id}>
+                        <Badge variant="outline" className="capitalize">
+                          {row.label} {row.count}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <CredentialHealthFindings
+                  findings={health}
+                  groups={CREDENTIAL_HEALTH_GROUPS}
+                  onOpen={onOpenCredential}
+                />
+                {healthKinds.length > 0 ? null : null}
+              </div>
+            )}
+          </ChartFrame>
+        )
+      case "most-accessed":
+        return (
+          <ChartFrame
+            key={widgetId}
+            title="Most-accessed credentials"
+            description="Ranked by recorded execution references in this period. Names only; no values are shown."
+            actions={
+              onOpenUsage ? (
+                <Button type="button" variant="ghost" size="sm" onClick={() => onOpenUsage()}>
+                  Open in Usage
+                </Button>
+              ) : undefined
+            }
+          >
+            {dashboard.ranking.length === 0 ? (
+              <EmptyAnalytics
+                title="No referenced credentials"
+                description="No recorded execution referenced a credential in this period."
+              />
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Credential</TableHead>
+                    <TableHead className="text-right">Refs</TableHead>
+                    <TableHead className="text-right">Projects</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {dashboard.ranking.map((row) => (
+                    <TableRow key={row.credentialId}>
+                      <TableCell className="max-w-40 min-w-0 whitespace-normal text-xs">
+                        {onOpenCredential ? (
+                          <button
+                            type="button"
+                            className="-ml-1 block max-w-full cursor-pointer truncate rounded-sm px-1 text-left underline-offset-3 transition-colors hover:bg-hover hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
+                            onClick={() => onOpenCredential(row.credentialId)}
+                          >
+                            {row.name}
+                          </button>
+                        ) : (
+                          <span className="block truncate">{row.name}</span>
+                        )}
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {row.lastRecordedAt ? formatTimestamp(row.lastRecordedAt) : "Not recorded"}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">{row.references}</TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">{row.projects}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </ChartFrame>
+        )
+      case "sources":
+        return (
+          <ChartFrame
+            key={widgetId}
+            title="Access sources"
+            description="Recorded request source for credential-bearing executions in this period. Work with no recorded source stays in Unattributed."
+          >
+            {sourceRows.length === 0 || dashboard.series.totals.executions === 0 ? (
+              <EmptyAnalytics
+                title="No recorded sources"
+                description="No managed execution was recorded in this period, so no source can be attributed."
+              />
+            ) : (
+              <DistributionRowsChart
+                rows={sourceRows}
+                unit="executions"
+                total={dashboard.series.totals.executions}
+                ariaLabel="Executions by recorded source"
+              />
+            )}
+          </ChartFrame>
+        )
+      case "field-types":
+        return fieldTypes ? (
+          <ChartFrame
+            key={widgetId}
+            title="Field types"
+            description="Field instances across active credentials. One credential can contribute several fields."
+          >
+            <DistributionRowsChart
+              rows={fieldTypes.rows}
+              unit={fieldTypes.unit}
+              total={fieldTypes.rows[0]?.total ?? 0}
+              truncated={fieldTypes.truncated}
+              ariaLabel="Credential fields by type"
+            />
+          </ChartFrame>
+        ) : null
+      case "folders":
+        return folders ? (
+          <ChartFrame
+            key={widgetId}
+            title="Folders"
+            description="Active credentials by folder, including unfiled. Folder membership is organization only."
+          >
+            <DistributionRowsChart
+              rows={folders.rows}
+              unit={folders.unit}
+              total={folders.rows[0]?.total ?? 0}
+              truncated={folders.truncated}
+              ariaLabel="Active credentials by folder"
+            />
+          </ChartFrame>
+        ) : null
+      case "tags":
+        return tags ? (
+          <ChartFrame
+            key={widgetId}
+            title="Tags"
+            description="Tag associations on active credentials. A credential can carry several tags."
+          >
+            <DistributionRowsChart
+              rows={tags.rows}
+              unit={tags.unit}
+              total={tags.rows[0]?.total ?? 0}
+              truncated={tags.truncated}
+              ariaLabel="Tag associations"
+            />
+          </ChartFrame>
+        ) : null
+      case "expiry":
+        return (
+          <ChartFrame
+            key={widgetId}
+            title="Expiry"
+            description="Active credentials by expiry. This is inventory state, not period activity."
+          >
+            {expiryRows.length === 0 ? (
+              <EmptyAnalytics title="No active credentials" description="Expiry buckets appear once credentials exist." />
+            ) : (
+              <DistributionRowsChart
+                rows={expiryRows}
+                unit="credentials"
+                total={dashboard.expiry.total}
+                ariaLabel="Active credentials by expiry bucket"
+              />
+            )}
+          </ChartFrame>
+        )
+      case "rotation":
+        return (
+          <ChartFrame
+            key={widgetId}
+            title="Rotation readiness"
+            description={
+              dashboard.rotation.intervalBased
+                ? "Interval-based readiness from recorded rotation dates. Kavrix does not rotate secrets automatically."
+                : "No recorded rotation dates yet, so readiness is measured from credential creation. Kavrix does not rotate secrets automatically."
+            }
+          >
+            {rotationRows.length === 0 ? (
+              <EmptyAnalytics title="No active credentials" description="Rotation buckets appear once credentials exist." />
+            ) : (
+              <DistributionRowsChart
+                rows={rotationRows}
+                unit="credentials"
+                total={dashboard.rotation.total}
+                ariaLabel="Rotation readiness"
+              />
+            )}
+          </ChartFrame>
+        )
+      case "lifecycle":
+        return (
+          <ChartFrame
+            key={widgetId}
+            title="Lifecycle"
+            description="Created, updated, and deleted credentials per bucket. Updates come from retained history snapshots and are bounded; creates and deletes cover all retained items."
+          >
+            {hasLifecycle ? (
+              <TimeSeriesChart
+                points={dashboard.lifecycle.buckets.map((bucket) => ({
+                  start: bucket.start,
+                  label: bucket.label,
+                  created: bucket.created,
+                  updated: bucket.updated,
+                  deleted: bucket.deleted,
+                }))}
+                series={[
+                  { id: "created", label: "Created", color: SEMANTIC_COLORS.recorded },
+                  { id: "updated", label: "Updated", color: SEMANTIC_COLORS.secondary },
+                  { id: "deleted", label: "Deleted", color: SEMANTIC_COLORS.denied },
+                ]}
+                kind="bar"
+                stacked
+                height={200}
+                xKey="start"
+                ariaLabel="Credential lifecycle per bucket"
+              />
+            ) : (
+              <EmptyAnalytics title="No lifecycle events in this period" description="No credential was created, updated, or deleted inside the selected period." />
+            )}
+          </ChartFrame>
+        )
+      case "calendar":
+        return (
+          <ChartFrame
+            key={widgetId}
+            title="Activity calendar"
+            description="Recorded credential activity per UTC day in this period."
+          >
+            <ActivityHeatmap heatmap={dashboard.heatmap} range={dashboard.range} />
+          </ChartFrame>
+        )
+      case "recent":
+        return (
+          <ChartFrame
+            key={widgetId}
+            className="lg:col-span-2"
+            title="Recent activity"
+            description="Latest recorded credential operations and executions in this period, newest first."
+            actions={
+              onOpenUsage ? (
+                <Button type="button" variant="ghost" size="sm" onClick={() => onOpenUsage()}>
+                  Open in Usage
+                </Button>
+              ) : undefined
+            }
+          >
+            <CredentialActivityTable rows={dashboard.recent} />
+          </ChartFrame>
+        )
+      default:
+        return null
+    }
+  }
+
   return (
+    <TooltipProvider>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto">
       <DashboardHeader
         title="Credentials dashboard"
@@ -186,8 +701,28 @@ export function CredentialsDashboardScreen({
           custom={range.custom}
           onCustomChange={range.setCustom}
         />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setCustomizeOpen(true)}
+          aria-label="Customize dashboard"
+        >
+          <Settings2 className="size-3.5" aria-hidden="true" />
+          Customize
+        </Button>
         <p className="text-xs text-muted-foreground">{requestLabel(request)}</p>
       </DashboardHeader>
+
+      <DashboardCustomizeDialog
+        open={customizeOpen}
+        onOpenChange={setCustomizeOpen}
+        widgets={CREDENTIAL_WIDGETS}
+        layout={layout}
+        onChange={updateLayout}
+        onReset={resetLayout}
+        title="Customize credentials dashboard"
+      />
 
       <PageBody className="gap-3">
         {resource.error ? (
@@ -220,32 +755,57 @@ export function CredentialsDashboardScreen({
           <>
             <MetricSummary
               metrics={[
-                { id: "total", label: "Credentials", value: formatCount(dashboard.overview.totalCredentials) },
+                {
+                  id: "total",
+                  label: "Credentials",
+                  value: formatCount(dashboard.overview.totalCredentials),
+                  hint: "active inventory",
+                },
                 {
                   id: "accessed",
                   label: "Accessed",
                   value: formatCount(dashboard.overview.credentialsReferenced),
-                  hint: "in period",
+                  hint: "distinct credentials touched in period",
                 },
                 {
                   id: "references",
-                  label: "References",
+                  label: "Recorded injections",
                   value: formatCount(dashboard.overview.recordedReferences),
-                  hint: "recorded injections",
+                  hint: deltaHint(dashboard.series.totals.references, previous?.references) ?? "credential references delivered",
                 },
                 {
                   id: "denied",
-                  label: "Denied",
-                  value: formatCount(dashboard.overview.deniedExecutions),
-                  hint: "executions",
-                  tone: dashboard.overview.deniedExecutions > 0 ? "attention" : "default",
+                  label: "Denied attempts",
+                  value: formatCount(dashboard.overview.recordedDeniedAttempts),
+                  hint: "recorded denied executions",
+                  tone: dashboard.overview.recordedDeniedAttempts > 0 ? "attention" : "default",
+                },
+                {
+                  id: "expiring",
+                  label: "Expiring",
+                  value: formatCount(dashboard.overview.expiringSoon),
+                  hint: "expired or within 30 days",
+                  tone: dashboard.overview.expiringSoon > 0 ? "attention" : "default",
                 },
                 {
                   id: "attention",
-                  label: "Attention",
+                  label: "Requiring attention",
                   value: formatCount(dashboard.overview.attention),
-                  hint: "unresolved findings",
+                  hint: "credentials with findings",
                   tone: dashboard.overview.attention > 0 ? "attention" : "default",
+                },
+                {
+                  id: "rotation",
+                  label: "Rotation overdue",
+                  value: formatCount(dashboard.overview.rotationOverdue),
+                  hint: dashboard.rotation.intervalBased ? "past recorded interval" : "past interval from creation",
+                  tone: dashboard.overview.rotationOverdue > 0 ? "attention" : "default",
+                },
+                {
+                  id: "unused",
+                  label: "No recorded usage",
+                  value: formatCount(dashboard.overview.noRecordedUsage),
+                  hint: "in retained executions",
                 },
                 {
                   id: "project",
@@ -253,207 +813,27 @@ export function CredentialsDashboardScreen({
                   value: formatCount(dashboard.overview.projectReferenced),
                   hint: "environment sources",
                 },
+                {
+                  id: "notes",
+                  label: "Secure notes",
+                  value: formatCount(dashboard.overview.totalSecureNotes),
+                  hint: "active notes",
+                },
               ]}
+              columns={6}
             />
 
             <div className="grid min-w-0 gap-3 lg:grid-cols-3">
-              <ChartFrame
-                className={showOperationDistribution ? "lg:col-span-2" : "lg:col-span-3"}
-                title="Access activity"
-                description={`${metricLabel} per ${dashboard.range.bucket} bucket. ${formatCount(metricTotal)} recorded in this period.`}
-                actions={
-                  <Select value={metric} onValueChange={(value) => setMetric(value as ActivityMetric)}>
-                    <SelectTrigger size="sm" className="w-36" aria-label="Activity metric">
-                      <SelectValue>
-                        {ACTIVITY_METRICS.find((entry) => entry.id === metric)?.label}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {ACTIVITY_METRICS.map((entry) => (
-                        <SelectItem key={entry.id} value={entry.id}>
-                          {entry.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                }
-                footer={
-                  hasMetricTrend && metricPeak
-                    ? `Peak ${formatCount(metricPeak.value)} at ${formatTimestamp(metricPeak.start)}.`
-                    : undefined
-                }
-              >
-                {hasMetricTrend ? (
-                  <SegmentedActivityChart
-                    points={points}
-                    rows={8}
-                    label={metricLabel}
-                    emptyLabel={`No ${metricLabel.toLowerCase()} recorded in this period.`}
-                  />
-                ) : (
-                  <EmptyAnalytics
-                    title={metricTotal > 0 ? "Not enough activity for a trend" : "No activity recorded"}
-                    description={
-                      metricTotal > 0
-                        ? "The selected metric appears in only one bucket. Recent activity below carries the exact record instead of repeating it as a chart."
-                        : `No ${metricLabel.toLowerCase()} recorded in this period.`
-                    }
-                  />
-                )}
-              </ChartFrame>
-
-              {showOperationDistribution ? (
-                <ChartFrame
-                  title="Operation distribution"
-                  description="Recorded credential operations in this period."
-                >
-                  <CategoryBreakdown
-                    rows={dashboard.distribution}
-                    colors={OPERATION_COLORS}
-                    ariaLabel="Credential operation distribution"
-                    emptyDescription="No credential operation was recorded."
-                  />
-                </ChartFrame>
-              ) : null}
+              {layout.order
+                .filter((widgetId) => visibleWidgets.has(widgetId))
+                .map((widgetId) => renderWidget(widgetId))}
             </div>
 
-            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
-              <ChartFrame
-                className="lg:col-span-2"
-                title="Health and attention"
-                description="Findings compare expiry, rotation, required fields, and recorded references. Secret values are never read into this list."
-                footer={
-                  health.length === 0
-                    ? "No metadata finding was raised for the active credentials."
-                    : `${health.length} finding(s) across ${new Set(health.map((entry) => entry.credentialId)).size} credential(s).`
-                }
-              >
-                {health.length === 0 ? (
-                  <EmptyAnalytics
-                    title="Nothing needs attention"
-                    description="No expiry, rotation, required-field, or reference finding was raised."
-                  />
-                ) : (
-                  <div className="grid gap-3">
-                    {healthMatrix ? (
-                      <HealthMatrix
-                        cells={healthMatrix.cells}
-                        columns={16}
-                        label={healthMatrix.label}
-                      />
-                    ) : null}
-                    <ul className="flex flex-wrap gap-1.5">
-                      {healthKinds.map(([kind, count]) => (
-                        <li key={kind}>
-                          <Badge variant="outline" className="capitalize">
-                            {kind.replaceAll("-", " ")} {count}
-                          </Badge>
-                        </li>
-                      ))}
-                    </ul>
-                    <ul className="grid max-h-64 gap-1 overflow-x-clip overflow-y-auto pr-1">
-                      {health.slice(0, 50).map((finding, index) => (
-                        <li
-                          key={`${finding.credentialId}-${finding.kind}-${index}`}
-                          className="flex min-w-0 items-baseline justify-between gap-3 border-b py-1 text-xs last:border-0"
-                        >
-                          <span className="min-w-0 flex-1">
-                            <span className="font-medium">{finding.name}</span>{" "}
-                            <span className="text-muted-foreground">{finding.detail}</span>
-                          </span>
-                          <span className="shrink-0 text-muted-foreground capitalize">
-                            {finding.kind.replaceAll("-", " ")}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                    {health.length > 50 ? (
-                      <p className="text-xs text-muted-foreground">
-                        Showing the first 50 of {health.length} findings.
-                      </p>
-                    ) : null}
-                  </div>
-                )}
-              </ChartFrame>
-
-              <ChartFrame
-                title="Most-accessed credentials"
-                description="Ranked by recorded execution references."
-              >
-                {dashboard.ranking.length === 0 ? (
-                  <EmptyAnalytics
-                    title="No referenced credentials"
-                    description="No recorded execution referenced a credential in this period."
-                  />
-                ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Credential</TableHead>
-                        <TableHead className="text-right">Refs</TableHead>
-                        <TableHead className="text-right">Projects</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {dashboard.ranking.map((row) => (
-                        <TableRow key={row.credentialId}>
-                          <TableCell className="max-w-40 min-w-0 whitespace-normal text-xs">
-                            {onOpenCredential ? (
-                              <button
-                                type="button"
-                                className="-ml-1 block max-w-full cursor-pointer truncate rounded-sm px-1 text-left underline-offset-3 transition-colors hover:bg-hover hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
-                                onClick={() => onOpenCredential(row.credentialId)}
-                              >
-                                {row.name}
-                              </button>
-                            ) : (
-                              <span className="block truncate">{row.name}</span>
-                            )}
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {row.lastRecordedAt ? formatTimestamp(row.lastRecordedAt) : "Not recorded"}
-                            </span>
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-xs tabular-nums">
-                            {row.references}
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-xs tabular-nums">
-                            {row.projects}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                )}
-              </ChartFrame>
-            </div>
-
-            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
-              <ChartFrame
-                title="Activity calendar"
-                description="Recorded credential activity per day."
-              >
-                <ActivityHeatmap heatmap={dashboard.heatmap} range={dashboard.range} />
-              </ChartFrame>
-
-              <ChartFrame
-                className="lg:col-span-2"
-                title="Recent activity"
-                description="Latest recorded credential operations and executions, newest first."
-              >
-                <CredentialActivityTable rows={dashboard.recent} />
-              </ChartFrame>
-            </div>
-
-            <p className="text-xs text-muted-foreground">
-              Retained {formatCount(dashboard.retention.retainedEvents)} of{" "}
-              {formatCount(dashboard.retention.maxEvents)} usage events and{" "}
-              {formatCount(dashboard.retention.retainedExecutions)} of{" "}
-              {formatCount(dashboard.retention.maxExecutions)} executions. Older records are compacted
-              by the vault, so long periods may undercount.
-            </p>
+            <DashboardCoverage coverage={dashboard.coverage} />
           </>
         )}
       </PageBody>
     </div>
+    </TooltipProvider>
   )
 }

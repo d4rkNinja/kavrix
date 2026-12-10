@@ -79,16 +79,24 @@ pub(crate) struct UsageListPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UsageExecutionSummary {
     pub id: String,
+    pub correlation_id: String,
     pub project_id: String,
     pub project_name: String,
     pub environment_names: Vec<String>,
     pub executable: String,
     pub status: String,
     pub requested_at: String,
+    pub started_at: Option<String>,
     pub completed_at: Option<String>,
     pub duration_ms: Option<u64>,
     pub exit_code: Option<i32>,
     pub failure_classification: Option<String>,
+    pub profile_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub request_source: String,
+    pub run_configuration_id: Option<String>,
+    pub conflict_strategy: Option<String>,
+    pub overridden_variable_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,16 +135,24 @@ pub(crate) struct UsageService {
 fn execution_summary(record: &ExecutionRecord) -> UsageExecutionSummary {
     UsageExecutionSummary {
         id: record.id.clone(),
+        correlation_id: record.correlation_id.clone(),
         project_id: record.project_id.clone(),
         project_name: record.project_name.clone(),
         environment_names: record.environment_names.clone(),
         executable: record.executable.clone(),
         status: record.status.clone(),
         requested_at: record.requested_at.clone(),
+        started_at: record.started_at.clone(),
         completed_at: record.completed_at.clone(),
         duration_ms: record.duration_ms,
         exit_code: record.exit_code,
         failure_classification: record.failure_classification.clone(),
+        profile_id: record.profile_id.clone(),
+        agent_id: record.agent_id.clone(),
+        request_source: record.request_source.clone(),
+        run_configuration_id: record.run_configuration_id.clone(),
+        conflict_strategy: record.conflict_strategy.clone(),
+        overridden_variable_count: record.overridden_variable_count,
     }
 }
 
@@ -383,6 +399,40 @@ impl UsageService {
         })
     }
 
+    /// Appends one already-redacted disclosure event for a successful
+    /// authorized reveal or clipboard copy. Recording happens inside the
+    /// shared credential/note services (not adapters), so Tauri, CLI, and TUI
+    /// all record identically, and only after authorization succeeded. The
+    /// event carries stable identifiers and schema field keys only, never a
+    /// value. Callers treat this as best-effort observability, mirroring the
+    /// execution lifecycle events: an authorized disclosure that already
+    /// happened cannot be rolled back because observability storage lost a
+    /// revision race.
+    #[allow(dead_code)] // Public seam for future fail-closed disclosure audit decisions.
+    #[allow(clippy::too_many_arguments)] // One explicit argument per recorded event dimension.
+    pub(crate) fn record_disclosure_event(
+        &self,
+        vault_id: Option<&str>,
+        event_type: &str,
+        resource_type: &str,
+        resource_id: String,
+        credential_id: Option<String>,
+        metadata: Option<Value>,
+    ) -> Result<String, UsageError> {
+        self.append_event(
+            vault_id,
+            event_type,
+            resource_type,
+            Some(resource_id),
+            None,
+            None,
+            None,
+            credential_id,
+            "completed",
+            metadata,
+        )
+    }
+
     /// Appends one already-redacted observability event and compacts oldest events
     /// deterministically. This is vault-mutation-based and returns revision conflicts
     /// rather than silently dropping observability records.
@@ -400,73 +450,102 @@ impl UsageService {
         status: &str,
         metadata: Option<Value>,
     ) -> Result<String, UsageError> {
-        let (id, _) = self
-            .credential
-            .mutate(vault_id, |payload, timestamp, crypto| {
-                let bytes = crypto
-                    .random_bytes(16)
-                    .map_err(|_| CredentialError::Crypto)?;
-                let mut raw = [0u8; 16];
-                raw.copy_from_slice(bytes.expose_secret());
-                let id = prefixed_uuid4_from_bytes("usage_", &raw);
-                let sequence = execution_id.as_deref().map_or(1, |target| {
-                    let existing = payload
-                        .usage_events
-                        .iter()
-                        .filter(|event| event.execution_id.as_deref() == Some(target))
-                        .count();
-                    // Event validation rejects sequences beyond the per-execution cap.
-                    u32::try_from(existing).map_or(u32::MAX, |existing| existing.saturating_add(1))
-                });
-                payload.version = payload.version.max(4);
-                let event = UsageEventRecord {
-                    id: id.clone(),
-                    execution_id,
-                    sequence,
-                    event_type: event_type.into(),
-                    resource_type: resource_type.into(),
-                    resource_id,
-                    project_id,
-                    environment_id,
-                    credential_id,
-                    vault_id: payload.vault_id.clone(),
-                    profile_id: None,
-                    agent_id: None,
-                    status: status.into(),
-                    timestamp: timestamp.into(),
-                    metadata,
-                };
-                // The retained events are kept in (timestamp, id) order and ids
-                // are unique, so inserting at the exact position produces the
-                // same total order as sorting the whole bounded vector after
-                // every append.
-                let position = payload.usage_events.partition_point(|existing| {
-                    (existing.timestamp.as_str(), existing.id.as_str())
-                        <= (event.timestamp.as_str(), event.id.as_str())
-                });
-                payload.usage_events.insert(position, event);
-                // A payload written by an older build may not be ordered, so
-                // repair it instead of assuming the insertion kept the
-                // invariant.
-                if !payload.usage_events.is_sorted_by(|left, right| {
-                    (left.timestamp.as_str(), left.id.as_str())
-                        <= (right.timestamp.as_str(), right.id.as_str())
-                }) {
-                    payload.usage_events.sort_by(|left, right| {
-                        left.timestamp
-                            .cmp(&right.timestamp)
-                            .then(left.id.cmp(&right.id))
-                    });
-                }
-                if payload.usage_events.len() > MAX_USAGE_EVENTS {
-                    let overflow = payload.usage_events.len() - MAX_USAGE_EVENTS;
-                    payload.usage_events.drain(..overflow);
-                }
-                Ok(id)
-            })?;
-        Ok(id)
+        push_usage_event(
+            &self.credential,
+            vault_id,
+            event_type,
+            resource_type,
+            resource_id,
+            execution_id,
+            project_id,
+            environment_id,
+            credential_id,
+            status,
+            metadata,
+        )
     }
+}
 
+#[allow(clippy::too_many_arguments)] // One explicit argument per recorded event dimension.
+fn push_usage_event(
+    credential: &CredentialService,
+    vault_id: Option<&str>,
+    event_type: &str,
+    resource_type: &str,
+    resource_id: Option<String>,
+    execution_id: Option<String>,
+    project_id: Option<String>,
+    environment_id: Option<String>,
+    credential_id: Option<String>,
+    status: &str,
+    metadata: Option<Value>,
+) -> Result<String, UsageError> {
+    let (id, _) = credential.mutate(vault_id, |payload, timestamp, crypto| {
+        let bytes = crypto
+            .random_bytes(16)
+            .map_err(|_| CredentialError::Crypto)?;
+        let mut raw = [0u8; 16];
+        raw.copy_from_slice(bytes.expose_secret());
+        let id = prefixed_uuid4_from_bytes("usage_", &raw);
+        let sequence = execution_id.as_deref().map_or(1, |target| {
+            let existing = payload
+                .usage_events
+                .iter()
+                .filter(|event| event.execution_id.as_deref() == Some(target))
+                .count();
+            // Event validation rejects sequences beyond the per-execution cap.
+            u32::try_from(existing).map_or(u32::MAX, |existing| existing.saturating_add(1))
+        });
+        payload.version = payload.version.max(5);
+        let event = UsageEventRecord {
+            id: id.clone(),
+            execution_id,
+            sequence,
+            event_type: event_type.into(),
+            resource_type: resource_type.into(),
+            resource_id,
+            project_id,
+            environment_id,
+            credential_id,
+            vault_id: payload.vault_id.clone(),
+            profile_id: None,
+            agent_id: None,
+            status: status.into(),
+            timestamp: timestamp.into(),
+            metadata,
+        };
+        // The retained events are kept in (timestamp, id) order and ids
+        // are unique, so inserting at the exact position produces the
+        // same total order as sorting the whole bounded vector after
+        // every append.
+        let position = payload.usage_events.partition_point(|existing| {
+            (existing.timestamp.as_str(), existing.id.as_str())
+                <= (event.timestamp.as_str(), event.id.as_str())
+        });
+        payload.usage_events.insert(position, event);
+        // A payload written by an older build may not be ordered, so
+        // repair it instead of assuming the insertion kept the
+        // invariant.
+        if !payload.usage_events.is_sorted_by(|left, right| {
+            (left.timestamp.as_str(), left.id.as_str())
+                <= (right.timestamp.as_str(), right.id.as_str())
+        }) {
+            payload.usage_events.sort_by(|left, right| {
+                left.timestamp
+                    .cmp(&right.timestamp)
+                    .then(left.id.cmp(&right.id))
+            });
+        }
+        if payload.usage_events.len() > MAX_USAGE_EVENTS {
+            let overflow = payload.usage_events.len() - MAX_USAGE_EVENTS;
+            payload.usage_events.drain(..overflow);
+        }
+        Ok(id)
+    })?;
+    Ok(id)
+}
+
+impl UsageService {
     /// Inserts or updates one bounded execution record in the encrypted vault payload.
     /// The caller supplies a fully non-secret record; only status/progress fields may
     /// change on update.
@@ -478,7 +557,7 @@ impl UsageService {
         let target_id = record.id.clone();
         self.credential
             .mutate(vault_id, |payload, _timestamp, _crypto| {
-                payload.version = payload.version.max(4);
+                payload.version = payload.version.max(5);
                 if let Some(existing) = payload
                     .executions
                     .iter_mut()
@@ -515,5 +594,35 @@ impl UsageService {
                 .cloned()
                 .ok_or(CredentialError::NotFound)
         })
+    }
+}
+
+impl CredentialService {
+    /// Best-effort recording of one successful authorized disclosure. Uses
+    /// the same append path as execution observability events; failures are
+    /// ignored by design (see `UsageService::record_disclosure_event`).
+    pub(crate) fn record_disclosure_best_effort(
+        &self,
+        vault_id: Option<&str>,
+        event_type: &str,
+        resource_type: &str,
+        resource_id: &str,
+        credential_id: Option<&str>,
+        field_key: Option<&str>,
+    ) {
+        let metadata = field_key.map(|key| serde_json::json!({ "fieldKey": key }));
+        let _ = push_usage_event(
+            self,
+            vault_id,
+            event_type,
+            resource_type,
+            Some(resource_id.to_owned()),
+            None,
+            None,
+            None,
+            credential_id.map(str::to_owned),
+            "completed",
+            metadata,
+        );
     }
 }

@@ -51,6 +51,10 @@ pub(crate) fn credential_error(error: CredentialError) -> IpcError {
         CredentialError::Authentication => {
             ipc_error_named("authentication", "credential unlock authentication failed")
         }
+        CredentialError::ArtifactMissing => ipc_error_named(
+            "not-found",
+            "vault artifact is missing from this device; restore the vault and owner key files before unlocking",
+        ),
         CredentialError::Locked => ipc_error_named(
             "authentication",
             "credential access is locked; unlock the vault first",
@@ -384,6 +388,10 @@ impl From<ValidationConstraintsTransport> for ValidationConstraints {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CustomFieldTransport {
+    /// Caller-supplied stable key. Empty (or omitted) means the credential
+    /// service generates a collision-checked key from the label or an
+    /// opaque fallback; ordinary interfaces never supply one.
+    #[serde(default)]
     key: String,
     label: String,
     description: Option<String>,
@@ -400,7 +408,9 @@ impl CustomFieldTransport {
     fn into_input(self) -> Result<CustomFieldInput, IpcError> {
         let field_type = CredentialFieldType::from_legacy_wire_name(&self.field_type)
             .ok_or_else(|| ipc_error_named("validation", "custom field type is unsupported"))?;
-        bounded(&self.key, 128, "field key")?;
+        if !self.key.is_empty() {
+            bounded(&self.key, 128, "field key")?;
+        }
         bounded(&self.label, 256, "field label")?;
         if let Some(description) = &self.description {
             bounded(description, 512, "field description")?;
@@ -498,6 +508,8 @@ pub(crate) struct AccessStatusResponse {
     vault_id: Option<String>,
     storage_kind: Option<String>,
     storage_location: Option<String>,
+    storage_file_present: Option<bool>,
+    key_file_present: Option<bool>,
 }
 
 impl From<&AccessStatus> for AccessStatusResponse {
@@ -509,6 +521,8 @@ impl From<&AccessStatus> for AccessStatusResponse {
             vault_id: status.vault_id.clone(),
             storage_kind: status.storage_kind.clone(),
             storage_location: status.storage_location.clone(),
+            storage_file_present: status.storage_file_present,
+            key_file_present: status.key_file_present,
         }
     }
 }

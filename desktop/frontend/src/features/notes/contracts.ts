@@ -11,6 +11,12 @@ export const NOTE_OPERATIONS = {
   unpin: "note_unpin",
   remove: "note_remove",
   listForCredential: "note_list_for_credential",
+  duplicate: "note_duplicate",
+  historyList: "note_history_list",
+  historyReveal: "note_history_reveal",
+  historyRestore: "note_history_restore",
+  restoreArchived: "note_restore_archived",
+  listArchived: "note_list_archived",
 } as const
 
 export interface NoteMetadata {
@@ -56,9 +62,23 @@ export interface NoteEditorValue {
   credential?: { id: string } | { name: string }
 }
 
+/** Secret-free history metadata row. Never carries note content. */
+export interface NoteHistoryEntry {
+  versionId: string
+  sourceRevision: number
+  createdAt: string
+  changeCategory: string
+  changeSummary: string
+  changedFields: string[]
+  restoredFromVersion?: string | null
+  sensitivity: string
+  archivedAt?: string | null
+}
+
 export interface NoteService {
   isBackendAvailable(): boolean
   list(request?: NoteListRequest): Promise<NoteMetadata[]>
+  listArchived(request?: { vaultId?: string; credential?: { id: string } | { name: string }; limit?: number }): Promise<NoteMetadata[]>
   listForCredential(credential: { id: string } | { name: string }, vaultId?: string): Promise<NoteMetadata[]>
   create(input: NoteEditorValue & { vaultId?: string }): Promise<NoteMutationReceipt>
   update(input: {
@@ -82,4 +102,9 @@ export interface NoteService {
   pin(input: { vaultId?: string; reference: string; credential?: { id: string } | { name: string } }): Promise<NoteMutationReceipt>
   unpin(input: { vaultId?: string; reference: string; credential?: { id: string } | { name: string } }): Promise<NoteMutationReceipt>
   remove(input: { vaultId?: string; reference: string; credential?: { id: string } | { name: string }; expectedRevision: number; confirmed: boolean }): Promise<NoteMutationReceipt>
+  duplicate(input: { vaultId?: string; reference: string; credential?: { id: string } | { name: string }; title?: string; confirmed: boolean }): Promise<NoteMutationReceipt>
+  historyList(input: { vaultId?: string; reference: string; credential?: { id: string } | { name: string }; includeArchived?: boolean; limit?: number }): Promise<NoteHistoryEntry[]>
+  historyReveal(input: { vaultId?: string; reference: string; credential?: { id: string } | { name: string }; versionId: string; includeArchived?: boolean; confirmed: boolean }): Promise<string>
+  historyRestore(input: { vaultId?: string; reference: string; credential?: { id: string } | { name: string }; versionId: string; expectedRevision: number; includeArchived?: boolean; confirmed: boolean }): Promise<NoteMutationReceipt>
+  restoreArchived(input: { vaultId?: string; reference: string; credential?: { id: string } | { name: string }; expectedRevision: number; confirmed: boolean }): Promise<NoteMutationReceipt>
 }

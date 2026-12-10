@@ -60,6 +60,20 @@ export interface CredentialAccessStatus {
    * path, or "database/collection" for MongoDB. Never a URI or credential.
    */
   storageLocation?: string
+  /**
+   * Engine-verified presence of the local storage file on disk right now.
+   * `false` means the profile points at a file that is absent (or unsafe) on
+   * this computer — there is nothing to unlock. Absent when not applicable
+   * (MongoDB, unlocked session, or no resolved profile).
+   */
+  storageFilePresent?: boolean
+  /**
+   * Engine-verified presence of the owner key file on disk right now.
+   * `false` means the key file is absent (or unsafe) on this computer and
+   * unlock cannot proceed until it is restored. Absent when not applicable
+   * (MongoDB, unlocked session, or no resolved profile).
+   */
+  keyFilePresent?: boolean
 }
 
 export interface CredentialUnlockRequest {
@@ -230,7 +244,12 @@ export type MaskedUpdate<T> =
   | { kind: "replace"; value: T }
 
 export interface CustomFieldInput {
-  key: string
+  /**
+   * Caller-supplied stable key. Omit (or send empty) to let the Rust service
+   * generate a collision-checked key; ordinary forms never supply one and
+   * existing fields keep their stored key forever.
+   */
+  key?: string
   label: string
   description?: string
   fieldType: CredentialFieldType

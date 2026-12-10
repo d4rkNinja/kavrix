@@ -71,6 +71,82 @@ export interface CredentialsOverview {
   attention: number
   projectReferenced: number
   lastRecordedAt: string | null
+  totalSecureNotes: number
+  noRecordedUsage: number
+  expiringSoon: number
+  rotationOverdue: number
+  recordedDeniedAttempts: number
+}
+
+export interface DistributionRow {
+  id: string
+  label: string
+  count: number
+  total: number
+  truncated: boolean
+}
+
+export interface DistributionGroup {
+  id: string
+  label: string
+  unit: string
+  rows: DistributionRow[]
+  truncated: boolean
+}
+
+export interface CoverageSummary {
+  retainedEvents: number
+  maxEvents: number
+  retainedExecutions: number
+  maxExecutions: number
+  earliestEventAt: string | null
+  earliestExecutionAt: string | null
+  executionsAtCap: boolean
+  eventsAtCap: boolean
+  windowStartCovered: boolean
+  windowEndCovered: boolean
+}
+
+export interface SourceCount {
+  id: string
+  label: string
+  executions: number
+  deliveries: number
+  denied: number
+  references: number
+}
+
+export interface LifecycleBucket {
+  start: string
+  label: string
+  created: number
+  updated: number
+  deleted: number
+}
+
+export interface LifecycleSeries {
+  buckets: LifecycleBucket[]
+  includeDeletedHistory: boolean
+  snapshotBounded: boolean
+}
+
+export interface ExpiryBuckets {
+  expired: number
+  within7Days: number
+  within30Days: number
+  within90Days: number
+  later: number
+  noExpiry: number
+  total: number
+}
+
+export interface RotationSummary {
+  overdue: number
+  dueSoon: number
+  current: number
+  noInterval: number
+  total: number
+  intervalBased: boolean
 }
 
 export interface CredentialUsageRow {
@@ -109,6 +185,14 @@ export interface CredentialsDashboard {
   heatmap: ActivityHeatmap
   recent: CredentialActivityRow[]
   retention: RetentionSummary
+  coverage: CoverageSummary
+  distributions: DistributionGroup[]
+  sources: SourceCount[]
+  lifecycle: LifecycleSeries
+  expiry: ExpiryBuckets
+  rotation: RotationSummary
+  healthDistribution: CategoryCount[]
+  topCredentialIds: string[]
 }
 
 export interface ProjectsOverview {
@@ -121,6 +205,66 @@ export interface ProjectsOverview {
   activeExecutions: number
   attention: number
   lastRecordedAt: string | null
+  successfulExecutions: number
+  failedExecutions: number
+  finishedExecutions: number
+  linkedCredentials: number
+  recordedAgentIdentities: number
+  unattributedExecutions: number
+}
+
+export interface OutcomeBucket {
+  start: string
+  label: string
+  completed: number
+  failed: number
+  denied: number
+  cancelled: number
+  timedOut: number
+  interrupted: number
+  terminated: number
+  active: number
+  other: number
+}
+
+export interface OutcomeSeries {
+  buckets: OutcomeBucket[]
+}
+
+export interface ProjectConfigSummary {
+  projectId: string
+  name: string
+  icon: string | null
+  environments: number
+  configuredVariables: number
+  credentialReferences: number
+  unresolvedReferences: number
+  linkedCredentials: number
+  recordedExecutions: number
+  lastRecordedAt: string | null
+  findings: number
+}
+
+export interface FailureClassRow {
+  id: string
+  label: string
+  count: number
+}
+
+export interface CredentialDependencyEdge {
+  credentialId: string
+  credentialName: string
+  projectId: string
+  projectName: string
+  references: number
+  executions: number
+  lastRecordedAt: string | null
+}
+
+export interface PolicyDenialGroup {
+  id: string
+  label: string
+  denied: number
 }
 
 export interface ProjectUsageRow {
@@ -241,6 +385,12 @@ export interface ProjectsDashboard {
   attention: ProjectFinding[]
   recent: ExecutionRow[]
   retention: RetentionSummary
+  coverage: CoverageSummary
+  outcomeSeries: OutcomeSeries
+  configurations: ProjectConfigSummary[]
+  failureClasses: FailureClassRow[]
+  dependencies: CredentialDependencyEdge[]
+  policyDenials: PolicyDenialGroup[]
 }
 
 export interface OutcomeCount {

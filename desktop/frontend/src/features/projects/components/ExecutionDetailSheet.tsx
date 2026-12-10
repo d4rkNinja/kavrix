@@ -156,6 +156,49 @@ export function ExecutionDetailSheet({
                 </DetailList>
               </div>
               <section className="grid gap-1">
+                <h4 className="text-xs font-medium">Execution context</h4>
+                <div className="rounded-lg border p-3">
+                  <DetailList columns={2}>
+                    <DetailItem label="Status" value={execution.status} />
+                    <DetailItem label="Started" value={execution.startedAt ? formatTimestamp(execution.startedAt) : "—"} />
+                    <DetailItem label="Duration" value={execution.durationMs !== undefined ? `${execution.durationMs} ms` : "—"} />
+                    <DetailItem label="Exit code" value={execution.exitCode ?? "—"} />
+                    <DetailItem mono label="Correlation id" value={execution.correlationId ?? "—"} />
+                    <DetailItem mono label="Request source" value={execution.requestSource ?? "—"} />
+                    <DetailItem mono label="Profile" value={execution.profileId ?? "—"} />
+                    <DetailItem label="Agent" value={execution.agentId ?? "Not recorded"} />
+                    <DetailItem
+                      label="Run configuration"
+                      value={execution.runConfigurationId ? (
+                        <span title={execution.runConfigurationId} className="font-mono text-xs">
+                          {execution.runConfigurationId}
+                        </span>
+                      ) : (
+                        "Ad-hoc"
+                      )}
+                    />
+                    <DetailItem label="Conflict strategy" value={execution.conflictStrategy ?? "—"} />
+                    <DetailItem
+                      label="Overridden variables"
+                      value={
+                        execution.overriddenVariableCount !== undefined
+                          ? `${execution.overriddenVariableCount} overridden`
+                          : "—"
+                      }
+                    />
+                    <DetailItem
+                      label="Failure classification"
+                      value={execution.failureClassification ?? "—"}
+                    />
+                  </DetailList>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  The working directory below is the authorized directory recorded for this run.
+                  Profile is shown as the recorded correlation identity only when the engine stored
+                  one; it is not a credential and grants nothing.
+                </p>
+              </section>
+              <section className="grid gap-1">
                 <h4 className="text-xs font-medium">Arguments (exact argv)</h4>
                 <pre className="max-h-24 overflow-auto rounded-lg bg-muted p-2 font-mono text-xs break-all whitespace-pre-wrap">
                   {execution.arguments.length === 0 ? "(none)" : execution.arguments.join("\n")}
@@ -176,7 +219,11 @@ export function ExecutionDetailSheet({
                 </ul>
               </section>
               <section className="grid gap-1">
-                <h4 className="text-xs font-medium">Credential references (identities only)</h4>
+                <h4 className="text-xs font-medium">Secret injection</h4>
+                <p className="text-xs text-muted-foreground">
+                  Credential references delivered to this process (identities only — values are
+                  never stored or shown).
+                </p>
                 <ul className="grid gap-1 text-xs">
                   {execution.credentialReferences.map((reference) => (
                     <li key={`${reference.credentialId}-${reference.fieldKey}`} className="flex min-w-0 items-center gap-2 rounded border px-2 py-1">
@@ -187,6 +234,16 @@ export function ExecutionDetailSheet({
                   ))}
                   {execution.credentialReferences.length === 0 ? <li className="text-muted-foreground">No credential references recorded.</li> : null}
                 </ul>
+              </section>
+              <section className="grid gap-1">
+                <h4 className="text-xs font-medium">Policy evaluation</h4>
+                <p className="rounded-lg border p-3 text-xs text-muted-foreground">
+                  Authorization ran inside the engine before this execution was permitted. A
+                  per-decision policy trace is not stored on execution records — the recorded
+                  status ({execution.status}) and failure classification are the evidence available.
+                  Attempts stopped before a record was written are not persisted anywhere, so their
+                  absence here is not proof that nothing was denied.
+                </p>
               </section>
               <section className="grid gap-1">
                 <div className="flex items-center justify-between">

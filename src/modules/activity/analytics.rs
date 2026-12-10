@@ -499,6 +499,20 @@ pub(crate) struct CredentialsOverview {
     pub attention: u64,
     pub project_referenced: u64,
     pub last_recorded_at: Option<String>,
+    /// Active secure notes in this vault. Notes are organizational records;
+    /// this count is vault-wide and is not window-scoped.
+    pub total_secure_notes: u64,
+    /// Active credentials with no recorded reference in any retained
+    /// execution. This is a coverage statement, never a "never used" claim.
+    pub no_recorded_usage: u64,
+    /// Active credentials whose expiry is past or within 30 days.
+    pub expiring_soon: u64,
+    /// Active credentials past the rotation interval from the last recorded
+    /// rotation (or creation when no rotation was recorded).
+    pub rotation_overdue: u64,
+    /// Denied execution records in the window. Plan-stage authorization
+    /// denials are not persisted today, so this is a lower bound.
+    pub recorded_denied_attempts: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -555,6 +569,166 @@ pub(crate) struct RetentionSummary {
     pub max_executions: u64,
 }
 
+/// One enabled distribution dimension, reported with its unit so shares are
+/// never summed across different bases. `total` is the full base size (before
+/// any cap); `truncated` reports that rows were omitted after sorting.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DistributionRow {
+    pub id: String,
+    pub label: String,
+    pub count: u64,
+    pub total: u64,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DistributionGroup {
+    pub id: String,
+    pub label: String,
+    pub unit: String,
+    pub rows: Vec<DistributionRow>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // Independent coverage facts reported verbatim.
+pub(crate) struct CoverageSummary {
+    pub retained_events: u64,
+    pub max_events: u64,
+    pub retained_executions: u64,
+    pub max_executions: u64,
+    pub earliest_event_at: Option<String>,
+    pub earliest_execution_at: Option<String>,
+    pub executions_at_cap: bool,
+    pub events_at_cap: bool,
+    pub window_start_covered: bool,
+    pub window_end_covered: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SourceCount {
+    pub id: String,
+    pub label: String,
+    pub executions: u64,
+    pub deliveries: u64,
+    pub denied: u64,
+    pub references: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OutcomeBucket {
+    pub start: String,
+    pub label: String,
+    pub completed: u64,
+    pub failed: u64,
+    pub denied: u64,
+    pub cancelled: u64,
+    pub timed_out: u64,
+    pub interrupted: u64,
+    pub terminated: u64,
+    pub active: u64,
+    pub other: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OutcomeSeries {
+    pub buckets: Vec<OutcomeBucket>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LifecycleBucket {
+    pub start: String,
+    pub label: String,
+    pub created: u64,
+    pub updated: u64,
+    pub deleted: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LifecycleSeries {
+    pub buckets: Vec<LifecycleBucket>,
+    pub include_deleted_history: bool,
+    pub snapshot_bounded: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExpiryBuckets {
+    pub expired: u64,
+    pub within_7_days: u64,
+    pub within_30_days: u64,
+    pub within_90_days: u64,
+    pub later: u64,
+    pub no_expiry: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RotationSummary {
+    pub overdue: u64,
+    pub due_soon: u64,
+    pub current: u64,
+    pub no_interval: u64,
+    pub total: u64,
+    pub interval_based: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FailureClassRow {
+    pub id: String,
+    pub label: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CredentialDependencyEdge {
+    pub credential_id: String,
+    pub credential_name: String,
+    pub project_id: String,
+    pub project_name: String,
+    pub references: u64,
+    pub executions: u64,
+    pub last_recorded_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectConfigSummary {
+    pub project_id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub environments: u64,
+    pub configured_variables: u64,
+    pub credential_references: u64,
+    pub unresolved_references: u64,
+    pub linked_credentials: u64,
+    pub recorded_executions: u64,
+    pub last_recorded_at: Option<String>,
+    pub findings: u64,
+}
+
+/// Recorded denial counts per scope; only `denied` execution records count.
+/// Plan-stage authorization denials are not persisted anywhere, so no count
+/// can be reported for them.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PolicyDenialGroup {
+    pub id: String,
+    pub label: String,
+    pub denied: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CredentialsDashboard {
@@ -568,6 +742,498 @@ pub(crate) struct CredentialsDashboard {
     pub heatmap: ActivityHeatmap,
     pub recent: Vec<CredentialActivityRow>,
     pub retention: RetentionSummary,
+    pub coverage: CoverageSummary,
+    /// Enabled distribution dimensions with per-dimension totals and units.
+    pub distributions: Vec<DistributionGroup>,
+    /// Window activity by recorded execution source, plus an explicit
+    /// unattributed bucket. Never inferred from process names.
+    pub sources: Vec<SourceCount>,
+    /// Credential create/update/delete events per bucket. Updates are
+    /// snapshot-bounded; creates and deletes are complete for retained items.
+    pub lifecycle: LifecycleSeries,
+    pub expiry: ExpiryBuckets,
+    pub rotation: RotationSummary,
+    /// Distinct-credential counts per mutually exclusive health category.
+    pub health_distribution: Vec<CategoryCount>,
+    /// Distinct credentials that appear in the most-accessed ranking.
+    pub top_credential_ids: Vec<String>,
+}
+
+const DISTRIBUTION_ROW_CAP: usize = 24;
+const SEVEN_DAYS_MS: i64 = 7 * DAY_MS;
+
+fn retention_summary(payload: &StructuredVaultPayload) -> RetentionSummary {
+    RetentionSummary {
+        retained_events: u64::try_from(payload.usage_events.len()).unwrap_or(0),
+        max_events: u64::try_from(MAX_USAGE_EVENTS).unwrap_or(0),
+        retained_executions: u64::try_from(payload.executions.len()).unwrap_or(0),
+        max_executions: u64::try_from(MAX_EXECUTION_RECORDS).unwrap_or(0),
+    }
+}
+
+fn coverage_summary(payload: &StructuredVaultPayload, window: &Window) -> CoverageSummary {
+    let retained = retention_summary(payload);
+    let earliest_event_at = payload
+        .usage_events
+        .iter()
+        .map(|event| event.timestamp.clone())
+        .min();
+    let earliest_execution_at = payload
+        .executions
+        .iter()
+        .map(|execution| execution.requested_at.clone())
+        .min();
+    let executions_at_cap = retained.retained_executions >= retained.max_executions;
+    let events_at_cap = retained.retained_events >= retained.max_events;
+    // Retention drops only on count overflow, so a vault below its cap loses
+    // nothing: the full window is covered even when its first record is
+    // newer than the window start (the vault simply has no older activity).
+    // At the cap, records may have been dropped, so coverage holds only when
+    // the earliest retained record still reaches the window start.
+    let reaches_window_start = |earliest: &Option<String>| {
+        earliest
+            .as_deref()
+            .is_none_or(|value| parse_ms(value).is_some_and(|ms| ms <= window.since_ms))
+    };
+    let window_start_covered = !executions_at_cap || reaches_window_start(&earliest_execution_at);
+    let window_end_covered = !events_at_cap || reaches_window_start(&earliest_event_at);
+    CoverageSummary {
+        retained_events: retained.retained_events,
+        max_events: retained.max_events,
+        retained_executions: retained.retained_executions,
+        max_executions: retained.max_executions,
+        earliest_event_at,
+        earliest_execution_at,
+        executions_at_cap,
+        events_at_cap,
+        window_start_covered,
+        window_end_covered,
+    }
+}
+
+fn source_label(id: &str) -> String {
+    match id {
+        "cli" => "CLI".to_owned(),
+        "desktop" => "Desktop".to_owned(),
+        "tui" => "TUI".to_owned(),
+        "agent" => "Agent".to_owned(),
+        "unattributed" => "Unattributed".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn source_counts(executions: &[&ExecutionRecord]) -> Vec<SourceCount> {
+    let mut counts: BTreeMap<String, SourceCount> = BTreeMap::new();
+    for execution in executions {
+        let id = if execution.request_source.trim().is_empty() {
+            "unattributed".to_owned()
+        } else {
+            execution.request_source.clone()
+        };
+        let row = counts.entry(id.clone()).or_insert(SourceCount {
+            id: id.clone(),
+            label: source_label(&id),
+            executions: 0,
+            deliveries: 0,
+            denied: 0,
+            references: 0,
+        });
+        row.executions = row.executions.saturating_add(1);
+        row.deliveries = row
+            .deliveries
+            .saturating_add(u64::try_from(execution.delivered_variable_count).unwrap_or(0));
+        if execution.status == "denied" {
+            row.denied = row.denied.saturating_add(1);
+        }
+        row.references = row
+            .references
+            .saturating_add(u64::try_from(execution.credential_references.len()).unwrap_or(0));
+    }
+    counts.into_values().collect()
+}
+
+fn distribution_rows(
+    counts: BTreeMap<String, u64>,
+    total: u64,
+    label: impl Fn(&str) -> String,
+) -> (Vec<DistributionRow>, bool) {
+    let mut rows: Vec<(String, u64)> = counts.into_iter().collect();
+    rows.sort_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
+    let truncated = rows.len() > DISTRIBUTION_ROW_CAP;
+    let rows = rows
+        .into_iter()
+        .take(DISTRIBUTION_ROW_CAP)
+        .map(|(id, count)| DistributionRow {
+            label: label(&id),
+            total,
+            truncated,
+            id,
+            count,
+        })
+        .collect();
+    (rows, truncated)
+}
+
+fn distribution_group(
+    id: &str,
+    label: &str,
+    unit: &str,
+    counts: BTreeMap<String, u64>,
+    total: u64,
+    labels: &BTreeMap<String, String>,
+) -> Option<DistributionGroup> {
+    if total == 0 {
+        return None;
+    }
+    let (rows, truncated) = distribution_rows(counts, total, |value| {
+        labels
+            .get(value)
+            .cloned()
+            .unwrap_or_else(|| value.to_owned())
+    });
+    Some(DistributionGroup {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        unit: unit.to_owned(),
+        rows,
+        truncated,
+    })
+}
+
+fn field_type_label(id: &str) -> String {
+    match id {
+        "text" => "Text".to_owned(),
+        "secret" => "Secret".to_owned(),
+        "username" => "Username".to_owned(),
+        "password" => "Password".to_owned(),
+        "api-key" => "API key".to_owned(),
+        "access-token" => "Access token".to_owned(),
+        "url" => "URL".to_owned(),
+        "connection-string" => "Connection string".to_owned(),
+        "email" => "Email".to_owned(),
+        "number" => "Number".to_owned(),
+        "boolean" => "Boolean".to_owned(),
+        "date" => "Date".to_owned(),
+        "multiline" => "Multiline text".to_owned(),
+        "json" => "JSON".to_owned(),
+        "private-key" => "Private key".to_owned(),
+        "public-key" => "Public key".to_owned(),
+        "certificate" => "Certificate".to_owned(),
+        "totp-secret" => "TOTP secret".to_owned(),
+        "recovery-code-list" => "Recovery codes".to_owned(),
+        "environment-map" => "Environment map".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn field_type_distribution(payload: &StructuredVaultPayload) -> Option<DistributionGroup> {
+    let template_fields: BTreeMap<String, usize> = payload
+        .groups
+        .iter()
+        .map(|group| (group.template.id.clone(), group.template.fields.len()))
+        .collect();
+    let mut field_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut field_total: u64 = 0;
+    for item in active_items(payload) {
+        let template_count = template_fields.get(&item.template_id).copied().unwrap_or(0);
+        field_total = field_total.saturating_add(u64::try_from(template_count).unwrap_or(0));
+        field_total =
+            field_total.saturating_add(u64::try_from(item.item_fields.len()).unwrap_or(0));
+        if let Some(template) = payload
+            .groups
+            .iter()
+            .find(|group| group.template.id == item.template_id)
+        {
+            for field in &template.template.fields {
+                *field_counts.entry(field.field_type.clone()).or_insert(0) += 1;
+            }
+        }
+        for field in &item.item_fields {
+            *field_counts.entry(field.field_type.clone()).or_insert(0) += 1;
+        }
+    }
+    if field_total == 0 {
+        return None;
+    }
+    let (rows, truncated) = distribution_rows(field_counts, field_total, field_type_label);
+    Some(DistributionGroup {
+        id: "field-types".into(),
+        label: "Field types".into(),
+        unit: "fields".into(),
+        rows,
+        truncated,
+    })
+}
+
+fn credentials_distributions(payload: &StructuredVaultPayload) -> Vec<DistributionGroup> {
+    let mut groups = Vec::new();
+    if let Some(group) = field_type_distribution(payload) {
+        groups.push(group);
+    }
+    let folder_names: BTreeMap<String, String> = payload
+        .folders
+        .iter()
+        .map(|folder| (folder.id.clone(), folder.name.clone()))
+        .collect();
+    let mut folder_counts: BTreeMap<String, (String, u64)> = BTreeMap::new();
+    for item in active_items(payload) {
+        let (id, label) = match item.folder_id.as_deref() {
+            Some(folder_id) => (
+                folder_id.to_owned(),
+                folder_names
+                    .get(folder_id)
+                    .cloned()
+                    .unwrap_or_else(|| "Unknown folder".into()),
+            ),
+            None => ("unfiled".to_owned(), "Unfiled".to_owned()),
+        };
+        let entry = folder_counts.entry(id).or_insert((label, 0));
+        entry.1 = entry.1.saturating_add(1);
+    }
+    let folder_total: u64 = folder_counts.values().map(|(_, count)| *count).sum();
+    if folder_total > 0 {
+        let labels: BTreeMap<String, String> = folder_counts
+            .iter()
+            .map(|(id, (label, _))| (id.clone(), label.clone()))
+            .collect();
+        let counts: BTreeMap<String, u64> = folder_counts
+            .into_iter()
+            .map(|(id, (_, count))| (id, count))
+            .collect();
+        if let Some(group) = distribution_group(
+            "folders",
+            "Folders",
+            "credentials",
+            counts,
+            folder_total,
+            &labels,
+        ) {
+            groups.push(group);
+        }
+    }
+    let tag_names: BTreeMap<String, String> = payload
+        .tag_definitions
+        .iter()
+        .map(|tag| (tag.id.clone(), tag.name.clone()))
+        .collect();
+    let tag_labels: BTreeMap<String, String> = tag_names.clone();
+    let mut tag_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut tag_total: u64 = 0;
+    for item in active_items(payload) {
+        for tag_id in &item.tag_ids {
+            *tag_counts.entry(tag_id.clone()).or_insert(0) += 1;
+            tag_total = tag_total.saturating_add(1);
+        }
+    }
+    if tag_total > 0
+        && let Some(group) = distribution_group(
+            "tags",
+            "Tags",
+            "associations",
+            tag_counts,
+            tag_total,
+            &tag_labels,
+        )
+    {
+        groups.push(group);
+    }
+    groups
+}
+
+fn lifecycle_series(payload: &StructuredVaultPayload, window: &Window) -> LifecycleSeries {
+    let count = window.bucket_count();
+    let mut buckets: Vec<LifecycleBucket> = (0..count)
+        .map(|index| LifecycleBucket {
+            start: window.bucket_start(index),
+            label: bucket_label(window.bucket_start_ms(index), window.bucket),
+            created: 0,
+            updated: 0,
+            deleted: 0,
+        })
+        .collect();
+    let bump =
+        |buckets: &mut [LifecycleBucket], ms: Option<i64>, field: fn(&mut LifecycleBucket)| {
+            if let Some(ms) = ms
+                && let Some(index) = window.bucket_index(ms)
+                && let Some(bucket) = buckets.get_mut(index)
+            {
+                field(bucket);
+            }
+        };
+    for item in &payload.items {
+        bump(&mut buckets, parse_ms(&item.created_at), |bucket| {
+            bucket.created = bucket.created.saturating_add(1);
+        });
+        if let Some(deleted_at) = item.deleted_at.as_deref() {
+            bump(&mut buckets, parse_ms(deleted_at), |bucket| {
+                bucket.deleted = bucket.deleted.saturating_add(1);
+            });
+        }
+    }
+    let include_deleted_history = true;
+    let snapshot_bounded = true;
+    if let Some(snapshots) = payload.snapshots.as_ref() {
+        for snapshot in snapshots {
+            let Some(object) = snapshot.as_object() else {
+                continue;
+            };
+            if object.contains_key("item") {
+                let Some(created_at) = object
+                    .get("createdAt")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(parse_ms)
+                else {
+                    continue;
+                };
+                bump(&mut buckets, Some(created_at), |bucket| {
+                    bucket.updated = bucket.updated.saturating_add(1);
+                });
+            }
+        }
+    }
+    LifecycleSeries {
+        buckets,
+        include_deleted_history,
+        snapshot_bounded,
+    }
+}
+
+fn expiry_buckets(payload: &StructuredVaultPayload, now_ms: i64) -> ExpiryBuckets {
+    let mut buckets = ExpiryBuckets {
+        expired: 0,
+        within_7_days: 0,
+        within_30_days: 0,
+        within_90_days: 0,
+        later: 0,
+        no_expiry: 0,
+        total: 0,
+    };
+    for item in active_items(payload) {
+        buckets.total = buckets.total.saturating_add(1);
+        let Some(expires_at) = item.expires_at.as_deref().and_then(parse_ms) else {
+            buckets.no_expiry = buckets.no_expiry.saturating_add(1);
+            continue;
+        };
+        if expires_at < now_ms {
+            buckets.expired = buckets.expired.saturating_add(1);
+        } else if expires_at - now_ms <= SEVEN_DAYS_MS {
+            buckets.within_7_days = buckets.within_7_days.saturating_add(1);
+        } else if expires_at - now_ms <= EXPIRING_WINDOW_MS {
+            buckets.within_30_days = buckets.within_30_days.saturating_add(1);
+        } else if expires_at - now_ms <= 90 * DAY_MS {
+            buckets.within_90_days = buckets.within_90_days.saturating_add(1);
+        } else {
+            buckets.later = buckets.later.saturating_add(1);
+        }
+    }
+    buckets
+}
+
+fn rotation_summary(payload: &StructuredVaultPayload, now_ms: i64) -> RotationSummary {
+    let mut summary = RotationSummary {
+        overdue: 0,
+        due_soon: 0,
+        current: 0,
+        no_interval: 0,
+        total: 0,
+        interval_based: false,
+    };
+    for item in active_items(payload) {
+        summary.total = summary.total.saturating_add(1);
+        let Some(days) = item.rotation_interval_days else {
+            summary.no_interval = summary.no_interval.saturating_add(1);
+            continue;
+        };
+        let base = item
+            .last_rotated_at
+            .as_deref()
+            .or(Some(item.created_at.as_str()))
+            .and_then(parse_ms);
+        let Some(base) = base else {
+            summary.no_interval = summary.no_interval.saturating_add(1);
+            continue;
+        };
+        if item.last_rotated_at.is_some() {
+            summary.interval_based = true;
+        }
+        let due = base + i64::from(days) * DAY_MS;
+        if due <= now_ms {
+            summary.overdue = summary.overdue.saturating_add(1);
+        } else if due - now_ms <= EXPIRING_WINDOW_MS {
+            summary.due_soon = summary.due_soon.saturating_add(1);
+        } else {
+            summary.current = summary.current.saturating_add(1);
+        }
+    }
+    summary
+}
+
+fn outcome_series(window: &Window, executions: &[&ExecutionRecord]) -> OutcomeSeries {
+    let count = window.bucket_count();
+    let mut buckets: Vec<OutcomeBucket> = (0..count)
+        .map(|index| OutcomeBucket {
+            start: window.bucket_start(index),
+            label: bucket_label(window.bucket_start_ms(index), window.bucket),
+            completed: 0,
+            failed: 0,
+            denied: 0,
+            cancelled: 0,
+            timed_out: 0,
+            interrupted: 0,
+            terminated: 0,
+            active: 0,
+            other: 0,
+        })
+        .collect();
+    for execution in executions {
+        let Some(ms) = parse_ms(&execution.requested_at) else {
+            continue;
+        };
+        let Some(index) = window.bucket_index(ms) else {
+            continue;
+        };
+        let Some(bucket) = buckets.get_mut(index) else {
+            continue;
+        };
+        match outcome(&execution.status).0 {
+            "completed" => bucket.completed = bucket.completed.saturating_add(1),
+            "failed" => bucket.failed = bucket.failed.saturating_add(1),
+            "denied" => bucket.denied = bucket.denied.saturating_add(1),
+            "cancelled" => bucket.cancelled = bucket.cancelled.saturating_add(1),
+            "timed-out" => bucket.timed_out = bucket.timed_out.saturating_add(1),
+            "interrupted" => bucket.interrupted = bucket.interrupted.saturating_add(1),
+            "terminated" => bucket.terminated = bucket.terminated.saturating_add(1),
+            "active" => bucket.active = bucket.active.saturating_add(1),
+            _ => bucket.other = bucket.other.saturating_add(1),
+        }
+    }
+    OutcomeSeries { buckets }
+}
+
+fn execution_is_success(execution: &ExecutionRecord) -> bool {
+    execution.status == "completed"
+        && execution.exit_code == Some(0)
+        && execution.failure_classification.is_none()
+}
+
+#[derive(Default)]
+struct EdgeAccum {
+    references: u64,
+    executions: u64,
+    last: Option<String>,
+}
+
+fn execution_is_finished(execution: &ExecutionRecord) -> bool {
+    matches!(
+        execution.status.as_str(),
+        "completed"
+            | "failed"
+            | "denied"
+            | "cancelled"
+            | "timed-out"
+            | "interrupted"
+            | "terminated"
+    )
 }
 
 fn active_items(payload: &StructuredVaultPayload) -> impl Iterator<Item = &LegacyItem> {
@@ -705,6 +1371,62 @@ pub(crate) fn credentials_dashboard(
         .filter_map(|(_, last, _)| last.clone())
         .max();
 
+    let total_secure_notes = u64::try_from(
+        payload
+            .secure_notes
+            .iter()
+            .filter(|note| note.archived_at.is_none())
+            .count(),
+    )
+    .unwrap_or(0);
+    let referenced_ids: BTreeSet<&str> = payload
+        .executions
+        .iter()
+        .flat_map(|execution| &execution.credential_references)
+        .map(|reference| reference.credential_id.as_str())
+        .collect();
+    let no_recorded_usage = u64::try_from(
+        active_items(payload)
+            .filter(|item| !referenced_ids.contains(item.id.as_str()))
+            .count(),
+    )
+    .unwrap_or(0);
+    let expiry = expiry_buckets(payload, now_ms);
+    let rotation = rotation_summary(payload, now_ms);
+    let expiring_soon = expiry
+        .expired
+        .saturating_add(expiry.within_7_days)
+        .saturating_add(expiry.within_30_days);
+    let mut health_category_sets: BTreeMap<&'static str, BTreeSet<&str>> = BTreeMap::new();
+    for finding in &health {
+        let category: Option<&'static str> = match finding.kind.as_str() {
+            "expired" => Some("expired"),
+            "expiring" => Some("expiring"),
+            "rotation-due" => Some("rotation-due"),
+            "rotation-due-soon" => Some("rotation-due-soon"),
+            "missing-required-field" => Some("missing-required-field"),
+            _ => None,
+        };
+        if let Some(category) = category {
+            health_category_sets
+                .entry(category)
+                .or_default()
+                .insert(finding.credential_id.as_str());
+        }
+    }
+    let health_distribution: Vec<CategoryCount> = health_category_sets
+        .into_iter()
+        .map(|(id, ids)| category(id, u64::try_from(ids.len()).unwrap_or(0)))
+        .collect();
+    let top_credential_ids = ranking
+        .iter()
+        .map(|row| row.credential_id.clone())
+        .collect();
+    let coverage = coverage_summary(payload, &window);
+    let distributions = credentials_distributions(payload);
+    let sources = source_counts(&executions);
+    let lifecycle = lifecycle_series(payload, &window);
+
     Ok(CredentialsDashboard {
         generated_at: format_ms(now_ms),
         range: window.range(),
@@ -722,6 +1444,11 @@ pub(crate) fn credentials_dashboard(
             attention: u64::try_from(attention).unwrap_or(0),
             project_referenced: u64::try_from(project_referenced.len()).unwrap_or(0),
             last_recorded_at,
+            total_secure_notes,
+            no_recorded_usage,
+            expiring_soon,
+            rotation_overdue: rotation.overdue,
+            recorded_denied_attempts: series.totals.denied,
         },
         series,
         distribution: distribution
@@ -732,12 +1459,15 @@ pub(crate) fn credentials_dashboard(
         health,
         heatmap,
         recent,
-        retention: RetentionSummary {
-            retained_events: u64::try_from(payload.usage_events.len()).unwrap_or(0),
-            max_events: u64::try_from(MAX_USAGE_EVENTS).unwrap_or(0),
-            retained_executions: u64::try_from(payload.executions.len()).unwrap_or(0),
-            max_executions: u64::try_from(MAX_EXECUTION_RECORDS).unwrap_or(0),
-        },
+        retention: retention_summary(payload),
+        coverage,
+        distributions,
+        sources,
+        lifecycle,
+        expiry,
+        rotation,
+        health_distribution,
+        top_credential_ids,
     })
 }
 
@@ -1031,6 +1761,21 @@ pub(crate) struct ProjectsOverview {
     pub active_executions: u64,
     pub attention: u64,
     pub last_recorded_at: Option<String>,
+    /// Window executions that finished with exit code 0 and no failure
+    /// classification. A managed run that exits non-zero is recorded as
+    /// `completed` by the engine and is therefore counted here as failed.
+    pub successful_executions: u64,
+    /// Terminal window executions that are not successes (see above).
+    pub failed_executions: u64,
+    /// Terminal window executions (excludes active and `unknown` records).
+    pub finished_executions: u64,
+    /// Distinct credentials referenced by current environment configuration.
+    pub linked_credentials: u64,
+    /// Distinct recorded agent identities in the window. Zero when every
+    /// execution is unattributed; agent identity is never inferred.
+    pub recorded_agent_identities: u64,
+    /// Window executions with no recorded agent identity.
+    pub unattributed_executions: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1179,6 +1924,18 @@ pub(crate) struct ProjectsDashboard {
     pub attention: Vec<ProjectFinding>,
     pub recent: Vec<ExecutionRow>,
     pub retention: RetentionSummary,
+    pub coverage: CoverageSummary,
+    pub outcome_series: OutcomeSeries,
+    /// Current configuration completeness per project: direct encrypted
+    /// values versus credential references. Completeness is not a
+    /// cryptographic guarantee.
+    pub configurations: Vec<ProjectConfigSummary>,
+    /// Sanitized failure-classification codes from finished executions.
+    pub failure_classes: Vec<FailureClassRow>,
+    pub dependencies: Vec<CredentialDependencyEdge>,
+    /// Recorded denied executions grouped by project, environment, and
+    /// request source.
+    pub policy_denials: Vec<PolicyDenialGroup>,
 }
 
 fn normalized_metric(metric: Option<&str>) -> &'static str {
@@ -1780,6 +2537,198 @@ pub(crate) fn projects_dashboard(
         now_ms,
     );
 
+    let coverage = coverage_summary(payload, &window);
+    let outcome_series = outcome_series(&window, &executions);
+    let successful_executions = u64::try_from(
+        executions
+            .iter()
+            .filter(|execution| execution_is_success(execution))
+            .count(),
+    )
+    .unwrap_or(0);
+    let finished_executions = u64::try_from(
+        executions
+            .iter()
+            .filter(|execution| execution_is_finished(execution))
+            .count(),
+    )
+    .unwrap_or(0);
+    let failed_executions = finished_executions.saturating_sub(successful_executions);
+    let mut linked_ids: BTreeSet<&str> = BTreeSet::new();
+    let mut configurations: Vec<ProjectConfigSummary> = Vec::new();
+    for project in &payload.projects {
+        let mut configured: u64 = 0;
+        let mut credential_references: u64 = 0;
+        let mut unresolved: u64 = 0;
+        let mut linked: BTreeSet<String> = BTreeSet::new();
+        for environment in &project.environments {
+            for variable in &environment.variables {
+                configured = configured.saturating_add(1);
+                if let EnvironmentValueSourceRecord::CredentialReference { credential_id, .. } =
+                    &variable.source
+                {
+                    credential_references = credential_references.saturating_add(1);
+                    linked.insert(credential_id.clone());
+                    linked_ids.insert(credential_id.as_str());
+                    if !credentials.contains_key(credential_id) {
+                        unresolved = unresolved.saturating_add(1);
+                    }
+                }
+            }
+        }
+        let row = project_rows
+            .iter()
+            .find(|candidate| candidate.project_id == project.id);
+        configurations.push(ProjectConfigSummary {
+            project_id: project.id.clone(),
+            name: project.name.clone(),
+            icon: project.icon.clone(),
+            environments: u64::try_from(project.environments.len()).unwrap_or(0),
+            configured_variables: configured,
+            credential_references,
+            unresolved_references: unresolved,
+            linked_credentials: u64::try_from(linked.len()).unwrap_or(0),
+            recorded_executions: row.map_or(0, |candidate| candidate.executions),
+            last_recorded_at: row.and_then(|candidate| candidate.last_recorded_at.clone()),
+            findings: u64::try_from(
+                findings
+                    .iter()
+                    .filter(|finding| finding.project_id == project.id)
+                    .count(),
+            )
+            .unwrap_or(0),
+        });
+    }
+    let linked_credentials = u64::try_from(linked_ids.len()).unwrap_or(0);
+    let mut failure_map: BTreeMap<String, u64> = BTreeMap::new();
+    for execution in &executions {
+        if !execution_is_finished(execution) || execution_is_success(execution) {
+            continue;
+        }
+        let id = execution
+            .failure_classification
+            .clone()
+            .unwrap_or_else(|| execution.status.clone());
+        *failure_map.entry(id).or_insert(0) += 1;
+    }
+    let mut failure_classes: Vec<FailureClassRow> = failure_map
+        .into_iter()
+        .map(|(id, count)| FailureClassRow {
+            label: id.clone(),
+            id,
+            count,
+        })
+        .collect();
+    failure_classes
+        .sort_by(|left, right| right.count.cmp(&left.count).then(left.id.cmp(&right.id)));
+    failure_classes.truncate(24);
+    let mut edge_map: BTreeMap<(String, String), EdgeAccum> = BTreeMap::new();
+    for execution in &executions {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for reference in &execution.credential_references {
+            let entry = edge_map
+                .entry((
+                    reference.credential_id.clone(),
+                    execution.project_id.clone(),
+                ))
+                .or_default();
+            entry.references = entry.references.saturating_add(1);
+            if seen.insert(reference.credential_id.as_str()) {
+                entry.executions = entry.executions.saturating_add(1);
+            }
+            entry.last = max_timestamp(entry.last.take(), Some(execution.requested_at.clone()));
+        }
+    }
+    for project in &payload.projects {
+        for environment in &project.environments {
+            for variable in &environment.variables {
+                if let EnvironmentValueSourceRecord::CredentialReference { credential_id, .. } =
+                    &variable.source
+                {
+                    edge_map
+                        .entry((credential_id.clone(), project.id.clone()))
+                        .or_default();
+                }
+            }
+        }
+    }
+    let mut dependencies: Vec<CredentialDependencyEdge> = edge_map
+        .into_iter()
+        .map(
+            |((credential_id, project_id), accum)| CredentialDependencyEdge {
+                credential_name: credentials.get(&credential_id).map_or_else(
+                    || "Deleted credential".to_owned(),
+                    |item| item.title.clone(),
+                ),
+                project_name: project_name(projects.get(&project_id).copied(), "", &project_id),
+                credential_id,
+                project_id,
+                references: accum.references,
+                executions: accum.executions,
+                last_recorded_at: accum.last,
+            },
+        )
+        .collect();
+    dependencies.sort_by(|left, right| {
+        right
+            .references
+            .cmp(&left.references)
+            .then(left.credential_name.cmp(&right.credential_name))
+            .then(left.project_name.cmp(&right.project_name))
+    });
+    dependencies.truncate(200);
+    let mut denial_map: BTreeMap<String, PolicyDenialGroup> = BTreeMap::new();
+    let mut insert_denial = |id: String, denied: u64| {
+        if denied == 0 {
+            return;
+        }
+        let entry = denial_map.entry(id.clone()).or_insert(PolicyDenialGroup {
+            label: id.clone(),
+            id: id.clone(),
+            denied: 0,
+        });
+        entry.denied = entry.denied.saturating_add(denied);
+    };
+    for row in &project_rows {
+        insert_denial(format!("project::{}", row.project_id), row.denied);
+    }
+    for execution in &executions {
+        if execution.status != "denied" {
+            continue;
+        }
+        for environment_id in &execution.environment_ids {
+            insert_denial(
+                format!("environment::{}::{}", execution.project_id, environment_id),
+                1,
+            );
+        }
+        insert_denial(
+            format!(
+                "agent::{}",
+                execution.agent_id.as_deref().unwrap_or("unattributed")
+            ),
+            1,
+        );
+    }
+    let mut policy_denials: Vec<PolicyDenialGroup> = denial_map.into_values().collect();
+    policy_denials
+        .sort_by(|left, right| right.denied.cmp(&left.denied).then(left.id.cmp(&right.id)));
+    policy_denials.truncate(24);
+    let recorded_agent_identities = u64::try_from(
+        agent_rows
+            .iter()
+            .filter(|row| row.agent_id.is_some())
+            .count(),
+    )
+    .unwrap_or(0);
+    let unattributed_executions = u64::try_from(
+        executions
+            .iter()
+            .filter(|execution| execution.agent_id.is_none())
+            .count(),
+    )
+    .unwrap_or(0);
+
     Ok(ProjectsDashboard {
         generated_at: format_ms(now_ms),
         range: window.range(),
@@ -1800,6 +2749,12 @@ pub(crate) fn projects_dashboard(
             active_executions: u64::try_from(active.len()).unwrap_or(0),
             attention: u64::try_from(attention_projects).unwrap_or(0),
             last_recorded_at,
+            successful_executions,
+            failed_executions,
+            finished_executions,
+            linked_credentials,
+            recorded_agent_identities,
+            unattributed_executions,
         },
         series,
         heatmap,
@@ -1812,12 +2767,13 @@ pub(crate) fn projects_dashboard(
         forecast,
         attention: findings,
         recent,
-        retention: RetentionSummary {
-            retained_events: u64::try_from(payload.usage_events.len()).unwrap_or(0),
-            max_events: u64::try_from(MAX_USAGE_EVENTS).unwrap_or(0),
-            retained_executions: u64::try_from(payload.executions.len()).unwrap_or(0),
-            max_executions: u64::try_from(MAX_EXECUTION_RECORDS).unwrap_or(0),
-        },
+        retention: retention_summary(payload),
+        coverage,
+        outcome_series,
+        configurations,
+        failure_classes,
+        dependencies,
+        policy_denials,
     })
 }
 
@@ -1825,6 +2781,10 @@ pub(crate) fn projects_dashboard(
 mod tests {
     use super::*;
     use crate::modules::activity::model::ExecutionCredentialReference;
+    use crate::modules::credential::legacy::{
+        LegacyFieldDefinition, LegacyFolder, LegacyGroup, LegacyItem, LegacySecureNote,
+        LegacyTagDefinition, LegacyTemplate,
+    };
     use crate::modules::project::model::{EnvironmentRecord, EnvironmentVariableRecord};
 
     const BASE: &str = "2026-01-01T00:00:00.000Z";
@@ -1848,6 +2808,7 @@ mod tests {
             tag_definitions: Vec::new(),
             secure_notes: Vec::new(),
             projects: Vec::new(),
+            run_configurations: Vec::new(),
             usage_events: Vec::new(),
             executions: Vec::new(),
             organization_migration: None,
@@ -1887,6 +2848,9 @@ mod tests {
             duration_ms: Some(1_500),
             authorized_variable_count: 0,
             delivered_variable_count: 2,
+            run_configuration_id: None,
+            overridden_variable_count: 0,
+            conflict_strategy: None,
             exit_code: None,
             failure_classification: None,
             termination_reason: None,
@@ -1936,6 +2900,7 @@ mod tests {
             name: name.into(),
             normalized_name: name.to_lowercase(),
             description: None,
+            working_directory: None,
             variables: Vec::new(),
             history: Vec::new(),
             revision: 1,
@@ -1953,6 +2918,7 @@ mod tests {
             description: None,
             icon: None,
             color: None,
+            working_directory: None,
             default_environment_id: environments
                 .first()
                 .map(|environment| environment.id.clone()),
@@ -2279,6 +3245,449 @@ mod tests {
                 .attention
                 .iter()
                 .any(|finding| finding.kind == "missing-credential-reference")
+        );
+    }
+
+    fn field_definition(id: &str, field_type: &str, required: bool) -> LegacyFieldDefinition {
+        LegacyFieldDefinition {
+            id: id.into(),
+            stable_key: id.into(),
+            label: id.into(),
+            description: None,
+            field_type: field_type.into(),
+            required,
+            sensitive: false,
+            repeatable: false,
+            copyable: true,
+            searchable_locally: true,
+            show_in_preview: false,
+            default_value: None,
+            placeholder: None,
+            validation_rules: None,
+            select_options: None,
+            environment_variable_name: None,
+            copy_policy: "allowed".into(),
+            reveal_policy: "allowed".into(),
+            reauthentication_policy: "none".into(),
+            export_policy: "masked".into(),
+            sort_order: 0,
+            created_at: BASE.into(),
+            updated_at: BASE.into(),
+        }
+    }
+
+    fn item(id: &str, title: &str) -> LegacyItem {
+        LegacyItem {
+            version: 1,
+            id: id.into(),
+            vault_id: "vault-test".into(),
+            group_id: "grp-1".into(),
+            folder_id: None,
+            tag_ids: Vec::new(),
+            template_id: "tmpl-1".into(),
+            title: title.into(),
+            slug: None,
+            aliases: Vec::new(),
+            subtitle: None,
+            template_version: 1,
+            template_values: Vec::new(),
+            item_fields: Vec::new(),
+            item_values: Vec::new(),
+            archived_field_values: Vec::new(),
+            notes: Vec::new(),
+            tags: Vec::new(),
+            favorite: false,
+            environment: None,
+            owner: None,
+            purpose: None,
+            production_sensitive: false,
+            expires_at: None,
+            rotation_interval_days: None,
+            last_rotated_at: None,
+            last_verified_at: None,
+            related_item_ids: Vec::new(),
+            attachment_ids: Vec::new(),
+            copy_sequences: Vec::new(),
+            revision: 1,
+            created_at: BASE.into(),
+            updated_at: BASE.into(),
+            archived_at: None,
+            deleted_at: None,
+        }
+    }
+
+    fn note(id: &str) -> LegacySecureNote {
+        LegacySecureNote {
+            version: 1,
+            id: id.into(),
+            vault_id: "vault-test".into(),
+            credential_id: None,
+            folder_id: None,
+            title: format!("Note {id}"),
+            content: "private note body".into(),
+            content_format: "markdown".into(),
+            sensitivity: "standard".into(),
+            tag_ids: Vec::new(),
+            pinned: false,
+            revision: 1,
+            created_at: BASE.into(),
+            updated_at: BASE.into(),
+            archived_at: None,
+        }
+    }
+
+    #[test]
+    fn sources_count_denied_only_and_keep_unattributed_separate() {
+        let mut payload = payload();
+        let mut cli_denied = execution("exec-1", "denied", &at(1, 0));
+        cli_denied.request_source = "cli".into();
+        let mut cli_done = execution("exec-2", "completed", &at(1, 1));
+        cli_done.request_source = "cli".into();
+        cli_done.delivered_variable_count = 5;
+        let mut blank = execution("exec-3", "completed", &at(1, 2));
+        blank.request_source = String::new();
+        payload.executions = vec![cli_denied, cli_done, blank];
+        let dashboard =
+            credentials_dashboard(&payload, &week(), base_ms() + 7 * DAY_MS).expect("dashboard");
+        let by_id = |id: &str| dashboard.sources.iter().find(|row| row.id == id);
+        let cli = by_id("cli").expect("cli source");
+        assert_eq!(cli.executions, 2);
+        assert_eq!(cli.denied, 1);
+        // The denied CLI execution and the completed CLI execution both
+        // carry delivered counts (2 and 5 from the fixture) — the fixture
+        // does not zero deliveries on denied records.
+        assert_eq!(cli.deliveries, 7);
+        let unattributed = by_id("unattributed").expect("unattributed source");
+        assert_eq!(unattributed.executions, 1);
+        assert_eq!(unattributed.denied, 0);
+        assert_eq!(dashboard.overview.recorded_denied_attempts, 1);
+    }
+
+    #[test]
+    fn coverage_reports_retention_earliest_and_window_flags() {
+        let mut vault_payload = payload();
+        vault_payload.executions = vec![execution("exec-1", "completed", &at(1, 0))];
+        vault_payload.usage_events = vec![event(
+            "evt-1",
+            "credential-reveal",
+            Some("cred-1"),
+            &at(2, 0),
+        )];
+        let dashboard = credentials_dashboard(&vault_payload, &week(), base_ms() + 7 * DAY_MS)
+            .expect("dashboard");
+        assert_eq!(dashboard.coverage.retained_executions, 1);
+        assert_eq!(dashboard.coverage.retained_events, 1);
+        assert_eq!(
+            dashboard.coverage.earliest_execution_at.as_deref(),
+            Some(at(1, 0).as_str())
+        );
+        assert_eq!(
+            dashboard.coverage.earliest_event_at.as_deref(),
+            Some(at(2, 0).as_str())
+        );
+        assert!(!dashboard.coverage.executions_at_cap);
+        assert!(!dashboard.coverage.events_at_cap);
+        assert!(dashboard.coverage.window_start_covered);
+
+        let mut capped_payload = payload();
+        capped_payload.executions = (0..MAX_EXECUTION_RECORDS)
+            .map(|index| execution(&format!("exec-{index}"), "completed", &at(3, 0)))
+            .collect();
+        let capped_dashboard =
+            credentials_dashboard(&capped_payload, &week(), base_ms() + 7 * DAY_MS)
+                .expect("dashboard");
+        assert!(capped_dashboard.coverage.executions_at_cap);
+        assert!(!capped_dashboard.coverage.window_start_covered);
+    }
+
+    #[test]
+    fn projects_outcomes_success_and_failures_use_finished_denominator() {
+        let mut payload = payload();
+        payload.projects = vec![project(
+            "proj-1",
+            "Checkout",
+            vec![environment("proj-1", "env-1", "Development")],
+        )];
+        let mut success = execution("exec-1", "completed", &at(1, 0));
+        success.exit_code = Some(0);
+        let mut child_exit = execution("exec-2", "completed", &at(1, 1));
+        child_exit.exit_code = Some(3);
+        child_exit.failure_classification = Some("child-exit".into());
+        let denied = execution("exec-3", "denied", &at(1, 2));
+        let running = execution("exec-4", "running", &at(1, 3));
+        let mut unknown = execution("exec-5", "unknown", &at(1, 4));
+        unknown.agent_id = Some("agent-a".into());
+        payload.executions = vec![success, child_exit, denied, running, unknown];
+        let dashboard =
+            projects_dashboard(&payload, &week(), base_ms() + 7 * DAY_MS).expect("dashboard");
+        assert_eq!(dashboard.overview.successful_executions, 1);
+        assert_eq!(dashboard.overview.finished_executions, 3);
+        assert_eq!(dashboard.overview.failed_executions, 2);
+        assert_eq!(dashboard.overview.recorded_agent_identities, 1);
+        assert_eq!(dashboard.overview.unattributed_executions, 4);
+        let bucket = dashboard
+            .outcome_series
+            .buckets
+            .iter()
+            .find(|bucket| bucket.start == at(1, 0))
+            .expect("day one bucket");
+        assert_eq!(bucket.completed, 2);
+        assert_eq!(bucket.denied, 1);
+        assert_eq!(bucket.active, 1);
+        assert_eq!(bucket.other, 1);
+        assert_eq!(
+            dashboard
+                .failure_classes
+                .iter()
+                .find(|row| row.id == "child-exit")
+                .map(|row| row.count),
+            Some(1)
+        );
+        assert_eq!(
+            dashboard
+                .failure_classes
+                .iter()
+                .find(|row| row.id == "denied")
+                .map(|row| row.count),
+            Some(1)
+        );
+        assert!(
+            dashboard
+                .policy_denials
+                .iter()
+                .any(|row| row.id == "project::proj-1" && row.denied == 1)
+        );
+        assert!(
+            dashboard
+                .policy_denials
+                .iter()
+                .any(|row| row.id == "agent::unattributed" && row.denied == 1)
+        );
+    }
+
+    #[test]
+    fn configuration_and_dependencies_merge_current_bindings_with_history() {
+        let mut payload = payload();
+        let mut referenced = item("cred-1", "API key");
+        referenced.deleted_at = Some(at(2, 0));
+        payload.items = vec![referenced];
+        let mut environment = environment("proj-1", "env-1", "Development");
+        environment.variables = vec![
+            variable(
+                "TOKEN",
+                EnvironmentValueSourceRecord::CredentialReference {
+                    credential_id: "cred-1".into(),
+                    field_key: "token".into(),
+                },
+            ),
+            variable(
+                "MISSING",
+                EnvironmentValueSourceRecord::CredentialReference {
+                    credential_id: "cred-missing".into(),
+                    field_key: "token".into(),
+                },
+            ),
+            variable(
+                "PLAIN",
+                EnvironmentValueSourceRecord::Direct {
+                    value: "direct-value".into(),
+                },
+            ),
+        ];
+        payload.projects = vec![project("proj-1", "Checkout", vec![environment])];
+        let mut executed = execution("exec-1", "completed", &at(1, 0));
+        executed.credential_references = vec![credential_ref("cred-1"), credential_ref("cred-1")];
+        payload.executions = vec![executed];
+        let dashboard =
+            projects_dashboard(&payload, &week(), base_ms() + 7 * DAY_MS).expect("dashboard");
+        let config = &dashboard.configurations[0];
+        assert_eq!(config.configured_variables, 3);
+        assert_eq!(config.credential_references, 2);
+        assert_eq!(config.unresolved_references, 2);
+        assert_eq!(config.linked_credentials, 2);
+        assert_eq!(dashboard.overview.linked_credentials, 2);
+        let edge = dashboard
+            .dependencies
+            .iter()
+            .find(|edge| edge.credential_id == "cred-1")
+            .expect("history edge");
+        assert_eq!(edge.references, 2);
+        assert_eq!(edge.executions, 1);
+        assert_eq!(edge.credential_name, "Deleted credential");
+        assert!(dashboard.dependencies.iter().any(|edge| {
+            edge.credential_id == "cred-missing" && edge.references == 0 && edge.executions == 0
+        }));
+        let serialized = serde_json::to_string(&dashboard).expect("serialize");
+        assert!(!serialized.contains("direct-value"));
+    }
+
+    fn rollup_payload() -> StructuredVaultPayload {
+        let mut payload = payload();
+        let mut expiring = item("cred-1", "Expiring");
+        // now is day 7; expiry at day 10 is within 7 days.
+        expiring.expires_at = Some(at(10, 0));
+        expiring.folder_id = Some("folder-1".into());
+        expiring.tag_ids = vec!["tag-1".into()];
+        expiring.item_fields = vec![field_definition("token", "password", true)];
+        expiring.rotation_interval_days = Some(90);
+        let mut overdue = item("cred-2", "Overdue");
+        overdue.expires_at = Some(at(-1, 0));
+        overdue.rotation_interval_days = Some(30);
+        overdue.last_rotated_at = Some(at(-40, 0));
+        let mut deleted = item("cred-3", "Deleted");
+        deleted.deleted_at = Some(at(1, 6));
+        payload.items = vec![expiring, overdue, deleted];
+        payload.groups = vec![LegacyGroup {
+            id: "grp-1".into(),
+            vault_id: "vault-test".into(),
+            project_context_id: "ctx-1".into(),
+            name: "Default".into(),
+            slug: None,
+            aliases: Vec::new(),
+            description: None,
+            icon: None,
+            color_token: None,
+            tags: Vec::new(),
+            notes: Vec::new(),
+            template: LegacyTemplate {
+                id: "tmpl-1".into(),
+                name: "Default".into(),
+                version: 1,
+                fields: vec![field_definition("username", "username", true)],
+                created_at: BASE.into(),
+                updated_at: BASE.into(),
+            },
+            sort_order: 0,
+            revision: 1,
+            created_at: BASE.into(),
+            updated_at: BASE.into(),
+            archived_at: None,
+            deleted_at: None,
+        }];
+        payload.folders = vec![LegacyFolder {
+            id: "folder-1".into(),
+            vault_id: "vault-test".into(),
+            parent_id: None,
+            name: "Production".into(),
+            description: None,
+            icon: None,
+            color: None,
+            sort_order: 0,
+            revision: 1,
+            created_at: BASE.into(),
+            updated_at: BASE.into(),
+        }];
+        payload.tag_definitions = vec![LegacyTagDefinition {
+            id: "tag-1".into(),
+            vault_id: "vault-test".into(),
+            name: "work".into(),
+            normalized_name: "work".into(),
+            color: None,
+            revision: 1,
+            created_at: BASE.into(),
+            updated_at: BASE.into(),
+        }];
+        let mut archived_note = note("note-2");
+        archived_note.archived_at = Some(at(1, 0));
+        payload.secure_notes = vec![note("note-1"), archived_note];
+        payload.snapshots = Some(vec![
+            serde_json::json!({ "item": {}, "createdAt": at(2, 0) }),
+            serde_json::json!({ "note": {}, "createdAt": at(2, 1) }),
+        ]);
+        payload
+    }
+
+    #[test]
+    fn credentials_rollup_covers_expiry_rotation_lifecycle_and_distributions() {
+        let payload = rollup_payload();
+        let dashboard =
+            credentials_dashboard(&payload, &week(), base_ms() + 7 * DAY_MS).expect("dashboard");
+        assert_eq!(dashboard.overview.total_secure_notes, 1);
+        assert_eq!(dashboard.overview.total_credentials, 2);
+        assert_eq!(dashboard.overview.no_recorded_usage, 2);
+        // expiring_soon = expired + within 7 days + within 30 days.
+        assert_eq!(dashboard.overview.expiring_soon, 2);
+        assert_eq!(dashboard.overview.rotation_overdue, 1);
+        assert_eq!(dashboard.expiry.expired, 1);
+        assert_eq!(dashboard.expiry.within_7_days, 1);
+        assert_eq!(dashboard.expiry.total, 2);
+        assert_eq!(dashboard.rotation.overdue, 1);
+        // The expiring credential rotates on a 90-day interval from its
+        // creation at day 0, so at day 7 it is current. The overdue
+        // credential is classified overdue via last_rotated_at.
+        assert_eq!(dashboard.rotation.current, 1);
+        assert_eq!(dashboard.rotation.due_soon, 0);
+        assert_eq!(dashboard.rotation.total, 2);
+        assert!(dashboard.rotation.interval_based);
+        assert!(dashboard.lifecycle.include_deleted_history);
+        assert!(dashboard.lifecycle.snapshot_bounded);
+        let bucket = dashboard
+            .lifecycle
+            .buckets
+            .iter()
+            .find(|bucket| bucket.start == at(0, 0))
+            .expect("first bucket");
+        assert_eq!(bucket.created, 3);
+        assert_eq!(bucket.deleted, 0);
+        assert_eq!(bucket.updated, 0);
+        let deleted_bucket = dashboard
+            .lifecycle
+            .buckets
+            .iter()
+            .find(|bucket| bucket.start == at(1, 0))
+            .expect("delete bucket");
+        assert_eq!(deleted_bucket.deleted, 1);
+        let updated_bucket = dashboard
+            .lifecycle
+            .buckets
+            .iter()
+            .find(|bucket| bucket.start == at(2, 0))
+            .expect("snapshot bucket");
+        assert_eq!(updated_bucket.updated, 1);
+        let group = |id: &str| {
+            dashboard
+                .distributions
+                .iter()
+                .find(|group| group.id == id)
+                .expect("distribution group")
+        };
+        let field_types = group("field-types");
+        assert_eq!(field_types.unit, "fields");
+        // Template fields count once per active item (username x2), plus
+        // cred-1's inline password field: 3 field instances total.
+        assert_eq!(field_types.rows.iter().map(|row| row.count).sum::<u64>(), 3);
+        assert_eq!(field_types.rows[0].total, 3);
+        assert!(
+            field_types
+                .rows
+                .iter()
+                .any(|row| row.id == "username" && row.count == 2)
+        );
+        assert!(
+            field_types
+                .rows
+                .iter()
+                .any(|row| row.id == "password" && row.count == 1)
+        );
+        let folders = group("folders");
+        assert!(
+            folders
+                .rows
+                .iter()
+                .any(|row| { row.id == "folder-1" && row.label == "Production" && row.count == 1 })
+        );
+        assert!(
+            folders
+                .rows
+                .iter()
+                .any(|row| { row.id == "unfiled" && row.label == "Unfiled" && row.count == 1 })
+        );
+        let tags = group("tags");
+        assert_eq!(tags.unit, "associations");
+        assert!(
+            tags.rows
+                .iter()
+                .any(|row| { row.id == "tag-1" && row.label == "work" && row.count == 1 })
         );
     }
 }

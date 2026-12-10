@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react"
 
 import {
   HealthMatrix,
+  LockMatrix,
   MatrixNumber,
   OutcomeStrip,
   SegmentedActivityChart,
@@ -44,5 +45,18 @@ describe("matrix visualizations", () => {
   it("reports honest empty state when there is no activity", () => {
     render(<OutcomeStrip segments={[]} />)
     expect(screen.getByText("No activity recorded.")).toBeInTheDocument()
+  })
+
+  it("LockMatrix defaults to idle and exposes its lifecycle state", () => {
+    const { container, rerender } = render(<LockMatrix />)
+    expect(container.querySelector('[data-state="idle"]')).not.toBeNull()
+    rerender(<LockMatrix state="processing" />)
+    expect(container.querySelector('[data-state="processing"]')).not.toBeNull()
+    rerender(<LockMatrix state="success" />)
+    expect(container.querySelector('[data-state="success"]')).not.toBeNull()
+    rerender(<LockMatrix state="error" />)
+    expect(container.querySelector('[data-state="error"]')).not.toBeNull()
+    // The mark stays decorative: status text elsewhere carries the state.
+    expect(container.querySelector('[data-state="error"]')).toHaveAttribute("aria-hidden", "true")
   })
 })

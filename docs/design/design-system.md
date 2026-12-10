@@ -84,9 +84,10 @@ stay consistent.
 - User-chosen tag colors render through the shared `tag-badge-surface`
   utility (12% tint fill, 45% hairline border, full-strength tag text), so
   the tag palette never becomes a saturated solid pill.
-- The mode switcher is a compact segmented tablist: icon + label segments,
-  roughly 32px tall, equal focus treatment, and real tablist semantics. It is
-  the only top-level Credentials/Projects control.
+- The mode switcher is a density-driven segmented tablist: icon + label
+  segments, roughly 36px tall at the comfortable density, equal focus
+  treatment, and real tablist semantics. It is the only top-level
+  Credentials/Projects control.
 
 ## Application shell (floating sidebar)
 
@@ -99,8 +100,8 @@ variant="floating"` own the geometry:
 | `--shell-gap` | 12px | Outer inset: sidebar to window left/top/bottom edges |
 | `--shell-gutter` | 8px | Gap between sidebar panel and workspace |
 | `--shell-sidebar-radius` | 12px | Floating panel corner radius |
-| `--shell-nav-height` | 34px | Navigation row height (all densities) |
-| `--density-control` | 32px (comfortable) | Standard control height; the single density truth that shell and controls share |
+| `--shell-nav-height` | 36px | Navigation row height (all densities) |
+| `--density-control` | 36px (comfortable) | Standard control height; the single density truth that shell and controls share |
 | `--shell-titlebar-height` | 36px | Custom window title bar height |
 | `--shell-sidebar-width` | 256px | Expanded floating sidebar width |
 | `--shell-sidebar-width-icon` | 64px | Collapsed rail width |

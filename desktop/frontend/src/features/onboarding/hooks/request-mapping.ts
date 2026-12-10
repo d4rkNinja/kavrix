@@ -1,6 +1,7 @@
 import type {
   OnboardingDraft,
   OnboardingInitializationRequest,
+  OnboardingRegisterExistingRequest,
   OnboardingSecretDraft,
   OnboardingStorageConfig,
 } from "../contracts"
@@ -30,6 +31,7 @@ export function buildInitializationRequest(
 ): OnboardingInitializationRequest {
   const storage = buildStorageConfig(draft)
   return {
+    ...(draft.additionalProfile ? { additionalProfile: true } : {}),
     profileId: draft.profileId,
     storage,
     keyFile: draft.keyFile,
@@ -39,6 +41,27 @@ export function buildInitializationRequest(
     masterPassphraseConfirmation: secrets.masterPassphraseConfirmation,
     recoveryPassphrase: secrets.recoveryPassphrase,
     recoveryPassphraseConfirmation: secrets.recoveryPassphraseConfirmation,
+    ...(storage.type === "mongodb" && secrets.mongoUri.length > 0
+      ? { mongoUri: secrets.mongoUri }
+      : {}),
+  }
+}
+
+/**
+ * Builds the existing-vault registration request. The existing master
+ * passphrase is sent once, as-is: registration only proves it opens the
+ * supplied owner key file; no replacement passphrase is created.
+ */
+export function buildRegisterExistingRequest(
+  draft: OnboardingDraft,
+  secrets: OnboardingSecretDraft,
+): OnboardingRegisterExistingRequest {
+  const storage = buildStorageConfig(draft)
+  return {
+    profileId: draft.profileId,
+    storage,
+    keyFile: draft.keyFile,
+    passphrase: secrets.masterPassphrase,
     ...(storage.type === "mongodb" && secrets.mongoUri.length > 0
       ? { mongoUri: secrets.mongoUri }
       : {}),

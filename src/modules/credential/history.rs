@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use crate::modules::credential::domain::{CredentialError, validate_field_key};
-use crate::modules::credential::legacy::{LegacyItem, StructuredVaultPayload};
+use crate::modules::credential::legacy::{LegacyItem, LegacySecureNote, StructuredVaultPayload};
 use crate::modules::credential::service::{
     CredentialMutationReceipt, CredentialReference, CredentialService, RevealedFieldValue,
     SnapshotMutationContext,
@@ -27,6 +27,7 @@ use crate::shared::identifiers::prefixed_uuid4_from_bytes;
 use crate::shared::serialization::canonical_json;
 
 pub(crate) const MAX_VERSIONS_PER_CREDENTIAL: usize = 100;
+pub(crate) const MAX_VERSIONS_PER_NOTE: usize = 100;
 pub(crate) const MAX_VERSIONS_PER_VAULT: usize = 10_000;
 pub(crate) const HISTORY_LIST_MAX_LIMIT: usize = 500;
 
@@ -45,6 +46,26 @@ fn fresh_history_id(crypto: &dyn CryptoPrimitives) -> Result<String, CredentialE
     let mut raw = [0u8; 16];
     raw.copy_from_slice(bytes.expose_secret());
     Ok(prefixed_uuid4_from_bytes("history_", &raw))
+}
+
+/// Secret-free metadata for one historical secure-note version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoteHistoryVersionMetadata {
+    pub version_id: String,
+    pub note_id: String,
+    pub vault_id: String,
+    pub source_revision: u64,
+    pub created_at: String,
+    pub change_category: String,
+    pub change_summary: String,
+    pub changed_fields: Vec<String>,
+    pub restored_from_version: Option<String>,
+    pub sensitivity: String,
+    pub archived_at: Option<String>,
+}
+
+fn malformed_note() -> CredentialError {
+    CredentialError::Malformed
 }
 
 /// Secret-free metadata for one historical version.
@@ -243,6 +264,180 @@ fn snapshot_parts(value: &Value) -> Option<(u32, String, String, LegacyItem, Opt
         }
         _ => None,
     }
+}
+
+/// Keyed view of one secure-note snapshot entry. Note snapshots share the
+/// credential snapshot array (and therefore its vault AEAD authentication and
+/// vault-wide retention cap) but carry a `"note"` record instead of `"item"`.
+#[derive(Debug, Clone)]
+pub(crate) struct NoteSnapshotParts {
+    pub version_id: String,
+    pub created_at: String,
+    pub note: LegacySecureNote,
+    pub change_category: String,
+    pub change_summary: String,
+    pub changed_fields: Vec<String>,
+    pub restored_from_version: Option<String>,
+    pub source_revision: u64,
+}
+
+pub(crate) fn note_snapshot_parts(value: &Value) -> Option<NoteSnapshotParts> {
+    let object = value.as_object()?;
+    if object.get("version")?.as_u64()? != 2 || !(object.len() == 10 || object.len() == 11) {
+        return None;
+    }
+    if object.contains_key("item") {
+        return None;
+    }
+    let note: LegacySecureNote = serde_json::from_value(object.get("note")?.clone()).ok()?;
+    Some(NoteSnapshotParts {
+        version_id: object.get("id")?.as_str()?.to_owned(),
+        created_at: object.get("createdAt")?.as_str()?.to_owned(),
+        note,
+        change_category: object.get("changeCategory")?.as_str()?.to_owned(),
+        change_summary: object.get("changeSummary")?.as_str()?.to_owned(),
+        changed_fields: strings_at(value, "changedFields")?,
+        restored_from_version: string_at(value, "restoredFromVersion"),
+        source_revision: object.get("sourceRevision")?.as_u64()?,
+    })
+}
+
+fn validate_note_snapshot_metadata(value: &Value, note: &LegacySecureNote, vault_id: &str) -> bool {
+    let required = [
+        "version",
+        "id",
+        "noteId",
+        "vaultId",
+        "sourceRevision",
+        "createdAt",
+        "changeCategory",
+        "changeSummary",
+        "changedFields",
+        "note",
+    ];
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    if required.iter().any(|key| !object.contains_key(*key))
+        || object
+            .keys()
+            .any(|key| !required.contains(&key.as_str()) && key != "restoredFromVersion")
+    {
+        return false;
+    }
+    string_at(value, "noteId") == Some(note.id.clone())
+        && string_at(value, "vaultId") == Some(vault_id.to_owned())
+        && object_get(value, "sourceRevision").and_then(Value::as_u64) == Some(note.revision)
+        && string_at(value, "changeCategory").is_some_and(|category| {
+            matches!(
+                category.as_str(),
+                "content" | "metadata" | "organization" | "restoration" | "removal" | "mixed"
+            ) && category.len() <= 64
+        })
+        && string_at(value, "changeSummary").is_some_and(|summary| {
+            !summary.is_empty() && summary.len() <= 512 && !summary.chars().any(char::is_control)
+        })
+        && strings_at(value, "changedFields").is_some_and(|fields| {
+            fields.len() <= 100
+                && fields.iter().all(|field| {
+                    matches!(
+                        field.as_str(),
+                        "title"
+                            | "content"
+                            | "format"
+                            | "sensitivity"
+                            | "folder"
+                            | "tags"
+                            | "pinned"
+                            | "archived"
+                    )
+                })
+        })
+        && object_get(value, "restoredFromVersion").is_none_or(serde_json::Value::is_string)
+}
+
+/// Validates one secure-note snapshot object against the exact recorded note.
+/// Called by the payload-wide validator in `legacy.rs`.
+pub(crate) fn validate_note_snapshot_object(
+    value: &Value,
+    note: &LegacySecureNote,
+    vault_id: &str,
+) -> Result<(), CredentialError> {
+    let parts = note_snapshot_parts(value).ok_or_else(malformed_note)?;
+    let _ = parts;
+    let expected_note = serde_json::to_value(note).map_err(|_| malformed_note())?;
+    if value.as_object().and_then(|object| object.get("note")) != Some(&expected_note) {
+        return Err(malformed_note());
+    }
+    if !validate_note_snapshot_metadata(value, note, vault_id) {
+        return Err(malformed_note());
+    }
+    Ok(())
+}
+
+pub(crate) fn note_metadata_for_snapshot(
+    value: &Value,
+    note_id: &str,
+    vault_id: &str,
+) -> Option<NoteHistoryVersionMetadata> {
+    let parts = note_snapshot_parts(value)?;
+    if parts.note.id != note_id || parts.note.vault_id != vault_id {
+        return None;
+    }
+    Some(NoteHistoryVersionMetadata {
+        version_id: parts.version_id,
+        note_id: note_id.to_owned(),
+        vault_id: vault_id.to_owned(),
+        source_revision: parts.source_revision,
+        created_at: parts.created_at,
+        change_category: parts.change_category,
+        change_summary: parts.change_summary,
+        changed_fields: parts.changed_fields,
+        restored_from_version: parts.restored_from_version,
+        sensitivity: parts.note.sensitivity.clone(),
+        archived_at: parts.note.archived_at.clone(),
+    })
+}
+
+/// Finds exactly one secure-note snapshot for a live note, returning the
+/// recorded note value and its secret-free metadata.
+pub(crate) fn find_note_snapshot(
+    payload: &StructuredVaultPayload,
+    note: &LegacySecureNote,
+    version_id: &str,
+) -> Result<(LegacySecureNote, NoteHistoryVersionMetadata), CredentialError> {
+    let matches = payload
+        .snapshots
+        .iter()
+        .flatten()
+        .filter_map(note_snapshot_parts)
+        .filter(|parts| parts.version_id == version_id && parts.note.id == note.id)
+        .collect::<Vec<_>>();
+    if matches.len() != 1 {
+        return Err(if matches.is_empty() {
+            CredentialError::NotFound
+        } else {
+            CredentialError::Ambiguous
+        });
+    }
+    let parts = &matches[0];
+    if parts.note.vault_id != payload.vault_id || parts.note.vault_id != note.vault_id {
+        return Err(CredentialError::CrossVault);
+    }
+    // Re-derive metadata from the matched entry itself for exactness.
+    let matched_value = payload
+        .snapshots
+        .iter()
+        .flatten()
+        .find(|snapshot| {
+            note_snapshot_parts(snapshot).is_some_and(|candidate| {
+                candidate.version_id == version_id && candidate.note.id == note.id
+            })
+        })
+        .ok_or_else(malformed_note)?;
+    let metadata = note_metadata_for_snapshot(matched_value, &note.id, &payload.vault_id)
+        .ok_or_else(malformed_note)?;
+    Ok((parts.note.clone(), metadata))
 }
 
 fn validate_v2_metadata(value: &Value, item: &LegacyItem, vault_id: &str) -> bool {
@@ -557,6 +752,148 @@ fn change_details(before: &LegacyItem, after: &LegacyItem) -> (Vec<String>, Stri
     (changed_fields, category.to_owned(), summary)
 }
 
+/// Secure-note snapshots: a parallel before/after diff over the same
+/// mutation. Created notes have no prior state to snapshot; removed notes
+/// are only archived in place, so their pre-archive record is captured by
+/// the archive transition itself. Semantic keys exclude revision and
+/// timestamps; organization (folder/tags) is user-visible note state, so it
+/// is included. Returns whether any entry was created.
+fn record_note_snapshots(
+    before: &StructuredVaultPayload,
+    after: &StructuredVaultPayload,
+    snapshots: &mut Vec<Value>,
+    timestamp: &str,
+    crypto: &dyn CryptoPrimitives,
+    context: Option<&SnapshotMutationContext>,
+) -> Result<bool, CredentialError> {
+    let before_notes = before
+        .secure_notes
+        .iter()
+        .map(|note| (note.id.clone(), note))
+        .collect::<BTreeMap<_, _>>();
+    let mut created = false;
+    for after_note in &after.secure_notes {
+        let Some(before_note) = before_notes.get(&after_note.id) else {
+            continue;
+        };
+        let mut changed_fields = Vec::new();
+        if before_note.title != after_note.title {
+            changed_fields.push("title".to_owned());
+        }
+        if before_note.content != after_note.content {
+            changed_fields.push("content".to_owned());
+        }
+        if before_note.content_format != after_note.content_format {
+            changed_fields.push("format".to_owned());
+        }
+        if before_note.sensitivity != after_note.sensitivity {
+            changed_fields.push("sensitivity".to_owned());
+        }
+        if before_note.folder_id != after_note.folder_id {
+            changed_fields.push("folder".to_owned());
+        }
+        if before_note.tag_ids != after_note.tag_ids {
+            changed_fields.push("tags".to_owned());
+        }
+        if before_note.pinned != after_note.pinned {
+            changed_fields.push("pinned".to_owned());
+        }
+        if before_note.archived_at != after_note.archived_at {
+            changed_fields.push("archived".to_owned());
+        }
+        if changed_fields.is_empty() {
+            continue;
+        }
+        let (mut category, mut summary) =
+            if before_note.archived_at.is_none() && after_note.archived_at.is_some() {
+                ("removal".to_owned(), "Secure note was archived".to_owned())
+            } else if before_note.archived_at.is_some() && after_note.archived_at.is_none() {
+                (
+                    "restoration".to_owned(),
+                    "Secure note was restored from archive".to_owned(),
+                )
+            } else if changed_fields.contains(&"content".to_owned()) {
+                (
+                    "content".to_owned(),
+                    "Secure note content changed".to_owned(),
+                )
+            } else if changed_fields
+                .iter()
+                .any(|field| matches!(field.as_str(), "folder" | "tags" | "pinned"))
+            {
+                (
+                    "organization".to_owned(),
+                    "Secure note organization changed".to_owned(),
+                )
+            } else {
+                (
+                    "metadata".to_owned(),
+                    "Secure note metadata changed".to_owned(),
+                )
+            };
+        if let Some(context) = context {
+            category.clone_from(&context.change_category);
+            summary = format!("{}; {}", context.change_summary, summary);
+            if context.changed_fields_override {
+                changed_fields.clone_from(&context.changed_fields);
+            }
+        }
+        let id = fresh_history_id(crypto)?;
+        let mut snapshot_object = serde_json::Map::new();
+        snapshot_object.insert("version".into(), json!(2));
+        snapshot_object.insert("id".into(), json!(id));
+        snapshot_object.insert("noteId".into(), json!(before_note.id));
+        snapshot_object.insert("vaultId".into(), json!(before_note.vault_id));
+        snapshot_object.insert("sourceRevision".into(), json!(before_note.revision));
+        snapshot_object.insert("createdAt".into(), json!(timestamp));
+        snapshot_object.insert("changeCategory".into(), json!(category));
+        snapshot_object.insert("changeSummary".into(), json!(summary));
+        snapshot_object.insert("changedFields".into(), json!(changed_fields));
+        if let Some(restored) = context.and_then(|context| context.restored_from_version.clone()) {
+            snapshot_object.insert("restoredFromVersion".into(), json!(restored));
+        }
+        snapshot_object.insert(
+            "note".into(),
+            serde_json::to_value(*before_note).map_err(|_| CredentialError::Internal)?,
+        );
+        snapshots.push(Value::Object(snapshot_object));
+        created = true;
+    }
+    Ok(created)
+}
+
+/// Enforces deterministic bounded retention over the combined snapshot
+/// array: newest per credential and per secure note, then newest vault-wide
+/// across both kinds. Array order is append/chronological.
+fn apply_snapshot_retention(snapshots: &[Value]) -> Result<Vec<Value>, CredentialError> {
+    let mut credential_counts = BTreeMap::<String, usize>::new();
+    let mut note_counts = BTreeMap::<String, usize>::new();
+    let mut retained_reversed = Vec::with_capacity(snapshots.len());
+    for snapshot in snapshots.iter().rev() {
+        if let Some((_, _, _, item, _)) = snapshot_parts(snapshot) {
+            let count = credential_counts.entry(item.id.clone()).or_insert(0);
+            *count += 1;
+            if *count <= MAX_VERSIONS_PER_CREDENTIAL {
+                retained_reversed.push(snapshot.clone());
+            }
+        } else if let Some(parts) = note_snapshot_parts(snapshot) {
+            let count = note_counts.entry(parts.note.id.clone()).or_insert(0);
+            *count += 1;
+            if *count <= MAX_VERSIONS_PER_NOTE {
+                retained_reversed.push(snapshot.clone());
+            }
+        } else {
+            return Err(malformed());
+        }
+    }
+    retained_reversed.reverse();
+    if retained_reversed.len() > MAX_VERSIONS_PER_VAULT {
+        let excess = retained_reversed.len() - MAX_VERSIONS_PER_VAULT;
+        retained_reversed.drain(0..excess);
+    }
+    Ok(retained_reversed)
+}
+
 /// Records v2 authenticated snapshots for meaningful item transitions inside
 /// the same payload mutation. This function is called only by the central
 /// credential mutation transaction before validation/sealing/publication.
@@ -582,11 +919,23 @@ pub(crate) fn record_automatic_snapshots(
         .take()
         .or_else(|| before.snapshots.clone())
         .unwrap_or_default();
-    // A credential that no longer exists in the live aggregate cannot own new
-    // live history. Existing snapshots for absent credentials are pruned with
-    // the owning aggregate rather than orphaned.
+    let after_note_ids = after
+        .secure_notes
+        .iter()
+        .map(|note| note.id.clone())
+        .collect::<BTreeSet<_>>();
+    // A credential or note that no longer exists in the live aggregate cannot
+    // own new live history. Existing snapshots for absent owners are pruned
+    // with the owning aggregate rather than orphaned. Archived notes remain
+    // in the aggregate, so their snapshots survive for restore/unarchive.
     snapshots.retain(|snapshot| {
-        snapshot_parts(snapshot).is_some_and(|(_, _, _, item, _)| after_ids.contains(&item.id))
+        if let Some((_, _, _, item, _)) = snapshot_parts(snapshot) {
+            after_ids.contains(&item.id)
+        } else if let Some(parts) = note_snapshot_parts(snapshot) {
+            after_note_ids.contains(&parts.note.id)
+        } else {
+            false
+        }
     });
     let mut created = false;
     for after_item in &after.items {
@@ -631,26 +980,11 @@ pub(crate) fn record_automatic_snapshots(
         snapshots.push(Value::Object(snapshot_object));
         created = true;
     }
-    // Enforce deterministic bounded retention: keep newest per credential and
-    // newest vault-wide entries. Array order is append/chronological; ties are
-    // resolved by id to remain deterministic across equal timestamps.
-    let mut counts = BTreeMap::<String, usize>::new();
-    let mut retained_reversed = Vec::with_capacity(snapshots.len());
-    for snapshot in snapshots.iter().rev() {
-        let Some((_, _, _, item, _)) = snapshot_parts(snapshot) else {
-            return Err(malformed());
-        };
-        let count = counts.entry(item.id.clone()).or_insert(0);
-        *count += 1;
-        if *count <= MAX_VERSIONS_PER_CREDENTIAL {
-            retained_reversed.push(snapshot.clone());
-        }
+    // Secure-note snapshots share this array and the vault-wide cap.
+    if record_note_snapshots(before, after, &mut snapshots, timestamp, crypto, context)? {
+        created = true;
     }
-    retained_reversed.reverse();
-    if retained_reversed.len() > MAX_VERSIONS_PER_VAULT {
-        let excess = retained_reversed.len() - MAX_VERSIONS_PER_VAULT;
-        retained_reversed.drain(0..excess);
-    }
+    let retained_reversed = apply_snapshot_retention(&snapshots)?;
     if created || !retained_reversed.is_empty() {
         if after.version < 2 {
             after.version = 2;
@@ -1296,38 +1630,54 @@ impl CredentialService {
         request: &HistoryRevealRequest,
     ) -> Result<RevealedFieldValue, CredentialError> {
         validate_field_key(&request.field_key)?;
-        self.read_payload(request.vault_id.as_deref(), |payload| {
-            let index = Self::resolve_item(payload, &request.reference)?;
-            let current = &payload.items[index];
-            let (_, snapshot_item, _) = find_snapshot(payload, current, &request.version_id)?;
-            let group = Self::group_for_item(payload, current)?;
-            let (definition, stored, _) =
-                find_definition_and_value(&snapshot_item, group, &request.field_key)
-                    .ok_or(CredentialError::NotFound)?;
-            let current_stricter_sensitive =
-                find_definition_and_value(current, group, &request.field_key)
-                    .is_some_and(|(current_definition, _, _)| current_definition.sensitive);
-            let effective_sensitive = definition.sensitive || current_stricter_sensitive;
-            if effective_sensitive {
-                match crate::modules::credential::domain::RevealPolicy::from_wire(
-                    &definition.reveal_policy,
-                )
-                .ok_or(CredentialError::Malformed)?
-                {
-                    crate::modules::credential::domain::RevealPolicy::Never => {
-                        return Err(CredentialError::AuthorizationDenied);
-                    }
-                    crate::modules::credential::domain::RevealPolicy::Confirm
-                        if !request.confirmed =>
+        let (revealed, credential_id) =
+            self.read_payload(request.vault_id.as_deref(), |payload| {
+                let index = Self::resolve_item(payload, &request.reference)?;
+                let current = &payload.items[index];
+                let (_, snapshot_item, _) = find_snapshot(payload, current, &request.version_id)?;
+                let group = Self::group_for_item(payload, current)?;
+                let (definition, stored, _) =
+                    find_definition_and_value(&snapshot_item, group, &request.field_key)
+                        .ok_or(CredentialError::NotFound)?;
+                let current_stricter_sensitive =
+                    find_definition_and_value(current, group, &request.field_key)
+                        .is_some_and(|(current_definition, _, _)| current_definition.sensitive);
+                let effective_sensitive = definition.sensitive || current_stricter_sensitive;
+                if effective_sensitive {
+                    match crate::modules::credential::domain::RevealPolicy::from_wire(
+                        &definition.reveal_policy,
+                    )
+                    .ok_or(CredentialError::Malformed)?
                     {
-                        return Err(CredentialError::ConfirmationRequired);
+                        crate::modules::credential::domain::RevealPolicy::Never => {
+                            return Err(CredentialError::AuthorizationDenied);
+                        }
+                        crate::modules::credential::domain::RevealPolicy::Confirm
+                            if !request.confirmed =>
+                        {
+                            return Err(CredentialError::ConfirmationRequired);
+                        }
+                        crate::modules::credential::domain::RevealPolicy::Confirm
+                        | crate::modules::credential::domain::RevealPolicy::Timed => {}
                     }
-                    crate::modules::credential::domain::RevealPolicy::Confirm
-                    | crate::modules::credential::domain::RevealPolicy::Timed => {}
                 }
-            }
-            crate::modules::credential::service::reveal_value_public(definition, &stored.value)
-        })
+                Ok((
+                    crate::modules::credential::service::reveal_value_public(
+                        definition,
+                        &stored.value,
+                    )?,
+                    current.id.clone(),
+                ))
+            })?;
+        self.record_disclosure_best_effort(
+            request.vault_id.as_deref(),
+            "credential-history-reveal",
+            "credential",
+            &credential_id,
+            Some(&credential_id),
+            Some(&request.field_key),
+        );
+        Ok(revealed)
     }
 }
 

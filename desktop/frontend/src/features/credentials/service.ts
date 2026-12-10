@@ -185,6 +185,21 @@ function requireBoolean(
   return record[key] as boolean
 }
 
+function optionalBoolean(
+  record: TransportRecord,
+  key: string,
+  operation: string,
+): boolean | undefined {
+  const value = record[key]
+  if (value === undefined || value === null) {
+    return undefined
+  }
+  if (typeof value !== "boolean") {
+    throw malformedResponse(operation)
+  }
+  return value
+}
+
 function requireCount(
   record: TransportRecord,
   key: string,
@@ -313,6 +328,8 @@ function parseAccessStatus(
       "vaultId",
       "storageKind",
       "storageLocation",
+      "storageFilePresent",
+      "keyFilePresent",
     ],
     operation,
   )
@@ -333,6 +350,12 @@ function parseAccessStatus(
     ...(optionalString(record, "storageLocation", operation, 4096) === undefined
       ? {}
       : { storageLocation: optionalString(record, "storageLocation", operation, 4096) }),
+    ...(optionalBoolean(record, "storageFilePresent", operation) === undefined
+      ? {}
+      : { storageFilePresent: optionalBoolean(record, "storageFilePresent", operation) }),
+    ...(optionalBoolean(record, "keyFilePresent", operation) === undefined
+      ? {}
+      : { keyFilePresent: optionalBoolean(record, "keyFilePresent", operation) }),
   }
 }
 

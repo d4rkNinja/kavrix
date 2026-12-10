@@ -84,11 +84,18 @@ function storageIssues(
       draft.localDataFile,
       "The encrypted container file",
     )
+    // In existing-vault mode there is no recovery file to collide with.
     issues.push(
-      ...artifactCollisionIssues("storage.dataFile", draft.localDataFile, [
-        ["keyFile", draft.keyFile],
-        ["recoveryFile", draft.recoveryFile],
-      ]),
+      ...artifactCollisionIssues(
+        "storage.dataFile",
+        draft.localDataFile,
+        draft.mode === "existing"
+          ? [["keyFile", draft.keyFile]]
+          : [
+              ["keyFile", draft.keyFile],
+              ["recoveryFile", draft.recoveryFile],
+            ],
+      ),
     )
     return issues
   }
@@ -117,20 +124,38 @@ function securityIssues(
   const issues: OnboardingValidationIssue[] = []
   requireText(issues, "keyFile", draft.keyFile, "The owner key file")
   issues.push(
-    ...artifactCollisionIssues("keyFile", draft.keyFile, [
-      [
-        "storage.dataFile",
-        draft.storageType === "local" ? draft.localDataFile : "",
-      ],
-      ["recoveryFile", draft.recoveryFile],
-    ]),
+    ...artifactCollisionIssues(
+      "keyFile",
+      draft.keyFile,
+      draft.mode === "existing"
+        ? [
+            [
+              "storage.dataFile",
+              draft.storageType === "local" ? draft.localDataFile : "",
+            ],
+          ]
+        : [
+            [
+              "storage.dataFile",
+              draft.storageType === "local" ? draft.localDataFile : "",
+            ],
+            ["recoveryFile", draft.recoveryFile],
+          ],
+    ),
   )
   requireSecret(
     issues,
     "masterPassphrase",
     secrets.masterPassphrase,
-    "The master passphrase",
+    draft.mode === "existing"
+      ? "The existing master passphrase"
+      : "The master passphrase",
   )
+  if (draft.mode === "existing") {
+    // Registration proves the passphrase against the owner key in the
+    // engine; there is no confirmation to collect.
+    return issues
+  }
   requireSecret(
     issues,
     "masterPassphraseConfirmation",
@@ -149,6 +174,25 @@ function securityIssues(
 
 function vaultIssues(draft: OnboardingDraft): OnboardingValidationIssue[] {
   const issues: OnboardingValidationIssue[] = []
+  requireText(issues, "profileId", draft.profileId, "The profile id")
+  if (
+    (draft.additionalProfile || draft.mode === "existing") &&
+    draft.profileId.trim().length > 0 &&
+    draft.existingProfileIds.includes(draft.profileId.trim())
+  ) {
+    issues.push(
+      issue(
+        "profileId",
+        "FORM_PROFILE_ALREADY_REGISTERED",
+        "That profile id is already registered. Choose a different profile id.",
+      ),
+    )
+  }
+  if (draft.mode === "existing") {
+    // The vault already exists in the supplied storage; no new vault name
+    // is created during registration.
+    return issues
+  }
   requireText(issues, "vault.name", draft.vaultName, "The vault name")
   return issues
 }
@@ -251,7 +295,7 @@ export function collectConvenienceIssues(
         ...storageIssues(draft, secrets),
         ...securityIssues(draft, secrets),
         ...vaultIssues(draft),
-        ...recoveryIssues(draft, secrets),
+        ...(draft.mode === "existing" ? [] : recoveryIssues(draft, secrets)),
       ])
   }
 }

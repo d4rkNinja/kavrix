@@ -1,6 +1,8 @@
 import type { CredentialSummary } from "@/features/credentials/contracts"
 import type { OrganizationService, TagDetails, TagMutationReceipt } from "./contracts"
 
+export { TAG_COLORS, tagColorLabel } from "./tag-colors"
+
 /**
  * Shared organization operation invocation points. Hover actions, toolbar
  * buttons, dialogs, and context menus must all funnel through these helpers
@@ -8,12 +10,6 @@ import type { OrganizationService, TagDetails, TagMutationReceipt } from "./cont
  * diverge. The Rust engine remains authoritative for every rule; these
  * helpers only assemble the typed IPC requests.
  */
-
-/** Approved tag color palette shared by the tag manager and context menus. */
-export const TAG_COLORS = [
-  "", "#ef4444", "#f97316", "#eab308", "#22c55e",
-  "#06b6d4", "#3b82f6", "#8b5cf6", "#ec4899", "#64748b",
-]
 
 /** Set or clear a tag color. The empty string clears the color. */
 export function updateTagColor(

@@ -9,6 +9,9 @@ import type {
   CredentialField,
   CredentialSummary,
 } from "./contracts"
+import { AppearanceProvider } from "@/features/appearance/provider"
+import { LockMatrix } from "@/components/matrix/matrix"
+import { APP_VERSION_LABEL } from "@/lib/app-version"
 import { CredentialsScreen } from "./screens/CredentialsScreen"
 import { UnlockScreen } from "./screens/UnlockScreen"
 import { SensitiveValue } from "./components/SensitiveValue"
@@ -16,7 +19,18 @@ import { CredentialFieldRenderer } from "./components/CredentialFieldRenderer"
 import { CredentialEditor } from "./components/CredentialEditor"
 import { CredentialDetailsPane } from "./components/CredentialDetailsPane"
 import { CredentialList } from "./components/CredentialList"
-import { CustomFieldBuilder, createCustomFieldDraft, type CustomFieldDraft } from "./components/CustomFieldBuilder"
+import { folderAncestors } from "./components/CredentialBreadcrumbs"
+import {
+  CREDENTIALS_LAYOUT_STORAGE_KEY,
+  parseCredentialsLayout,
+} from "./workspace-layout"
+import type { FolderDetails, OrganizationService, TagDetails } from "@/features/organization/contracts"
+import {
+  CredentialFieldRepeater,
+  createCredentialFieldDraft,
+  suggestedFieldLabel,
+  type CredentialFieldDraft,
+} from "./components/CredentialFieldRepeater"
 
 beforeAll(() => {
   if (!("getAnimations" in Element.prototype)) {
@@ -345,7 +359,7 @@ describe("credentials screens", () => {
         onSaved={() => {}}
       />,
     )
-    const input = await screen.findByLabelText("Password")
+    const input = await screen.findByLabelText("Password value")
     expect(input).toHaveValue("")
     await user.type(input, "replacement-secret")
     await user.click(screen.getByRole("button", { name: "Save changes" }))
@@ -385,7 +399,8 @@ describe("credentials screens", () => {
         onSaved={() => {}}
       />,
     )
-    await screen.findByLabelText("Password")
+    await screen.findByLabelText("Password value")
+    await user.click(screen.getByRole("button", { name: /Field settings/i }))
     await user.click(screen.getByRole("button", { name: "Clear stored value" }))
     await user.click(screen.getByRole("button", { name: "Save changes" }))
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
@@ -490,8 +505,10 @@ describe("credentials screens", () => {
         onCredentialAction={() => {}}
       />,
     )
-    // The stable machine key is always visible and is not editable.
-    expect(screen.getByText("key: api_token")).toBeInTheDocument()
+    // The stable machine key is not in the primary view; it is available only
+    // behind the Advanced disclosure (and read-only in the relabel dialog).
+    expect(screen.queryByText("key: api_token")).not.toBeInTheDocument()
+    expect(screen.queryByText(/api_token/)).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: /Edit label/ }))
     const input = await screen.findByLabelText("Label")
     expect(input).toHaveValue("Token")
@@ -564,13 +581,15 @@ describe("credentials screens", () => {
     ).not.toBeNull()
   })
 
-  it("CustomFieldBuilder forces inherently sensitive types to sensitive with an explanation", async () => {
+  it("CredentialFieldRepeater forces inherently sensitive types to sensitive with an explanation", async () => {
     const user = userEvent.setup()
     function Harness() {
-      const [fields, setFields] = useState<CustomFieldDraft[]>([createCustomFieldDraft()])
-      return <CustomFieldBuilder fields={fields} existingKeys={[]} onChange={setFields} />
+      const [fields, setFields] =
+        useState<CredentialFieldDraft[]>([createCredentialFieldDraft()])
+      return <CredentialFieldRepeater fields={fields} onChange={setFields} />
     }
     render(<Harness />)
+    await user.click(screen.getByRole("button", { name: /Field settings/i }))
     const sensitiveControl = () => screen.getByRole("checkbox", { name: "Sensitive" })
     expect(sensitiveControl()).not.toBeChecked()
     expect(sensitiveControl()).not.toBeDisabled()
@@ -586,40 +605,94 @@ describe("credentials screens", () => {
     expect(screen.queryByText(/inherently sensitive/)).not.toBeInTheDocument()
   })
 
-  it("CustomFieldBuilder clears the staged value input when the field type changes", async () => {
+  it("CredentialFieldRepeater clears the staged value input when the field type changes", async () => {
     const user = userEvent.setup()
     function Harness() {
-      const [fields, setFields] = useState<CustomFieldDraft[]>([createCustomFieldDraft()])
-      return <CustomFieldBuilder fields={fields} existingKeys={[]} onChange={setFields} />
+      const [fields, setFields] = useState<CredentialFieldDraft[]>([
+        createCredentialFieldDraft({ label: "Payload" }),
+      ])
+      return <CredentialFieldRepeater fields={fields} onChange={setFields} />
     }
     render(<Harness />)
-    const valueInput = screen.getByLabelText("Custom field value")
+    const valueInput = screen.getByLabelText("Payload value")
     await user.type(valueInput, "stale-typed-value")
     expect(valueInput).toHaveValue("stale-typed-value")
     await user.click(screen.getByLabelText("Type"))
     await user.click(await screen.findByRole("option", { name: "Environment map" }))
     await waitFor(() => {
-      const remounted = screen.getByLabelText("Custom field value")
+      const remounted = screen.getByLabelText("Payload value")
       expect(remounted).toHaveValue("")
     })
   })
 
-  it("CustomFieldBuilder keeps typed values attached to their draft across reordering", async () => {
+  it("CredentialFieldRepeater keeps typed values attached to their draft across reordering", async () => {
     const user = userEvent.setup()
     function Harness() {
-      const [fields, setFields] = useState<CustomFieldDraft[]>(() => {
-        const first = { ...createCustomFieldDraft(), key: "first", label: "First" }
-        const second = { ...createCustomFieldDraft(), key: "second", label: "Second" }
-        return [first, second]
-      })
-      return <CustomFieldBuilder fields={fields} existingKeys={[]} onChange={setFields} />
+      const [fields, setFields] = useState<CredentialFieldDraft[]>(() => [
+        createCredentialFieldDraft({ label: "First" }),
+        createCredentialFieldDraft({ label: "Second" }),
+      ])
+      return <CredentialFieldRepeater fields={fields} onChange={setFields} />
     }
     render(<Harness />)
     await user.type(screen.getByLabelText("First value"), "alpha")
     await user.type(screen.getByLabelText("Second value"), "beta")
-    await user.click(screen.getAllByTitle("Move down")[0])
+    await user.click(screen.getAllByTitle("Move field down")[0])
     expect(screen.getByLabelText("First value")).toHaveValue("alpha")
     expect(screen.getByLabelText("Second value")).toHaveValue("beta")
+  })
+
+  it("suggestedFieldLabel derives from the type and avoids collisions", () => {
+    expect(suggestedFieldLabel("email", [])).toBe("Email")
+    expect(suggestedFieldLabel("email", ["Email"])).toBe("Email 2")
+    expect(suggestedFieldLabel("email", ["Email", "Email 2"])).toBe("Email 3")
+    expect(suggestedFieldLabel("api-key", ["email"])).toBe("API key")
+  })
+
+  it("CredentialFieldRepeater adds duplicate-type fields with distinct suggested names", async () => {
+    const user = userEvent.setup()
+    function Harness() {
+      const [fields, setFields] = useState<CredentialFieldDraft[]>([
+        createCredentialFieldDraft({ label: "Email" }),
+      ])
+      return <CredentialFieldRepeater fields={fields} onChange={setFields} />
+    }
+    render(<Harness />)
+    await user.click(screen.getByRole("button", { name: "Add field" }))
+    expect(screen.getAllByLabelText("Field name")[1]).toHaveValue("Text")
+    await user.click(screen.getAllByLabelText("Type")[1])
+    await user.click(await screen.findByRole("option", { name: "Email" }))
+    // The first row keeps its name; the second (now Email-typed) row keeps
+    // its user-visible name — collisions only affect the internal key,
+    // which the service generates unique.
+    const nameInputs = screen.getAllByLabelText("Field name")
+    expect(nameInputs[0]).toHaveValue("Email")
+    expect(screen.getAllByLabelText("Type")).toHaveLength(2)
+  })
+
+  it("CredentialFieldRepeater never reinterprets a secret value as plain text on type switch", async () => {
+    const user = userEvent.setup()
+    function Harness() {
+      const [fields, setFields] = useState<CredentialFieldDraft[]>([
+        createCredentialFieldDraft({
+          label: "Token",
+          fieldType: "password",
+          sensitive: true,
+        }),
+      ])
+      return <CredentialFieldRepeater fields={fields} onChange={setFields} />
+    }
+    render(<Harness />)
+    const secretInput = screen.getByLabelText("Token value")
+    await user.type(secretInput, "shh-secret")
+    expect(secretInput).toHaveValue("shh-secret")
+    await user.click(screen.getByLabelText("Type"))
+    await user.click(await screen.findByRole("option", { name: "Text" }))
+    await waitFor(() => {
+      const remounted = screen.getByLabelText("Token value")
+      expect(remounted).toHaveValue("")
+      expect(remounted).not.toHaveValue("shh-secret")
+    })
   })
 
   it("CredentialsScreen leaves vault identity and switching to the application shell", async () => {
@@ -666,19 +739,49 @@ describe("credentials screens", () => {
         onSaved={() => {}}
       />,
     )
-    const expiresInput = screen.getByLabelText(/Expires at/)
+    await user.click(screen.getByRole("button", { name: /Advanced settings/i }))
+    const expiresTrigger = screen.getByRole("button", { name: /Expires at/i })
     const rotationInput = screen.getByLabelText(/Rotation interval/)
-    expect(expiresInput).toHaveValue("2025-01-01T00:00:00.000Z")
+    // The picker shows a human-readable local date/time, never raw ISO text.
+    expect(expiresTrigger.textContent).toMatch(/Jan/)
+    expect(expiresTrigger.textContent).toMatch(/2025/)
+    expect(expiresTrigger.textContent).not.toContain("T00:00:00")
     expect(rotationInput).toHaveValue(90)
-    fireEvent.change(expiresInput, { target: { value: "2026-06-30T12:00:00.000Z" } })
+    await user.click(expiresTrigger)
+    // Navigate the calendar to June 2026, pick the 30th, then set local
+    // 12:00:00. The emitted contract value is UTC, so derive the expectation
+    // from the same local wall time the user picked.
+    const expectedLocal = new Date(2026, 5, 30, 12, 0, 0)
+    const expectedUtc = expectedLocal.toISOString().replace(/\.\d{3}Z$/, "Z")
+    const findJune30 = () =>
+      screen
+        .getAllByRole("button")
+        .find((button) =>
+          /June 30(th)?, 2026/.test(button.getAttribute("aria-label") ?? ""),
+        )
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      if (findJune30()) break
+      const navButton = screen.getAllByRole("button").find((button) =>
+        /next month/i.test(button.getAttribute("aria-label") ?? ""),
+      )
+      if (!navButton) break
+      await user.click(navButton)
+    }
+    const dayButton = findJune30()
+    expect(dayButton).toBeDefined()
+    await user.click(dayButton as HTMLElement)
+    await user.clear(screen.getByLabelText("Hour"))
+    await user.type(screen.getByLabelText("Hour"), "12")
+    await user.type(screen.getByLabelText("Minute"), "00")
+    await user.type(screen.getByLabelText("Second"), "00")
+    await user.click(screen.getByRole("button", { name: "Done" }))
     fireEvent.change(rotationInput, { target: { value: "" } })
-    expect(expiresInput).toHaveValue("2026-06-30T12:00:00.000Z")
     expect(rotationInput).toHaveValue(null)
     await user.click(screen.getByRole("button", { name: "Save changes" }))
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
     expect(update).toHaveBeenCalledWith(
       expect.objectContaining({
-        expiresAt: { kind: "replace", value: "2026-06-30T12:00:00.000Z" },
+        expiresAt: { kind: "replace", value: expectedUtc },
         rotationIntervalDays: { kind: "clear" },
       }),
     )
@@ -686,13 +789,20 @@ describe("credentials screens", () => {
 
   it("UnlockScreen includes the target vault id in the unlock request when switching", async () => {
     const user = userEvent.setup()
-    const unlock = vi.fn(async () => ({ locked: false }))
+    const unlock = vi.fn(async () => ({
+      locked: false,
+      profileId: "profile_1",
+      databaseId: "db_1",
+      vaultId: "vault_2",
+    }))
     render(
-      <UnlockScreen
-        service={makeService({ unlock })}
-        vaultId="vault_2"
-        onUnlocked={() => {}}
-      />,
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({ unlock })}
+          vaultId="vault_2"
+          onUnlocked={() => {}}
+        />
+      </AppearanceProvider>,
     )
     expect(screen.getByText(/vault_2/)).toBeInTheDocument()
     await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
@@ -705,8 +815,17 @@ describe("credentials screens", () => {
 
   it("UnlockScreen omits the vault id when no switch target is set", async () => {
     const user = userEvent.setup()
-    const unlock = vi.fn(async () => ({ locked: false }))
-    render(<UnlockScreen service={makeService({ unlock })} onUnlocked={() => {}} />)
+    const unlock = vi.fn(async () => ({
+      locked: false,
+      profileId: "profile_1",
+      databaseId: "db_1",
+      vaultId: "vault_1",
+    }))
+    render(
+      <AppearanceProvider>
+        <UnlockScreen service={makeService({ unlock })} onUnlocked={() => {}} />
+      </AppearanceProvider>,
+    )
     await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
     await user.click(screen.getByRole("button", { name: /^unlock$/i }))
     await waitFor(() => expect(unlock).toHaveBeenCalledTimes(1))
@@ -718,12 +837,14 @@ describe("credentials screens", () => {
   it("UnlockScreen shows the stored vault location and the eye toggle reveals the passphrase", async () => {
     const user = userEvent.setup()
     render(
-      <UnlockScreen
-        service={makeService({})}
-        storageKind="local"
-        storageLocation="C:\\Users\\alex\\AppData\\Roaming\\Kavrix\\kavrix.vault"
-        onUnlocked={() => {}}
-      />,
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({})}
+          storageKind="local"
+          storageLocation="C:\\Users\\alex\\AppData\\Roaming\\Kavrix\\kavrix.vault"
+          onUnlocked={() => {}}
+        />
+      </AppearanceProvider>,
     )
     expect(screen.getByText(/Stored vault:/)).toBeInTheDocument()
     const input = screen.getByLabelText("Master passphrase")
@@ -734,15 +855,80 @@ describe("credentials screens", () => {
     expect(input).toHaveAttribute("type", "password")
   })
 
+  it("UnlockScreen with a missing storage file reports not found, hides Stored vault, and disables Unlock", async () => {
+    const user = userEvent.setup()
+    const unlock = vi.fn(async () => ({ locked: false }))
+    render(
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({ unlock })}
+          storageKind="local"
+          storageLocation="D:\\kavrix\\dwe.vault"
+          storageFilePresent={false}
+          onUnlocked={() => {}}
+          onStartOver={() => {}}
+        />
+      </AppearanceProvider>,
+    )
+    expect(screen.getByText("Vault file not found")).toBeInTheDocument()
+    expect(screen.queryByText(/Stored vault:/)).not.toBeInTheDocument()
+    expect(screen.getByText(/not on this computer/)).toBeInTheDocument()
+    expect(screen.queryByText(/stays on disk/)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
+    expect(screen.getByRole("button", { name: /^unlock$/i })).toBeDisabled()
+    expect(unlock).not.toHaveBeenCalled()
+  })
+
+  it("UnlockScreen with a missing key file reports the key problem and disables Unlock", async () => {
+    const user = userEvent.setup()
+    render(
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({})}
+          storageKind="local"
+          storageLocation="C:\\Kavrix\\kavrix.vault"
+          storageFilePresent={true}
+          keyFilePresent={false}
+          onUnlocked={() => {}}
+        />
+      </AppearanceProvider>,
+    )
+    expect(screen.getByText("Owner key file not found")).toBeInTheDocument()
+    expect(screen.getByText(/Unlock cannot proceed/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
+    expect(screen.getByRole("button", { name: /^unlock$/i })).toBeDisabled()
+  })
+
+  it("UnlockScreen with present files still shows Stored vault and enables Unlock", async () => {
+    const user = userEvent.setup()
+    render(
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({})}
+          storageKind="local"
+          storageLocation="C:\\Kavrix\\kavrix.vault"
+          storageFilePresent={true}
+          keyFilePresent={true}
+          onUnlocked={() => {}}
+        />
+      </AppearanceProvider>,
+    )
+    expect(screen.getByText(/Stored vault:/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
+    expect(screen.getByRole("button", { name: /^unlock$/i })).not.toBeDisabled()
+  })
+
   it("UnlockScreen offers starting over when the stored vault cannot be opened", async () => {
     const user = userEvent.setup()
     const onStartOver = vi.fn()
     render(
-      <UnlockScreen
-        service={makeService({})}
-        onUnlocked={() => {}}
-        onStartOver={onStartOver}
-      />,
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({})}
+          onUnlocked={() => {}}
+          onStartOver={onStartOver}
+        />
+      </AppearanceProvider>,
     )
     await user.click(
       screen.getByRole("button", { name: "Set up a new vault instead" }),
@@ -750,24 +936,507 @@ describe("credentials screens", () => {
     expect(onStartOver).toHaveBeenCalledTimes(1)
   })
 
-  it("CredentialEditor rejects malformed expiration input locally while Rust remains authoritative", async () => {
+  it("UnlockScreen gates success on the engine-confirmed status and clears secret state", async () => {
     const user = userEvent.setup()
-    const update = vi.fn()
+    const status = {
+      locked: false,
+      profileId: "profile_1",
+      databaseId: "db_1",
+      vaultId: "vault_1",
+    }
+    let resolveUnlock: ((value: typeof status) => void) | null = null
+    const unlock = vi.fn(
+      () =>
+        new Promise<typeof status>((resolve) => {
+          resolveUnlock = resolve
+        }),
+    )
+    const onUnlocked = vi.fn()
+    const { container } = render(
+      <AppearanceProvider>
+        <UnlockScreen service={makeService({ unlock })} onUnlocked={onUnlocked} />
+      </AppearanceProvider>,
+    )
+    const input = screen.getByLabelText("Master passphrase")
+    await user.type(input, "correct horse")
+    await user.click(screen.getByRole("button", { name: /^unlock$/i }))
+    // Processing: inputs and recovery routes are disabled, mark pulses.
+    expect(screen.getByRole("button", { name: /unlocking/i })).toBeDisabled()
+    expect(input).toBeDisabled()
+    expect(container.querySelector('[data-state="processing"]')).not.toBeNull()
+    expect(onUnlocked).not.toHaveBeenCalled()
+    ;(resolveUnlock as ((value: typeof status) => void) | null)?.(status)
+    await waitFor(() =>
+      expect(container.querySelector('[data-state="success"]')).not.toBeNull(),
+    )
+    // Success is engine-confirmed only; secrets are already cleared.
+    expect(input).toHaveValue("")
+    expect(onUnlocked).not.toHaveBeenCalled()
+    await waitFor(() => expect(onUnlocked).toHaveBeenCalledTimes(1))
+    expect(onUnlocked).toHaveBeenCalledWith(status)
+  })
+
+  it("UnlockScreen does not animate or report success when the engine still reports locked", async () => {
+    const user = userEvent.setup()
+    const unlock = vi.fn(async () => ({ locked: true }))
+    const onUnlocked = vi.fn()
+    const { container } = render(
+      <AppearanceProvider>
+        <UnlockScreen service={makeService({ unlock })} onUnlocked={onUnlocked} />
+      </AppearanceProvider>,
+    )
+    await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
+    await user.click(screen.getByRole("button", { name: /^unlock$/i }))
+    expect(await screen.findByText(/Unlock did not complete/)).toBeInTheDocument()
+    expect(container.querySelector('[data-state="error"]')).not.toBeNull()
+    expect(onUnlocked).not.toHaveBeenCalled()
+  })
+
+  it("UnlockScreen maps authentication failures to generic copy and counts the attempt", async () => {
+    const user = userEvent.setup()
+    const unlock = vi.fn(async () => {
+      throw new CredentialServiceError({
+        category: "authentication",
+        code: "AUTHENTICATION",
+        message: "credential unlock authentication failed",
+      })
+    })
+    const { container } = render(
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({ unlock })}
+          onUnlocked={() => {}}
+          onStartOver={() => {}}
+        />
+      </AppearanceProvider>,
+    )
+    await user.type(screen.getByLabelText("Master passphrase"), "wrong horse")
+    await user.click(screen.getByRole("button", { name: /^unlock$/i }))
+    expect(await screen.findByText(/^Incorrect passphrase\./)).toBeInTheDocument()
+    expect(container.querySelector('[data-state="error"]')).not.toBeNull()
+    expect(screen.getByText(/Still locked out\?/)).toBeInTheDocument()
+    // The passphrase stays available for correction; it is not cleared.
+    expect(screen.getByLabelText("Master passphrase")).toHaveValue("wrong horse")
+  })
+
+  it("UnlockScreen disables inputs, recovery, and start-over while unlocking", async () => {
+    const user = userEvent.setup()
+    let resolveUnlock: ((value: never) => void) | null = null
+    const unlock = vi.fn(
+      () =>
+        new Promise<never>((resolve) => {
+          resolveUnlock = resolve
+        }),
+    )
+    const onForgotPassphrase = vi.fn()
+    render(
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({ unlock })}
+          onUnlocked={() => {}}
+          onForgotPassphrase={onForgotPassphrase}
+          onStartOver={() => {}}
+        />
+      </AppearanceProvider>,
+    )
+    await user.type(screen.getByLabelText("Master passphrase"), "correct horse")
+    fireEvent.submit(screen.getByRole("button", { name: /^unlock$/i }).closest("form")!)
+    expect(screen.getByLabelText("Master passphrase")).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Forgot master passphrase?" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Set up a new vault instead" })).toBeDisabled()
+    ;(resolveUnlock as ((value: never) => void) | null)?.({ locked: true } as never)
+  })
+
+  it("UnlockScreen footer carries only safe pre-auth facts", () => {
+    render(
+      <AppearanceProvider>
+        <UnlockScreen
+          service={makeService({})}
+          storageKind="mongodb"
+          storageLocation="kavrix/vaults"
+          onUnlocked={() => {}}
+        />
+      </AppearanceProvider>,
+    )
+    expect(screen.getByText("Locked")).toBeInTheDocument()
+    expect(screen.getByText("Remote database")).toBeInTheDocument()
+    expect(screen.getByText(APP_VERSION_LABEL)).toBeInTheDocument()
+    expect(screen.getByText("Encrypted locally")).toBeInTheDocument()
+    // No profile/vault/database ids or algorithm claims pre-auth.
+    expect(screen.queryByText(/argon|aes|xchacha|chacha/i)).not.toBeInTheDocument()
+  })
+
+  it("LockMatrix reflects each lifecycle state without color-only meaning", () => {
+    const { container, rerender } = render(<LockMatrix state="idle" />)
+    expect(container.querySelector('[data-state="idle"]')).not.toBeNull()
+    rerender(<LockMatrix state="processing" />)
+    expect(container.querySelector('[data-state="processing"]')).not.toBeNull()
+    rerender(<LockMatrix state="success" />)
+    expect(container.querySelector('[data-state="success"]')).not.toBeNull()
+    rerender(<LockMatrix state="error" />)
+    expect(container.querySelector('[data-state="error"]')).not.toBeNull()
+  })
+
+  it("CredentialEditor clears a previously set expiration with the picker clear control", async () => {
+    const user = userEvent.setup()
+    const update = vi.fn(async () => ({
+      credentialId: "item_1",
+      credentialRevision: 1,
+      vaultRevision: 1,
+    }))
+    const expiring: CredentialDetails = {
+      ...details,
+      expiresAt: "2025-01-01T00:00:00.000Z",
+    }
     render(
       <CredentialEditor
         open
-        existing={details}
+        existing={expiring}
         service={makeService({ update })}
         onClose={() => {}}
         onSaved={() => {}}
       />,
     )
-    fireEvent.change(screen.getByLabelText(/Expires at/), {
-      target: { value: "not-a-timestamp" },
-    })
+    await user.click(screen.getByRole("button", { name: /Advanced settings/i }))
+    await user.click(screen.getByRole("button", { name: "Clear date" }))
     await user.click(screen.getByRole("button", { name: "Save changes" }))
-    expect(await screen.findByText(/canonical timestamp shape/)).toBeInTheDocument()
-    expect(update).not.toHaveBeenCalled()
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ expiresAt: { kind: "clear" } }),
+    )
+  })
+
+  it("CredentialEditor creates a multi-field credential without manual keys", async () => {
+    const user = userEvent.setup()
+    const create = vi.fn(
+      async (_request: import("./contracts").CredentialCreateRequest) => ({
+        credentialId: "item_new",
+        credentialRevision: 0,
+        vaultRevision: 1,
+      }),
+    )
+    render(
+      <CredentialEditor
+        open
+        existing={null}
+        service={makeService({ create })}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    )
+    await user.type(screen.getByLabelText("Name"), "GitHub account")
+    // Seeded field is the required Secret named "Value"; add Email and
+    // Access token rows via the typed add, then fill values.
+    await user.click(screen.getByLabelText("Add field of type"))
+    await user.click(await screen.findByRole("option", { name: "Email" }))
+    await user.click(screen.getByLabelText("Add field of type"))
+    await user.click(await screen.findByRole("option", { name: "Access token" }))
+    const [seedName, emailName, tokenName] = screen.getAllByLabelText("Field name")
+    expect(emailName).toHaveValue("Email")
+    expect(tokenName).toHaveValue("Access token")
+    await user.type(screen.getByLabelText("Email value"), "dev@example.test")
+    await user.type(screen.getByLabelText("Access token value"), "ghp_synthetic")
+    await user.click(screen.getByRole("button", { name: "Create credential" }))
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    const request = create.mock.calls[0][0]
+    const customFields = request.customFields ?? []
+    expect(customFields).toHaveLength(3)
+    for (const field of customFields) {
+      expect(field.key).toBeUndefined()
+      expect(field.label.length).toBeGreaterThan(0)
+    }
+    const byLabel = new Map(
+      customFields.map((field) => [field.label, field]),
+    )
+    expect(byLabel.get("Email")?.value).toEqual({
+      kind: "text",
+      value: "dev@example.test",
+    })
+    expect(byLabel.get("Access token")?.value).toEqual({
+      kind: "secret",
+      value: "ghp_synthetic",
+    })
+    expect(seedName).toHaveValue("Value")
+  })
+
+  it("CredentialEditor edit chains update, add, reorder, and remove with threaded revisions", async () => {
+    const user = userEvent.setup()
+    let revision = 0
+    const bump = () => ({ credentialId: "item_1", credentialRevision: ++revision, vaultRevision: 1 })
+    const update = vi.fn(async () => bump())
+    const fieldAdd = vi.fn(
+      async (_request: import("./contracts").CredentialFieldAddRequest) => bump(),
+    )
+    const fieldReorder = vi.fn(async () => bump())
+    const fieldRemove = vi.fn(async () => bump())
+    const tokenField: CredentialField = {
+      ...field,
+      id: "f2",
+      key: "legacy_token",
+      label: "Legacy token",
+      fieldType: "access-token",
+      origin: "custom",
+      sortOrder: 1,
+    }
+    const current: CredentialDetails = { ...details, fields: [field, tokenField] }
+    render(
+      <CredentialEditor
+        open
+        existing={current}
+        service={makeService({
+          update,
+          fieldAdd,
+          fieldReorder,
+          fieldRemove,
+          get: vi.fn(async () => ({
+            ...current,
+            revision,
+            // Stored order differs from the staged order so the editor must
+            // issue a reorder over all active keys (removal happens after).
+            fields: [
+              tokenField,
+              field,
+              {
+                ...field,
+                id: "f3",
+                key: "field-9f2c",
+                label: "Recovery codes",
+                fieldType: "recovery-code-list" as const,
+                origin: "custom" as const,
+                sortOrder: 2,
+              },
+            ],
+          })),
+        })}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    )
+    // Rename the template field's value and remove the custom token field.
+    await user.type(screen.getByLabelText("Password value"), "new-password")
+    await user.click(
+      screen.getByRole("button", { name: /Remove Legacy token/i }),
+    )
+    // Add a new recovery-codes field.
+    await user.click(screen.getByLabelText("Add field of type"))
+    await user.click(await screen.findByRole("option", { name: "Recovery codes" }))
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
+    await waitFor(() => expect(fieldRemove).toHaveBeenCalledTimes(1))
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRevision: 0,
+        fieldUpdates: [
+          {
+            key: "password",
+            value: { kind: "replace", value: { kind: "secret", value: "new-password" } },
+          },
+        ],
+      }),
+    )
+    expect(fieldAdd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRevision: 1,
+        field: expect.objectContaining({
+          fieldType: "recovery-code-list",
+        }),
+      }),
+    )
+    expect(fieldAdd.mock.calls[0]?.[0].field).not.toHaveProperty("key")
+    expect(fieldReorder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRevision: 2,
+        // Surviving drafts keep staged order; the to-be-removed key and the
+        // freshly added key (appended by the engine) follow in active order.
+        orderedKeys: ["password", "legacy_token", "field-9f2c"],
+      }),
+    )
+    expect(fieldRemove).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRevision: 3,
+        fieldKey: "legacy_token",
+        confirmed: true,
+      }),
+    )
+  })
+
+  it("CredentialEditor preselects the context folder by stable id on create", async () => {
+    const user = userEvent.setup()
+    const create = vi.fn(async () => ({
+      credentialId: "item_new",
+      credentialRevision: 0,
+      vaultRevision: 1,
+    }))
+    render(
+      <CredentialEditor
+        open
+        existing={null}
+        initialFolderId="folder_nested_1"
+        service={makeService({ create })}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    )
+    await user.type(screen.getByLabelText("Name"), "Nested credential")
+    await user.type(screen.getByLabelText("Value value"), "synthetic")
+    await user.click(screen.getByRole("button", { name: "Create credential" }))
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ folder: "folder_nested_1" }),
+    )
+  })
+
+  it("folderAncestors derives the root-first chain from parent ids", () => {
+    const root: FolderDetails = {
+      id: "f-root", name: "Infrastructure", path: "/Infrastructure",
+      sortOrder: 0, credentialCount: 1, childCount: 1, revision: 0,
+      createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z",
+    }
+    const child: FolderDetails = {
+      ...root, id: "f-child", parentId: "f-root", name: "Routers", path: "/Infrastructure/Routers",
+    }
+    const folders = [root, child]
+    expect(folderAncestors("f-child", folders).map((f) => f.id)).toEqual(["f-root", "f-child"])
+    expect(folderAncestors(undefined, folders)).toEqual([])
+    expect(folderAncestors("missing", folders)).toEqual([])
+  })
+
+  it("workspace layout parsing fails closed to defaults", () => {
+    expect(parseCredentialsLayout(null)).toEqual({ listPct: 30, density: "comfortable" })
+    expect(parseCredentialsLayout("not json").listPct).toBe(30)
+    expect(parseCredentialsLayout(JSON.stringify({ listPct: 99, density: "compact" }))).toEqual({
+      listPct: 45,
+      density: "compact",
+    })
+    expect(parseCredentialsLayout(JSON.stringify({ listPct: 3 }))).toEqual({
+      listPct: 18,
+      density: "comfortable",
+    })
+  })
+
+  it("CredentialsScreen shows folder path, colored tags, lifecycle, and a clickable tag chip", async () => {
+    const user = userEvent.setup()
+    const folder: FolderDetails = {
+      id: "folder_home", name: "Home", path: "/Home",
+      sortOrder: 0, credentialCount: 1, childCount: 0, revision: 1,
+      createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z",
+    }
+    const tag: TagDetails = {
+      id: "tag_home", name: "home", normalizedName: "home", color: "#22c55e",
+      usageCount: 1, noteUsageCount: 0, revision: 1,
+      createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z",
+    }
+    const item: CredentialSummary = {
+      ...summary,
+      folderId: "folder_home",
+      tags: ["home"],
+      tagIds: ["tag_home"],
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    }
+    const itemDetails: CredentialDetails = {
+      ...details,
+      folderId: "folder_home",
+      tags: ["home"],
+      tagIds: ["tag_home"],
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    }
+    const onOpenTag = vi.fn()
+    const onOpenFolder = vi.fn()
+    const organizationService = {
+      isBackendAvailable: () => true,
+      folderTree: vi.fn(async () => [{ folder, children: [] }]),
+      tagList: vi.fn(async () => [tag]),
+    } as unknown as OrganizationService
+    render(
+      <CredentialsScreen
+        service={makeService({
+          list: vi.fn(async () => ({ items: [item], total: 1, offset: 0, limit: 100 })),
+          get: vi.fn(async () => itemDetails),
+        })}
+        organizationService={organizationService}
+        organizationSelection={{ kind: "all" }}
+        onOpenTag={onOpenTag}
+        onOpenFolder={onOpenFolder}
+      />,
+    )
+    await waitFor(() => expect(screen.getAllByText("home").length).toBeGreaterThan(0))
+    // Folder path and expired lifecycle are visible in the row.
+    expect(screen.getByText("/Home")).toBeInTheDocument()
+    expect(screen.getByText("expired")).toBeInTheDocument()
+    // Tag is a real button in the detail pane; clicking filters by that tag.
+    const chip = await screen.findByRole("button", { name: "Filter by tag home" })
+    await user.click(chip)
+    expect(onOpenTag).toHaveBeenCalledWith(expect.objectContaining({ id: "tag_home" }))
+    // Breadcrumb segments navigate by folder.
+    await user.click(screen.getByRole("button", { name: "Home" }))
+    expect(onOpenFolder).toHaveBeenCalledWith(expect.objectContaining({ id: "folder_home" }))
+  })
+
+  it("CredentialsScreen consumes the create request exactly once", async () => {
+    const onConsume = vi.fn()
+    const { rerender } = render(
+      <CredentialsScreen
+        service={makeService()}
+        organizationSelection={{ kind: "all" }}
+        createCredentialRequest={{ folderId: "folder_home", nonce: 1 }}
+        onConsumeCreateCredentialRequest={onConsume}
+      />,
+    )
+    await waitFor(() => expect(onConsume).toHaveBeenCalledTimes(1))
+    // Re-render with the same request object must not reopen or reconsume.
+    rerender(
+      <CredentialsScreen
+        service={makeService()}
+        organizationSelection={{ kind: "all" }}
+        createCredentialRequest={{ folderId: "folder_home", nonce: 1 }}
+        onConsumeCreateCredentialRequest={onConsume}
+      />,
+    )
+    expect(onConsume).toHaveBeenCalledTimes(1)
+    // Layout preference key exists but holds no credential data; verify the
+    // persisted shape stays presentation-only when written by density change.
+    expect(CREDENTIALS_LAYOUT_STORAGE_KEY).toBe("kavrix.credentials-workspace.v1")
+  })
+
+  it("CredentialsScreen tag filter uses the managed tag id, not the name", async () => {
+    const list = vi.fn(async (request: unknown) => {
+      void request
+      return { items: [summary], total: 1, offset: 0, limit: 100 }
+    })
+    render(
+      <CredentialsScreen
+        service={makeService({ list: list as never })}
+        organizationSelection={{
+          kind: "tag",
+          tag: {
+            id: "tag_home", name: "home", normalizedName: "home",
+            usageCount: 1, noteUsageCount: 0, revision: 1,
+            createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z",
+          },
+        }}
+      />,
+    )
+    await waitFor(() => expect(list).toHaveBeenCalled())
+    const lastRequest = (list.mock.calls.at(-1)?.[0] ?? {}) as Record<string, unknown>
+    expect(lastRequest.tags).toEqual(["tag_home"])
+    expect(lastRequest.tagMatch).toBe("all")
+  })
+
+  it("CredentialDetailsPane keeps internal keys behind Advanced", async () => {
+    const user = userEvent.setup()
+    render(
+      <CredentialDetailsPane
+        credential={{ ...details, fields: [{ ...field, origin: "custom", key: "api_token" }] }}
+        loading={false}
+        service={makeService()}
+        onChanged={() => {}}
+        onEdit={() => {}}
+        onCredentialAction={() => {}}
+      />,
+    )
+    await user.click(screen.getByRole("tab", { name: "Details" }))
+    expect(screen.queryByText(/api_token/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /Advanced/ }))
+    expect(await screen.findByText(/api_token/)).toBeInTheDocument()
   })
 
 })

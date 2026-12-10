@@ -48,13 +48,20 @@ export function CompletionStep({
     }
   }
 
+  const registered = result?.outcome === "registered"
   const verifications = result
-    ? [
-        ["Owner key authenticated", result.verification.keyFileAuthenticated],
-        ["Datastore readback authenticated", result.verification.datastoreReadbackAuthenticated],
-        ["Recovery kit authenticated", result.verification.recoveryKitAuthenticated],
-        ["Profile selected", result.verification.profileSelected],
-      ] as const
+    ? registered
+      ? [
+          ["Owner key authenticated", result.verification.keyFileAuthenticated],
+          ["Key bound to database in storage", result.verification.datastoreReadbackAuthenticated],
+          ["Profile selected", result.verification.profileSelected],
+        ] as const
+      : [
+          ["Owner key authenticated", result.verification.keyFileAuthenticated],
+          ["Datastore readback authenticated", result.verification.datastoreReadbackAuthenticated],
+          ["Recovery kit authenticated", result.verification.recoveryKitAuthenticated],
+          ["Profile selected", result.verification.profileSelected],
+        ] as const
     : []
 
   return (
@@ -75,11 +82,12 @@ export function CompletionStep({
             <CircleCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
             <div className="min-w-0">
               <h2 className="text-section-title font-semibold tracking-tight">
-                Vault initialized
+                {registered ? "Existing vault registered" : "Vault initialized"}
               </h2>
               <p className="mt-1 text-sm leading-5 text-muted-foreground">
-                The engine verified every protected artifact before reporting
-                this {result.storageType === "local" ? "local" : "MongoDB"} result.
+                {registered
+                  ? `Your passphrase opened the owner key file and the key is bound to a database in this ${result.storageType === "local" ? "local" : "MongoDB"} storage. The vault itself was not changed.`
+                  : `The engine verified every protected artifact before reporting this ${result.storageType === "local" ? "local" : "MongoDB"} result.`}
               </p>
             </div>
           </div>
@@ -101,9 +109,13 @@ export function CompletionStep({
 
           <DetailList columns={2}>
             <DetailItem mono label="Profile" value={sanitizeDisplayText(result.profileId)} />
-            <DetailItem mono label="Vault ID" value={sanitizeDisplayText(result.vaultId)} />
+            {result.vaultId ? (
+              <DetailItem mono label="Vault ID" value={sanitizeDisplayText(result.vaultId)} />
+            ) : null}
             <DetailItem mono className="md:col-span-2" label="Storage location" value={sanitizeDisplayText(result.storageLocation)} />
-            <DetailItem mono className="md:col-span-2" label="Recovery kit" value={sanitizeDisplayText(result.recoveryFile)} />
+            {registered ? null : (
+              <DetailItem mono className="md:col-span-2" label="Recovery kit" value={sanitizeDisplayText(result.recoveryFile)} />
+            )}
           </DetailList>
         </section>
       )}
@@ -112,7 +124,7 @@ export function CompletionStep({
         <section className="flex flex-col gap-3" aria-label="Open a workspace">
           <p className="text-sm leading-5 text-muted-foreground">
             Unlock the vault once, then land in the workspace you choose.
-            Both options open the same initialized vault.
+            Both options open the same {registered ? "registered" : "initialized"} vault.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button type="button" onClick={() => onOpenWorkspace("credentials")}>
@@ -135,15 +147,23 @@ export function CompletionStep({
         <h2 className="text-section-title font-semibold">Finishing up</h2>
         {result !== null ? (
           <ul className="list-inside list-disc space-y-2 text-sm leading-6 text-muted-foreground">
-            <li>
-              Move the recovery kit to separate secure storage and keep its
-              passphrase independent. Together they are the only way back into
-              your data if the master passphrase is lost.
-            </li>
+            {registered ? (
+              <li>
+                Keep the container, owner key file, and its recovery kit
+                together and backed up. The recovery kit from the original
+                setup remains the way back in if the master passphrase is lost.
+              </li>
+            ) : (
+              <li>
+                Move the recovery kit to separate secure storage and keep its
+                passphrase independent. Together they are the only way back into
+                your data if the master passphrase is lost.
+              </li>
+            )}
             <li>
               You can close this window when you are done. Your passphrases were
-              cleared from the form after initialization, and the encrypted
-              files do not depend on this window staying open.
+              cleared from the form after {registered ? "registration" : "initialization"},
+              and the encrypted files do not depend on this window staying open.
             </li>
           </ul>
         ) : (

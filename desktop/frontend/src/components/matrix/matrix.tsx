@@ -266,12 +266,18 @@ export function DotGridLoader({
 }
 
 /**
- * Vault lock mark: a looping dot assembly in the shape of a padlock.
+ * Vault lock mark: a dot-matrix padlock that reflects the real auth lifecycle.
  *
- * Purely presentational identity, so it is hidden from assistive technology;
- * it never encodes lock state (that comes from the engine status elsewhere).
- * The dots sweep in a hardware-bounce loop (see `.matrix-lock-dot`) and the
- * animation stops entirely under reduced/off motion.
+ * Purely presentational, so it is hidden from assistive technology (status
+ * text elsewhere carries the state). The `state` prop mirrors what the engine
+ * has actually reported:
+ *
+ * - `idle` — the staggered assembly loop rests and repeats (identity only).
+ * - `processing` — dots pulse in place while the Rust unlock is in flight.
+ * - `success` — every dot is lit; rendered only after the engine confirmed.
+ * - `error` — dots dim to a flat rest level after a failed attempt.
+ *
+ * Reduced/off motion kills every animation variant (see `.matrix-lock-dot`).
  */
 const LOCK_GLYPH = [
   "..###..",
@@ -283,9 +289,21 @@ const LOCK_GLYPH = [
   "#######",
 ] as const
 
-export function LockMatrix({ className }: { className?: string }) {
+export type LockMatrixState = "idle" | "processing" | "success" | "error"
+
+export function LockMatrix({
+  state = "idle",
+  className,
+}: {
+  state?: LockMatrixState
+  className?: string
+}) {
   return (
-    <div className={cn("inline-grid grid-cols-7 gap-1", className)} aria-hidden="true">
+    <div
+      className={cn("inline-grid grid-cols-7 gap-1", className)}
+      aria-hidden="true"
+      data-state={state}
+    >
       {LOCK_GLYPH.flatMap((row, y) =>
         [...row].map((cell, x) => (
           <span

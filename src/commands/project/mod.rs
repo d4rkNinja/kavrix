@@ -7,6 +7,7 @@ pub(crate) mod init;
 pub(crate) mod list;
 pub(crate) mod remove;
 pub(crate) mod rename;
+pub(crate) mod root;
 pub(crate) mod show;
 
 /// Builds this non-executing command group.
@@ -24,4 +25,5 @@ pub(crate) fn command() -> clap::Command {
         .subcommand(remove::command())
         .subcommand(duplicate::command())
         .subcommand(default_env::command())
+        .subcommand(root::command())
 }

@@ -8,7 +8,9 @@ use crate::commands::support::credential::{
     credential_error, explicit, flag, json_outcome, json_requested, text_outcome, unlock,
 };
 use crate::core::context::AppContext;
-use crate::core::contracts::{CommandInvocation, CommandOutcome};
+use crate::core::contracts::{
+    CommandInvocation, CommandOutcome, ProjectRootStore, ProjectRootStoreError,
+};
 use crate::core::errors::AppError;
 use crate::modules::activity::{UsageListRequest, UsageService};
 use crate::modules::environment::{
@@ -18,7 +20,10 @@ use crate::modules::environment::{
 use crate::modules::execution::{
     ExecutionService, ManagedRunPreview, ManagedRunRequest, ManagedRunResult,
 };
-use crate::modules::project::{ProjectError, ProjectService};
+use crate::modules::project::{
+    ProjectError, ProjectService, RunConfigurationPatch, RunConfigurationService,
+    RunConfigurationSummary,
+};
 
 fn project_error(error: ProjectError) -> AppError {
     credential_error(error)
@@ -48,14 +53,60 @@ fn usage_service(context: &AppContext) -> Result<std::sync::Arc<UsageService>, A
 fn execution_service(context: &AppContext) -> Result<std::sync::Arc<ExecutionService>, AppError> {
     context.services().execution_service::<ExecutionService>()
 }
+fn run_configuration_service(
+    context: &AppContext,
+) -> Result<std::sync::Arc<RunConfigurationService>, AppError> {
+    context
+        .services()
+        .run_configuration_service::<RunConfigurationService>()
+}
+fn project_roots(context: &AppContext) -> Result<std::sync::Arc<dyn ProjectRootStore>, AppError> {
+    context.services().project_root_store()
+}
+fn roots_error(error: ProjectRootStoreError) -> AppError {
+    match error.category() {
+        "validation" => AppError::usage(error.to_string()),
+        _ => AppError::internal(error.to_string()),
+    }
+}
+fn repeated_values(matches: &ArgMatches, id: &str) -> Vec<String> {
+    matches
+        .get_many::<String>(id)
+        .map(|values| values.cloned().collect())
+        .unwrap_or_default()
+}
+fn optional_timeout_ms(matches: &ArgMatches) -> Result<Option<u64>, AppError> {
+    match explicit(matches, "timeout-ms") {
+        Some(raw) => raw
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| AppError::usage("--timeout-ms expects a whole number of milliseconds")),
+        None => Ok(None),
+    }
+}
+fn optional_conflict_strategy(matches: &ArgMatches) -> Result<Option<String>, AppError> {
+    match explicit(matches, "on-conflict") {
+        Some(raw) if matches!(raw.as_str(), "reject" | "lastWins") => Ok(Some(raw)),
+        Some(_) => Err(AppError::usage("--on-conflict expects reject or lastWins")),
+        None => Ok(None),
+    }
+}
+pub(crate) fn run_configuration_summary_json(row: &RunConfigurationSummary) -> Value {
+    json!({"id":row.id,"projectId":row.project_id,"vaultId":row.vault_id,"name":row.name,"description":row.description,"executable":row.executable,"arguments":row.arguments,"workingDirectory":row.working_directory,"environments":row.environments,"timeoutMs":row.timeout_ms,"conflictStrategy":row.conflict_strategy,"isDefault":row.is_default,"revision":row.revision,"createdAt":row.created_at,"updatedAt":row.updated_at})
+}
+fn run_config_receipt_json(
+    receipt: &crate::modules::project::RunConfigurationMutationReceipt,
+) -> Value {
+    json!({"projectId":receipt.project_id,"runConfigurationId":receipt.run_configuration_id,"runConfigurationRevision":receipt.run_configuration_revision,"vaultRevision":receipt.vault_revision})
+}
 
 pub(crate) fn project_summary_json(row: &crate::modules::project::ProjectSummary) -> Value {
-    json!({"id":row.id,"vaultId":row.vault_id,"name":row.name,"description":row.description,"icon":row.icon,"color":row.color,"defaultEnvironmentId":row.default_environment_id,"environmentCount":row.environment_count,"variableCount":row.variable_count,"revision":row.revision,"createdAt":row.created_at,"updatedAt":row.updated_at,"lastUsedAt":row.last_used_at})
+    json!({"id":row.id,"vaultId":row.vault_id,"name":row.name,"description":row.description,"icon":row.icon,"color":row.color,"workingDirectory":row.working_directory,"defaultEnvironmentId":row.default_environment_id,"environmentCount":row.environment_count,"variableCount":row.variable_count,"revision":row.revision,"createdAt":row.created_at,"updatedAt":row.updated_at,"lastUsedAt":row.last_used_at})
 }
 pub(crate) fn environment_summary_json(
     row: &crate::modules::environment::EnvironmentSummary,
 ) -> Value {
-    json!({"id":row.id,"projectId":row.project_id,"vaultId":row.vault_id,"name":row.name,"description":row.description,"variableCount":row.variable_count,"sensitiveCount":row.sensitive_count,"revision":row.revision,"createdAt":row.created_at,"updatedAt":row.updated_at,"isDefault":row.is_default})
+    json!({"id":row.id,"projectId":row.project_id,"vaultId":row.vault_id,"name":row.name,"description":row.description,"workingDirectory":row.working_directory,"variableCount":row.variable_count,"sensitiveCount":row.sensitive_count,"revision":row.revision,"createdAt":row.created_at,"updatedAt":row.updated_at,"isDefault":row.is_default})
 }
 fn mutation_json(receipt: &crate::modules::project::ProjectMutationReceipt) -> Value {
     json!({"projectId":receipt.project_id,"projectRevision":receipt.project_revision,"vaultRevision":receipt.vault_revision})
@@ -164,8 +215,23 @@ pub(crate) fn run_project_edit(
             current.revision,
             explicit(matches, "name").as_deref(),
             explicit(matches, "description").map(Some),
-            explicit(matches, "icon").map(Some),
-            explicit(matches, "color").map(Some),
+            // Clear flags win over simultaneous values, mirroring
+            // `run_folder_edit`: absent = keep, present = replace.
+            if flag(matches, "clear-icon") {
+                Some(None)
+            } else {
+                explicit(matches, "icon").map(Some)
+            },
+            if flag(matches, "clear-color") {
+                Some(None)
+            } else {
+                explicit(matches, "color").map(Some)
+            },
+            if flag(matches, "clear-working-directory") {
+                Some(None)
+            } else {
+                explicit(matches, "working-directory").map(Some)
+            },
         )
         .map_err(project_error)?;
     if json_requested(matches, invocation.json_requested()) {
@@ -269,6 +335,7 @@ pub(crate) fn run_env_create(
             positional(matches, "project")?,
             positional(matches, "name")?,
             explicit(matches, "description"),
+            explicit(matches, "working-directory"),
         )
         .map_err(project_error)?;
     if json_requested(matches, invocation.json_requested()) {
@@ -394,6 +461,11 @@ pub(crate) fn run_env_edit(
             current.revision,
             explicit(matches, "name").as_deref(),
             explicit(matches, "description").map(Some),
+            if flag(matches, "clear-working-directory") {
+                Some(None)
+            } else {
+                explicit(matches, "working-directory").map(Some)
+            },
         )
         .map_err(project_error)?;
     if json_requested(matches, invocation.json_requested()) {
@@ -530,15 +602,36 @@ pub(crate) fn run_env_import(
         Some("replace") => DotenvConflictStrategy::Replace,
         _ => DotenvConflictStrategy::Reject,
     };
-    let receipt = service
-        .import_dotenv(
-            vault(matches).as_deref(),
-            project,
-            environment,
-            &bytes,
-            strategy,
-        )
-        .map_err(project_error)?;
+    let receipt = if let Some(only) = explicit(matches, "only") {
+        let selected: Vec<String> = only
+            .split(',')
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .collect();
+        if selected.is_empty() {
+            return Err(AppError::usage("--only requires at least one name"));
+        }
+        service
+            .import_dotenv_selected(
+                vault(matches).as_deref(),
+                project,
+                environment,
+                &bytes,
+                strategy,
+                selected,
+            )
+            .map_err(project_error)?
+    } else {
+        service
+            .import_dotenv(
+                vault(matches).as_deref(),
+                project,
+                environment,
+                &bytes,
+                strategy,
+            )
+            .map_err(project_error)?
+    };
     if json_requested(matches, invocation.json_requested()) {
         json_outcome(
             &json!({"mutation":env_mutation_json(&receipt.mutation),"added":receipt.added,"updated":receipt.updated,"skipped":receipt.skipped}),
@@ -774,7 +867,7 @@ pub(crate) fn run_usage_list(
             .collect::<Vec<_>>();
         (
             "executions",
-            json!({"items":rows.iter().map(|r|json!({"id":r.id,"projectId":r.project_id,"projectName":r.project_name,"environmentNames":r.environment_names,"executable":r.executable,"status":r.status,"requestedAt":r.requested_at,"completedAt":r.completed_at,"durationMs":r.duration_ms,"exitCode":r.exit_code,"failureClassification":r.failure_classification})).collect::<Vec<_>>(),"total":rows.len()}),
+            json!({"items":rows.iter().map(|r|json!({"id":r.id,"correlationId":r.correlation_id,"projectId":r.project_id,"projectName":r.project_name,"environmentNames":r.environment_names,"executable":r.executable,"status":r.status,"requestedAt":r.requested_at,"startedAt":r.started_at,"completedAt":r.completed_at,"durationMs":r.duration_ms,"exitCode":r.exit_code,"failureClassification":r.failure_classification,"profileId":r.profile_id,"agentId":r.agent_id,"requestSource":r.request_source,"runConfigurationId":r.run_configuration_id,"conflictStrategy":r.conflict_strategy,"overriddenVariableCount":r.overridden_variable_count})).collect::<Vec<_>>(),"total":rows.len()}),
         )
     } else {
         let page = usage_service(context)?
@@ -842,7 +935,7 @@ pub(crate) fn run_usage_show(
         .get_execution(vault(matches).as_deref(), positional(matches, "execution")?)
         .map_err(project_error)?;
     json_outcome(
-        &json!({"execution":{"id":details.summary.id,"projectId":details.summary.project_id,"projectName":details.summary.project_name,"environmentNames":details.summary.environment_names,"executable":details.summary.executable,"arguments":details.arguments,"workingDirectory":details.working_directory,"status":details.summary.status,"requestedAt":details.summary.requested_at,"completedAt":details.summary.completed_at,"durationMs":details.summary.duration_ms,"exitCode":details.summary.exit_code,"failureClassification":details.summary.failure_classification,"authorizedVariableCount":details.authorized_variable_count,"deliveredVariableCount":details.delivered_variable_count,"terminationReason":details.termination_reason,"cleanupOutcome":details.cleanup_outcome,"processId":details.process_id,"runnerProcessId":details.runner_process_id},"timeline":details.timeline}),
+        &json!({"execution":{"id":details.summary.id,"correlationId":details.summary.correlation_id,"projectId":details.summary.project_id,"projectName":details.summary.project_name,"environmentNames":details.summary.environment_names,"executable":details.summary.executable,"arguments":details.arguments,"workingDirectory":details.working_directory,"status":details.summary.status,"requestedAt":details.summary.requested_at,"startedAt":details.summary.started_at,"completedAt":details.summary.completed_at,"durationMs":details.summary.duration_ms,"exitCode":details.summary.exit_code,"failureClassification":details.summary.failure_classification,"profileId":details.summary.profile_id,"agentId":details.summary.agent_id,"requestSource":details.summary.request_source,"runConfigurationId":details.summary.run_configuration_id,"conflictStrategy":details.summary.conflict_strategy,"overriddenVariableCount":details.summary.overridden_variable_count,"authorizedVariableCount":details.authorized_variable_count,"deliveredVariableCount":details.delivered_variable_count,"terminationReason":details.termination_reason,"cleanupOutcome":details.cleanup_outcome,"processId":details.process_id,"runnerProcessId":details.runner_process_id},"timeline":details.timeline}),
     )
 }
 
@@ -882,7 +975,11 @@ fn managed_run_request(
             })?),
             None => None,
         };
-    let (_credential, _frames) = unlock(matches, context, 0)?;
+    let (credential, _frames) = unlock(matches, context, 0)?;
+    let profile_id = credential
+        .status()
+        .ok()
+        .and_then(|status| status.profile_id);
     let cwd = std::env::current_dir()
         .map_err(|_| AppError::usage("the working directory is unavailable"))?;
     let config = context
@@ -922,11 +1019,19 @@ fn managed_run_request(
     };
     Ok(ManagedRunRequest {
         vault_id: vault(matches),
+        profile_id,
         project,
         environments,
         executable: executable.clone(),
         arguments: arguments.to_vec(),
-        working_directory: None,
+        working_directory: explicit(matches, "working-directory").map(std::path::PathBuf::from),
+        run_configuration_id: explicit(matches, "run-config"),
+        conflict_strategy: explicit(matches, "on-conflict")
+            .map(|raw| {
+                crate::modules::environment::ExecutionConflictStrategy::from_wire(&raw)
+                    .ok_or_else(|| AppError::usage("--on-conflict expects reject or lastWins"))
+            })
+            .transpose()?,
         confirmed: flag(matches, "confirm"),
         timeout_ms,
         capture_output: json_requested(matches, invocation.json_requested()),
@@ -951,6 +1056,11 @@ fn preview_outcome(
             "resolvedExecutable": preview.resolved_executable,
             "arguments": preview.arguments,
             "workingDirectory": preview.working_directory,
+            "workingDirectorySource": preview.working_directory_source,
+            "conflictStrategy": preview.conflict_strategy,
+            "overriddenVariableCount": preview.overridden_variable_count,
+            "runConfigurationId": preview.run_configuration_id,
+            "runConfigurationName": preview.run_configuration_name,
             "authorizedVariableCount": preview.authorized_variable_count,
             "deliveredVariableCount": preview.delivered_variable_count,
             "sourceKinds": preview.source_kinds.iter().cloned().collect::<std::collections::BTreeMap<_,_>>(),
@@ -959,7 +1069,7 @@ fn preview_outcome(
         }));
     }
     Ok(text_outcome(format!(
-        "Dry run: no child process will be started and no usage record will be written.\nproject: {}\nenvironments: {}\nexecutable: {} -> {}\nworking directory: {}\nvariables authorized: {} (delivered: {})\nsource kinds: {}\nsensitive variables: {}\ncredential references: {}",
+        "Dry run: no child process will be started and no usage record will be written.\nproject: {}\nenvironments: {}\nexecutable: {} -> {}\nworking directory: {} ({})\nconflict strategy: {} (overridden: {})\nvariables authorized: {} (delivered: {})\nsource kinds: {}\nsensitive variables: {}\ncredential references: {}",
         preview.project_name,
         preview.environment_names.join(", "),
         preview.executable,
@@ -968,6 +1078,9 @@ fn preview_outcome(
             .as_deref()
             .unwrap_or("unresolved"),
         preview.working_directory,
+        preview.working_directory_source,
+        preview.conflict_strategy,
+        preview.overridden_variable_count,
         preview.authorized_variable_count,
         preview.delivered_variable_count,
         preview
@@ -1018,7 +1131,7 @@ pub(crate) fn run_managed(
     let request = managed_run_request(matches, invocation, context)?;
     if flag(matches, "dry-run") {
         let preview = execution_service(context)?
-            .preview(request)
+            .preview(&request)
             .map_err(project_error)?;
         return preview_outcome(matches, invocation, &preview);
     }
@@ -1026,4 +1139,281 @@ pub(crate) fn run_managed(
         .run_managed(request)
         .map_err(project_error)?;
     managed_run_outcome(matches, invocation, &result)
+}
+
+pub(crate) fn run_run_config_list(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let _ = crate::commands::support::credential::unlocked_service(matches, context)?;
+    let rows = run_configuration_service(context)?
+        .list(vault(matches).as_deref(), positional(matches, "project")?)
+        .map_err(project_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(
+            &json!({"items":rows.iter().map(run_configuration_summary_json).collect::<Vec<_>>(),"total":rows.len()}),
+        )
+    } else {
+        Ok(text_outcome(
+            rows.iter()
+                .map(|row| {
+                    let marker = if row.is_default { " (default)" } else { "" };
+                    format!(
+                        "{}{}\t{}\t{}",
+                        row.name,
+                        marker,
+                        row.executable,
+                        row.environments.join(", ")
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ))
+    }
+}
+
+pub(crate) fn run_run_config_create(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let _ = crate::commands::support::credential::unlocked_service(matches, context)?;
+    let executable = explicit(matches, "executable")
+        .ok_or_else(|| AppError::usage("--executable is required"))?;
+    let receipt = run_configuration_service(context)?
+        .create(
+            vault(matches).as_deref(),
+            positional(matches, "project")?,
+            positional(matches, "name")?,
+            explicit(matches, "description"),
+            &executable,
+            &repeated_values(matches, "arg"),
+            explicit(matches, "working-directory").as_deref(),
+            &repeated_values(matches, "environment"),
+            optional_timeout_ms(matches)?,
+            optional_conflict_strategy(matches)?,
+            flag(matches, "default"),
+        )
+        .map_err(project_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&run_config_receipt_json(&receipt))
+    } else {
+        Ok(text_outcome(format!(
+            "Run configuration created (id {}).",
+            receipt.run_configuration_id
+        )))
+    }
+}
+
+pub(crate) fn run_run_config_edit(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let _ = crate::commands::support::credential::unlocked_service(matches, context)?;
+    let service = run_configuration_service(context)?;
+    let project = positional(matches, "project")?;
+    let reference = positional(matches, "run-config")?;
+    let current = service
+        .get(vault(matches).as_deref(), project, reference)
+        .map_err(project_error)?;
+    let arguments = if flag(matches, "clear-args") {
+        Some(Vec::new())
+    } else {
+        let values = repeated_values(matches, "arg");
+        // clap cannot distinguish "flag absent" from "flag present with no
+        // values" for repeated options; `explicit` on the first occurrence
+        // is the established presence check used by this adapter layer.
+        if matches!(
+            matches.value_source("arg"),
+            Some(clap::parser::ValueSource::CommandLine)
+        ) || !values.is_empty()
+        {
+            Some(values)
+        } else {
+            None
+        }
+    };
+    let environments = {
+        let values = repeated_values(matches, "environment");
+        if matches!(
+            matches.value_source("environment"),
+            Some(clap::parser::ValueSource::CommandLine)
+        ) || !values.is_empty()
+        {
+            Some(values)
+        } else {
+            None
+        }
+    };
+    let patch = RunConfigurationPatch {
+        name: explicit(matches, "name"),
+        description: explicit(matches, "description").map(Some),
+        executable: explicit(matches, "executable"),
+        arguments,
+        working_directory: if flag(matches, "clear-working-directory") {
+            Some(None)
+        } else {
+            explicit(matches, "working-directory").map(Some)
+        },
+        environments,
+        timeout_ms: if flag(matches, "clear-timeout") {
+            Some(None)
+        } else {
+            optional_timeout_ms(matches)?.map(Some)
+        },
+        conflict_strategy: if flag(matches, "clear-on-conflict") {
+            Some(None)
+        } else {
+            optional_conflict_strategy(matches)?.map(Some)
+        },
+        is_default: if flag(matches, "default") {
+            Some(true)
+        } else if flag(matches, "no-default") {
+            Some(false)
+        } else {
+            None
+        },
+    };
+    let receipt = service
+        .update(
+            vault(matches).as_deref(),
+            project,
+            reference,
+            current.revision,
+            patch,
+        )
+        .map_err(project_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&run_config_receipt_json(&receipt))
+    } else {
+        Ok(text_outcome("Run configuration updated."))
+    }
+}
+
+pub(crate) fn run_run_config_duplicate(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let _ = crate::commands::support::credential::unlocked_service(matches, context)?;
+    let receipt = run_configuration_service(context)?
+        .duplicate(
+            vault(matches).as_deref(),
+            positional(matches, "project")?,
+            positional(matches, "run-config")?,
+            positional(matches, "new-name")?,
+        )
+        .map_err(project_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&run_config_receipt_json(&receipt))
+    } else {
+        Ok(text_outcome(format!(
+            "Run configuration duplicated (id {}).",
+            receipt.run_configuration_id
+        )))
+    }
+}
+
+pub(crate) fn run_run_config_remove(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let _ = crate::commands::support::credential::unlocked_service(matches, context)?;
+    let receipt = run_configuration_service(context)?
+        .remove(
+            vault(matches).as_deref(),
+            positional(matches, "project")?,
+            positional(matches, "run-config")?,
+        )
+        .map_err(project_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&run_config_receipt_json(&receipt))
+    } else {
+        Ok(text_outcome("Run configuration removed."))
+    }
+}
+
+fn resolve_root_ids_cli(
+    matches: &ArgMatches,
+    context: &AppContext,
+    project_reference: &str,
+) -> Result<(String, String, String), AppError> {
+    let credential = crate::commands::support::credential::unlocked_service(matches, context)?;
+    let profile_id = credential
+        .status()
+        .map_err(project_error)?
+        .profile_id
+        .ok_or_else(|| AppError::usage("no active profile is resolved for this session"))?;
+    let details = project_service(context)?
+        .get(vault(matches).as_deref(), project_reference)
+        .map_err(project_error)?;
+    Ok((profile_id, details.summary.vault_id, details.summary.id))
+}
+
+pub(crate) fn run_project_root_show(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let project_reference = positional(matches, "project")?;
+    let (profile_id, vault_id, project_id) =
+        resolve_root_ids_cli(matches, context, project_reference)?;
+    let path = project_roots(context)?.project_root(&profile_id, &vault_id, &project_id);
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&json!({
+            "projectId": project_id,
+            "path": path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        }))
+    } else {
+        Ok(text_outcome(match &path {
+            Some(path) => path.to_string_lossy().into_owned(),
+            None => "No machine-local root is mapped for this project.".to_owned(),
+        }))
+    }
+}
+
+pub(crate) fn run_project_root_set(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let project_reference = positional(matches, "project")?;
+    let raw_path = positional(matches, "path")?;
+    let path = std::path::Path::new(raw_path);
+    if !path.is_absolute() {
+        return Err(AppError::usage(
+            "project root must be an absolute directory path",
+        ));
+    }
+    let (profile_id, vault_id, project_id) =
+        resolve_root_ids_cli(matches, context, project_reference)?;
+    project_roots(context)?
+        .set_project_root(&profile_id, &vault_id, &project_id, path)
+        .map_err(roots_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&json!({"projectId":project_id,"path":raw_path}))
+    } else {
+        Ok(text_outcome("Project root saved locally."))
+    }
+}
+
+pub(crate) fn run_project_root_clear(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    let project_reference = positional(matches, "project")?;
+    let (profile_id, vault_id, project_id) =
+        resolve_root_ids_cli(matches, context, project_reference)?;
+    project_roots(context)?
+        .clear_project_root(&profile_id, &vault_id, &project_id)
+        .map_err(roots_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&json!({"projectId":project_id,"path":null}))
+    } else {
+        Ok(text_outcome("Project root cleared."))
+    }
 }

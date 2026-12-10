@@ -5,6 +5,7 @@ import type { DateRange } from "react-day-picker"
 
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
+import { formatPickedDateTime } from "@/components/ui/date-time-picker"
 import {
   Popover,
   PopoverContent,
@@ -48,8 +49,10 @@ function dateInputValue(date: Date): string {
 }
 
 function rangeLabel(draft: { since: string; until: string }): string {
-  if (draft.since && draft.until) return `${draft.since} → ${draft.until}`
-  if (draft.since) return `${draft.since} → end date`
+  const format = (value: string) =>
+    formatPickedDateTime(value, false) || value
+  if (draft.since && draft.until) return `${format(draft.since)} → ${format(draft.until)}`
+  if (draft.since) return `${format(draft.since)} → end date`
   return "Choose dates"
 }
 

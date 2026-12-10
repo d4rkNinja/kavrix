@@ -6,5 +6,5 @@ mod service;
 pub(crate) use service::{
     DotenvConflictStrategy, EnvironmentMutationReceipt, EnvironmentService, EnvironmentSummary,
     EnvironmentVariableDetails, EnvironmentVariableInput, EnvironmentVariableSourceInput,
-    EnvironmentVariableUpdate,
+    EnvironmentVariableUpdate, ExecutionConflictStrategy, MAX_BATCH_VARIABLES,
 };

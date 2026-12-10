@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react"
-import type { CSSProperties } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Activity,
   ArrowLeftRight,
+  Bot,
   ChevronDown,
   Copy,
   FolderGit2,
@@ -40,6 +40,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -51,9 +52,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { EntityIcon } from "@/components/pickers"
 import type { CredentialService } from "@/features/credentials/service"
+import type { OrganizationService } from "@/features/organization/contracts"
 import { formatTimestamp } from "@/lib/format"
 import type {
   EnvironmentDetails,
@@ -64,12 +70,17 @@ import type {
   ValidationIssue,
   ValidationReport,
 } from "../service"
+import { ExecutionHistorySection } from "../components/ExecutionHistorySection"
 import { CompareEnvironmentSheet } from "../components/CompareEnvironmentSheet"
 import { EnvironmentDialog, type EnvironmentDialogRequest } from "../components/EnvironmentDialog"
 import { EnvironmentTabs } from "../components/EnvironmentTabs"
 import { ImportEnvironmentDialog } from "../components/ImportEnvironmentDialog"
+import { AgentInstructionsDialog } from "../components/AgentInstructionsDialog"
 import { RunEnvironmentSheet } from "../components/RunEnvironmentSheet"
 import { ProjectDialog, type ProjectDialogRequest } from "../components/ProjectDialog"
+import { ProjectOverviewSection } from "../components/ProjectOverviewSection"
+import { ProjectSettingsSection } from "../components/ProjectSettingsSection"
+import { RunConfigurationsSection } from "../components/RunConfigurationsSection"
 import { RevisionHistoryDialog, ValidationReportDialog } from "../components/EnvironmentInsightDialogs"
 import { VariableEditorDialog } from "../components/VariableEditorDialog"
 import { VariableTable } from "../components/VariableTable"
@@ -79,8 +90,11 @@ function message(cause: unknown, fallback: string): string {
 }
 
 /**
- * Optional user-authored project icon and color. The mark is decorative: the
- * project name beside it stays the accessible label.
+ * Optional user-authored project icon and color, rendered as the shared
+ * entity glyph tinted by the stored color. The mark is decorative: the
+ * project name beside it stays the accessible label. Legacy free-text
+ * values resolve to the default glyph / default tint inside `EntityIcon`
+ * instead of leaking raw text.
  */
 function ProjectIdentity({ project }: { project: ProjectSummary }) {
   const icon = project.icon?.trim()
@@ -88,21 +102,15 @@ function ProjectIdentity({ project }: { project: ProjectSummary }) {
   if (!icon && !color) return null
   return (
     <span className="flex min-w-0 shrink-0 items-center gap-1" aria-hidden="true">
-      {icon ? (
-        <span className="max-w-16 truncate font-mono text-xs text-muted-foreground" title={icon}>
-          {icon}
-        </span>
-      ) : null}
-      {color ? (
-        <span
-          className="size-2 shrink-0 rounded-full border bg-(--dot-color)"
-          style={{ "--dot-color": color } as CSSProperties}
-          title={color}
-        />
-      ) : null}
+      <EntityIcon icon={icon} color={color} className="size-3.5" />
     </span>
   )
 }
+
+export type ProjectsScreenDialogRequest =
+  | { kind: "project"; request: ProjectDialogRequest }
+  | { kind: "environment"; request: EnvironmentDialogRequest }
+  | { kind: "agent-instructions"; project: ProjectSummary; environment: EnvironmentSummary }
 
 /**
  * Projects workspace: real project/environment CRUD, variable management,
@@ -115,38 +123,82 @@ function ProjectIdentity({ project }: { project: ProjectSummary }) {
 export function ProjectsScreen({
   service,
   credentialService,
+  organizationService,
   projects,
   projectsLoading = false,
   onProjectsChanged,
   selectedProject,
   onSelectProject,
+  selectedEnvironment: controlledEnvironment,
+  onSelectEnvironment,
+  onEnvironmentRequestCleared,
   createProjectSignal = 0,
+  dialogRequestSignal = null,
+  onConsumeDialogRequest,
   onDirtyChange,
   onOpenUsage,
+  onOpenCredential,
 }: {
   service: ProjectsService
   credentialService: CredentialService
+  /** Optional folder/tag metadata for the credential-reference picker. */
+  organizationService?: OrganizationService
   projects: ProjectSummary[]
   projectsLoading?: boolean
   onProjectsChanged: () => void
   selectedProject: string
   onSelectProject: (name: string) => void
+  /**
+   * Environment selection owned by the shell (sidebar explorer). When
+   * provided, every internal selection change reports back through
+   * `onSelectEnvironment` and external changes drive this screen.
+   */
+  selectedEnvironment?: string | null
+  onSelectEnvironment?: (name: string | null) => void
+  /**
+   * Fires once per external selection that does not name an environment
+   * of the loaded project, so the shell can drop its pending request
+   * instead of leaving a stale selection highlighted.
+   */
+  onEnvironmentRequestCleared?: () => void
   createProjectSignal?: number
+  /**
+   * One-shot dialog requests raised from the sidebar context menus. The
+   * dialogs stay owned here so there is exactly one implementation of each
+   * mutation; the caller consumes the request via `onConsumeDialogRequest`.
+   */
+  dialogRequestSignal?: { request: ProjectsScreenDialogRequest; nonce: number } | null
+  onConsumeDialogRequest?: () => void
   onDirtyChange?: (dirty: boolean) => void
   /** Opens the global usage investigation pre-filtered to this project. */
   onOpenUsage?: (projectId: string) => void
+  /** Opens a referenced credential in the credentials workspace. */
+  onOpenCredential?: (credentialId: string) => void
 }) {
   const [projectDetails, setProjectDetails] = useState<{ project: ProjectSummary; environments: EnvironmentSummary[] } | null>(null)
-  const [selectedEnvironment, setSelectedEnvironment] = useState("")
+  const [internalEnvironment, setInternalEnvironment] = useState("")
+  const selectedEnvironment = controlledEnvironment === undefined ? internalEnvironment : (controlledEnvironment ?? "")
   const [environmentDetails, setEnvironmentDetails] = useState<EnvironmentDetails | null>(null)
   const [validation, setValidation] = useState<ValidationReport | null>(null)
   const [selectedVariableIds, setSelectedVariableIds] = useState<ReadonlySet<string>>(new Set())
   const [runOpen, setRunOpen] = useState(false)
+  const [agentInstructionsOpen, setAgentInstructionsOpen] = useState(false)
+  const [agentInstructionsTarget, setAgentInstructionsTarget] = useState<{
+    project: ProjectSummary
+    environment: EnvironmentSummary
+  } | null>(null)
+  // Run-configuration names for the agent-instructions prompt, fetched
+  // lazily when the dialog opens (metadata only; refreshed per open).
+  const [agentRunConfigurations, setAgentRunConfigurations] = useState<
+    Array<{ name: string; isDefault?: boolean }>
+  >([])
   const [projectDetailsOpen, setProjectDetailsOpen] = useState(false)
   const [technicalDetailsOpen, setTechnicalDetailsOpen] = useState(false)
   const [loadingEnvironment, setLoadingEnvironment] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [section, setSection] = useState("environments")
+  const [projectRoot, setProjectRoot] = useState<string | null>(null)
+  const [runConfigurationPreset, setRunConfigurationPreset] = useState<string | null>(null)
   const [projectDialog, setProjectDialog] = useState<ProjectDialogRequest | null>(null)
   const [environmentDialog, setEnvironmentDialog] = useState<EnvironmentDialogRequest | null>(null)
   const [variableEditor, setVariableEditor] = useState<{ open: boolean; variable?: EnvironmentVariable }>({ open: false })
@@ -156,6 +208,10 @@ export function ProjectsScreen({
   // Removal failures must be visible inside the confirmation dialog; the
   // page-level error alert renders behind the modal overlay.
   const [removeError, setRemoveError] = useState<string | null>(null)
+  const [duplicateVariable, setDuplicateVariable] = useState<EnvironmentVariable | null>(null)
+  const [duplicateName, setDuplicateName] = useState("")
+  const [duplicateError, setDuplicateError] = useState<string | null>(null)
+  const [duplicating, setDuplicating] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -191,11 +247,23 @@ export function ProjectsScreen({
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
 
+  const setSelectedEnvironment = useCallback(
+    (name: string) => {
+      setInternalEnvironment(name)
+      onSelectEnvironment?.(name === "" ? null : name)
+    },
+    [onSelectEnvironment],
+  )
+
   const loadedProject = useRef("")
   useEffect(() => {
     if (!selectedProject || loadedProject.current === selectedProject) return
     loadedProject.current = selectedProject
-    void openProject(selectedProject)
+    // A controlled environment arriving with the project selection is the
+    // preferred environment: a cross-project sidebar click opens exactly
+    // that environment instead of the project's default. Read directly
+    // from the prop so effect ordering cannot drop it.
+    void openProject(selectedProject, controlledEnvironment ?? undefined)
     // openProject is intentionally invoked once per externally selected name.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProject])
@@ -209,12 +277,118 @@ export function ProjectsScreen({
     setProjectDialog({ kind: "create" })
   }, [createProjectSignal])
 
+  // Sidebar context-menu requests: consumed exactly once, then cleared by
+  // the caller so a remount never reopens a completed dialog.
+  const dialogNonceRef = useRef(0)
+  useEffect(() => {
+    if (!dialogRequestSignal || dialogNonceRef.current === dialogRequestSignal.nonce) return
+    dialogNonceRef.current = dialogRequestSignal.nonce
+    if (dialogRequestSignal.request.kind === "project") {
+      setProjectDialog(dialogRequestSignal.request.request)
+    } else if (dialogRequestSignal.request.kind === "environment") {
+      setEnvironmentDialog(dialogRequestSignal.request.request)
+    } else {
+      openAgentInstructions(
+        dialogRequestSignal.request.project,
+        dialogRequestSignal.request.environment,
+      )
+    }
+    onConsumeDialogRequest?.()
+  }, [dialogRequestSignal, onConsumeDialogRequest])
+
+  // External environment selection (sidebar explorer): load it when it
+  // names an environment of the currently open project. A selection that
+  // arrives with a project change is consumed by the project-load effect
+  // above; once that project is loaded, later selections load here. A
+  // request naming no environment of the loaded project is cleared so
+  // the shell drops it instead of highlighting a stale selection.
+  const externalEnvRef = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (controlledEnvironment === undefined) return
+    if (externalEnvRef.current === controlledEnvironment) return
+    externalEnvRef.current = controlledEnvironment
+    if (!controlledEnvironment || !selectedProject) return
+    if (loadedProject.current !== selectedProject) return
+    if (environments.some((item) => item.name === controlledEnvironment)) {
+      void openEnvironment(selectedProject, controlledEnvironment)
+    } else if (projectDetails) {
+      onEnvironmentRequestCleared?.()
+    }
+    // openEnvironment is intentionally invoked once per external selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlledEnvironment, selectedProject, environments, projectDetails])
+
+  // Referenced credential id → name resolution (metadata only), shared by
+  // the variable table and the overview dependency summary. One batched
+  // list call per new id set; unresolved ids simply fall back to the id.
+  const [referencedCredentialNames, setReferencedCredentialNames] = useState<Map<string, string>>(new Map())
+  const referencedCredentialIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const variable of environmentDetails?.variables ?? []) {
+      if (variable.sourceKind === "credentialReference" && variable.credentialId) {
+        ids.add(variable.credentialId)
+      }
+    }
+    return [...ids].sort()
+  }, [environmentDetails])
+  useEffect(() => {
+    if (!credentialService || referencedCredentialIds.length === 0) return
+    const missing = referencedCredentialIds.filter((id) => !referencedCredentialNames.has(id))
+    if (missing.length === 0) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const page = await credentialService.list({ limit: 100, sort: "name", direction: "ascending" })
+        if (cancelled) return
+        setReferencedCredentialNames((current) => {
+          const next = new Map(current)
+          for (const credential of page.items) {
+            if (missing.includes(credential.id)) next.set(credential.id, credential.name)
+          }
+          return next
+        })
+      } catch {
+        // Best-effort metadata; rows fall back to the stored id.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+    // referencedCredentialNames intentionally excluded: missing set drives the fetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [credentialService, referencedCredentialIds])
+
+  // Machine-local root for the open project (display only here; the
+  // Settings section owns editing it). A lookup failure reads as unmapped
+  // rather than blocking the workspace.
+  useEffect(() => {
+    if (!selectedProject) {
+      setProjectRoot(null)
+      return
+    }
+    let cancelled = false
+    service
+      .getProjectRoot?.(selectedProject)
+      .then((result) => {
+        if (!cancelled) setProjectRoot(result.path ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setProjectRoot(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [service, selectedProject])
+
   async function openProject(name: string, preferredEnvironment?: string) {
     const token = ++loadToken.current
     onSelectProject(name)
     setProjectDetails(null)
     setEnvironmentDetails(null)
-    setSelectedEnvironment("")
+    // Local selection only until the load resolves: reporting the
+    // unverified preferred name would let the shell consume its request
+    // before the project confirms that environment exists.
+    setInternalEnvironment(preferredEnvironment ?? "")
     setValidation(null)
     setSelectedVariableIds(new Set())
     setError(null)
@@ -244,7 +418,9 @@ export function ProjectsScreen({
       if (token !== loadToken.current) return
       setEnvironmentDetails(details)
       try {
-        const report = await service.validateEnvironment(project, environment)
+        // Strict validation: required-but-empty direct values are errors,
+        // not a separate state the table has to guess at.
+        const report = await service.validateEnvironment(project, environment, true)
         if (token === loadToken.current) setValidation(report)
       } catch {
         if (token === loadToken.current) setValidation(null)
@@ -276,9 +452,26 @@ export function ProjectsScreen({
     }
   }
 
+  // Success is reported only after the engine confirms the mutation
+  // (callers invoke this after their awaited service call resolves), and
+  // it is transient by design: a toast, never a persistent banner.
   function completed(label: string, selectEnvironment?: string) {
-    setNotice(label)
+    toast.add({ title: label })
     void refreshCurrent(selectEnvironment)
+  }
+
+  // Open agent instructions for one environment and refresh the saved
+  // run-configuration names it may include. Names are metadata only.
+  function openAgentInstructions(project: ProjectSummary, environment: EnvironmentSummary) {
+    setAgentInstructionsTarget({ project, environment })
+    setAgentRunConfigurations([])
+    setAgentInstructionsOpen(true)
+    service
+      .listRunConfigurations?.(project.name)
+      .then((rows) => {
+        setAgentRunConfigurations(rows.map((row) => ({ name: row.name, isDefault: row.isDefault })))
+      })
+      .catch(() => undefined)
   }
 
   async function setDefaultEnvironment(environment: EnvironmentSummary) {
@@ -296,13 +489,66 @@ export function ProjectsScreen({
     setValidating(true)
     setError(null)
     try {
-      const report = await service.validateEnvironment(activeProject.name, activeEnvironment.name)
+      const report = await service.validateEnvironment(activeProject.name, activeEnvironment.name, true)
       setValidation(report)
       setValidationOpen(true)
     } catch (cause) {
       setError(message(cause, "Validation failed."))
     } finally {
       setValidating(false)
+    }
+  }
+
+  function openDuplicate(variable: EnvironmentVariable) {
+    setDuplicateError(null)
+    setDuplicateName(`${variable.name}_COPY`)
+    setDuplicateVariable(variable)
+  }
+
+  async function duplicateVariableSubmit() {
+    if (!activeProject || !activeEnvironment || !duplicateVariable) return
+    const target = duplicateName.trim()
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(target)) {
+      setDuplicateError(
+        "Use letters, digits and underscores, starting with a letter or underscore.",
+      )
+      return
+    }
+    if (
+      (environmentDetails?.variables ?? []).some(
+        (item) => item.name.toLowerCase() === target.toLowerCase(),
+      )
+    ) {
+      setDuplicateError("A variable with this name already exists in this environment.")
+      return
+    }
+    setDuplicating(true)
+    setDuplicateError(null)
+    try {
+      if (duplicateVariable.sourceKind === "credentialReference") {
+        await service.addVariable(activeProject.name, activeEnvironment.name, {
+          variable: target,
+          source: {
+            credentialId: duplicateVariable.credentialId,
+            fieldKey: duplicateVariable.fieldKey,
+          },
+          sensitive: duplicateVariable.sensitive,
+          required: duplicateVariable.required,
+          description: duplicateVariable.description,
+        })
+      } else {
+        // A direct value is write-only: it cannot be read back to copy, so
+        // duplicating a direct variable opens the editor instead.
+        setDuplicateVariable(null)
+        setVariableEditor({ open: true })
+        return
+      }
+      setDuplicateVariable(null)
+      completed(`Duplicated ${duplicateVariable.name} as ${target}.`)
+    } catch (cause) {
+      setDuplicateError(message(cause, "The variable could not be duplicated."))
+    } finally {
+      setDuplicating(false)
     }
   }
 
@@ -337,7 +583,7 @@ export function ProjectsScreen({
       setBulkRemove(null)
       setSelectedVariableIds(new Set())
       if (failures.length > 0) setError(`Some variables were not removed. ${failures.join(" ")}`)
-      else setNotice(`Removed ${variables.length} variables.`)
+      else toast.add({ title: `Removed ${variables.length} variables.` })
       await refreshCurrent()
     } finally {
       setRemoving(false)
@@ -350,24 +596,14 @@ export function ProjectsScreen({
 
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {error || notice ? (
+          {error ? (
             <PageBody className="flex-none gap-2">
-              {error ? (
-                <Alert variant="destructive">
-                  <AlertDescription className="flex items-center justify-between gap-2">
-                    <span>{error}</span>
-                    <Button type="button" variant="ghost" size="xs" onClick={() => setError(null)}>Dismiss</Button>
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-              {notice ? (
-                <Alert>
-                  <AlertDescription className="flex items-center justify-between gap-2">
-                    <span>{notice}</span>
-                    <Button type="button" variant="ghost" size="xs" onClick={() => setNotice(null)}>Dismiss</Button>
-                  </AlertDescription>
-                </Alert>
-              ) : null}
+              <Alert variant="destructive">
+                <AlertDescription className="flex items-center justify-between gap-2">
+                  <span>{error}</span>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => setError(null)}>Dismiss</Button>
+                </AlertDescription>
+              </Alert>
             </PageBody>
           ) : null}
           {!activeProject ? (
@@ -399,11 +635,42 @@ export function ProjectsScreen({
                   <p className="mt-1 truncate text-sm text-muted-foreground">
                     {activeProject.description ?? `${activeProject.environmentCount} environments · ${activeProject.variableCount} variables`}
                   </p>
+                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                    {activeProject.environmentCount} environment{activeProject.environmentCount === 1 ? "" : "s"}
+                    {" · "}
+                    {activeProject.variableCount} variable{activeProject.variableCount === 1 ? "" : "s"}
+                    {activeProject.workingDirectory ? ` · dir ${activeProject.workingDirectory}` : ""}
+                    {projectRoot ? " · " : ""}
+                    {projectRoot ? <span className="font-mono">{projectRoot}</span> : null}
+                  </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button type="button" size="sm" onClick={() => setRunOpen(true)}>
                     <Play /> Run
                   </Button>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={!activeEnvironment}
+                          onClick={() => {
+                            if (!activeEnvironment) return
+                            openAgentInstructions(activeProject, activeEnvironment)
+                          }}
+                        />
+                      }
+                    >
+                      <Bot /> Agent instructions
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {activeEnvironment
+                        ? `Copy a setup prompt for ${activeEnvironment.name}`
+                        : "Select an environment first"}
+                    </TooltipContent>
+                  </Tooltip>
                   <Button type="button" variant="outline" size="sm" onClick={() => setProjectDialog({ kind: "edit", project: activeProject })}>
                     <Pencil /> Edit
                   </Button>
@@ -433,6 +700,31 @@ export function ProjectsScreen({
                 </div>
               </PageHeader>
 
+              <Tabs
+                value={section}
+                onValueChange={setSection}
+                className="flex min-h-0 flex-1 flex-col gap-0"
+              >
+                <TabsList variant="line" aria-label="Project sections" className="shrink-0 px-4">
+                  <TabsTrigger value="overview">Overview</TabsTrigger>
+                  <TabsTrigger value="environments">Environments</TabsTrigger>
+                  <TabsTrigger value="run-configurations">Run configurations</TabsTrigger>
+                  <TabsTrigger value="history">Execution history</TabsTrigger>
+                  <TabsTrigger value="settings">Settings</TabsTrigger>
+                </TabsList>
+
+                <TabsContent value="overview" className="min-h-0 flex-1 overflow-y-auto">
+                  <ProjectOverviewSection
+                    project={activeProject}
+                    environments={environments}
+                    environmentDetails={environmentDetails}
+                    projectRoot={projectRoot}
+                    credentialNames={referencedCredentialNames}
+                    onOpenCredential={onOpenCredential}
+                  />
+                </TabsContent>
+
+                <TabsContent value="environments" className="flex min-h-0 flex-1 flex-col">
               <EnvironmentTabs
                 environments={environments}
                 activeId={activeEnvironment?.id}
@@ -443,6 +735,9 @@ export function ProjectsScreen({
                   onClone: (environment) => setEnvironmentDialog({ kind: "clone", environment }),
                   onRemove: (environment) => setEnvironmentDialog({ kind: "remove", environment }),
                   onSetDefault: (environment) => void setDefaultEnvironment(environment),
+                  onAgentInstructions: (environment) => {
+                    openAgentInstructions(activeProject, environment)
+                  },
                 }}
               />
 
@@ -504,6 +799,11 @@ export function ProjectsScreen({
                           <DropdownMenuItem disabled={validating} onClick={() => void runValidation()}>
                             <ShieldCheck /> {validating ? "Validating…" : "Validate environment"}
                           </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => openAgentInstructions(activeProject, activeEnvironment)}
+                          >
+                            <Bot /> Agent instructions
+                          </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </Toolbar>
@@ -521,13 +821,50 @@ export function ProjectsScreen({
                         onSelectedChange={setSelectedVariableIds}
                         onAdd={() => setVariableEditor({ open: true })}
                         onEdit={(variable) => setVariableEditor({ open: true, variable })}
+                        onDuplicate={openDuplicate}
                         onRemove={setVariableToRemove}
                         onBulkRemove={setBulkRemove}
+                        credentialService={credentialService}
+                        credentialNames={referencedCredentialNames}
+                        onOpenCredential={onOpenCredential}
                       />
                     )}
                   </section>
                 </div>
               )}
+                </TabsContent>
+
+                <TabsContent value="run-configurations" className="min-h-0 flex-1 overflow-y-auto">
+                  <RunConfigurationsSection
+                    service={service}
+                    project={activeProject.name}
+                    environments={environments}
+                    onRunConfiguration={(configuration) => {
+                      setRunConfigurationPreset(configuration.id)
+                      setRunOpen(true)
+                    }}
+                  />
+                </TabsContent>
+
+                <TabsContent value="history" className="min-h-0 flex-1 overflow-y-auto">
+                  <ExecutionHistorySection
+                    service={service}
+                    projectId={activeProject.id}
+                    onOpenUsage={() => onOpenUsage?.(activeProject.id)}
+                  />
+                </TabsContent>
+
+                <TabsContent value="settings" className="min-h-0 flex-1 overflow-y-auto">
+                  <ProjectSettingsSection
+                    service={service}
+                    project={activeProject}
+                    environments={environments}
+                    onEditProject={() => setProjectDialog({ kind: "edit", project: activeProject })}
+                    onRemoveProject={() => setProjectDialog({ kind: "remove", project: activeProject })}
+                    onChanged={(selectEnvironment) => void refreshCurrent(selectEnvironment)}
+                  />
+                </TabsContent>
+              </Tabs>
             </>
           )}
         </div>
@@ -539,7 +876,7 @@ export function ProjectsScreen({
         service={service}
         onClose={() => setProjectDialog(null)}
         onChanged={(selectProject) => {
-          setNotice("Project updated.")
+          toast.add({ title: "Project updated." })
           onProjectsChanged()
           if (selectProject) {
             loadedProject.current = selectProject
@@ -560,8 +897,14 @@ export function ProjectsScreen({
         service={service}
         onClose={() => setEnvironmentDialog(null)}
         onChanged={(selectEnvironment) => {
-          setNotice("Environment updated.")
-          void refreshCurrent(selectEnvironment)
+          toast.add({ title: "Environment updated." })
+          onProjectsChanged()
+          const targetProject =
+            (environmentDialog && "project" in environmentDialog ? environmentDialog.project : undefined) ??
+            activeProject?.name
+          if (targetProject && targetProject === selectedProject) {
+            void refreshCurrent(selectEnvironment)
+          }
         }}
       />
       {activeProject && activeEnvironment ? (
@@ -573,9 +916,11 @@ export function ProjectsScreen({
             environment={activeEnvironment.name}
             service={service}
             credentialService={credentialService}
+            organizationService={organizationService}
+            existingNames={(environmentDetails?.variables ?? []).map((item) => item.name)}
             onOpenChange={(open) => setVariableEditor((current) => ({ ...current, open }))}
             onSaved={() => {
-              setNotice("Variable saved.")
+              toast.add({ title: "Variable saved." })
               void refreshCurrent()
             }}
           />
@@ -610,15 +955,40 @@ export function ProjectsScreen({
           />
         </>
       ) : null}
-      {activeProject && activeEnvironment ? (
+      {activeProject ? (
         <RunEnvironmentSheet
           open={runOpen}
-          onOpenChange={setRunOpen}
+          onOpenChange={(open) => {
+            setRunOpen(open)
+            if (!open) setRunConfigurationPreset(null)
+          }}
           service={service}
           project={activeProject.name}
+          projectWorkingDirectorySegment={activeProject.workingDirectory ?? null}
           environments={environments}
           activeEnvironment={activeEnvironment}
+          runConfigurationId={runConfigurationPreset ?? undefined}
           onExecuted={() => void refreshCurrent()}
+        />
+      ) : null}
+      {agentInstructionsTarget ? (
+        <AgentInstructionsDialog
+          open={agentInstructionsOpen}
+          onOpenChange={setAgentInstructionsOpen}
+          input={{
+            projectName: agentInstructionsTarget.project.name,
+            environmentName: agentInstructionsTarget.environment.name,
+            projectDescription: agentInstructionsTarget.project.description ?? null,
+            environmentDescription: agentInstructionsTarget.environment.description ?? null,
+            projectWorkingDirectorySegment: agentInstructionsTarget.project.workingDirectory ?? null,
+            environmentWorkingDirectorySegment:
+              agentInstructionsTarget.environment.workingDirectory ?? null,
+            runConfigurations: agentRunConfigurations,
+            variableNames:
+              agentInstructionsTarget.environment.id === activeEnvironment?.id
+                ? environmentDetails?.variables.map((variable) => variable.name)
+                : undefined,
+          }}
         />
       ) : null}
       <Dialog open={projectDetailsOpen} onOpenChange={setProjectDetailsOpen}>
@@ -660,6 +1030,70 @@ export function ProjectsScreen({
               </Collapsible>
             </div>
           ) : null}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={duplicateVariable !== null}
+        onOpenChange={(next) => {
+          if (!next && !duplicating) {
+            setDuplicateVariable(null)
+            setDuplicateError(null)
+          }
+        }}
+      >
+        <DialogContent size="md" className="dialog-frame">
+          <DialogHeader>
+            <DialogTitle>
+              Duplicate {duplicateVariable?.name ?? "variable"}
+            </DialogTitle>
+            <DialogDescription>
+              {duplicateVariable?.sourceKind === "credentialReference"
+                ? "Creates a new variable pointing at the same credential field, with the same sensitivity, required flag, and description."
+                : "Direct values are write-only and cannot be read back to copy. Duplicating opens a fresh editor instead."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            <div className="grid gap-1.5">
+              <label htmlFor="duplicate-variable-name" className="text-sm font-medium">
+                New name
+              </label>
+              <Input
+                id="duplicate-variable-name"
+                className="font-mono"
+                value={duplicateName}
+                disabled={duplicating}
+                onChange={(event) => {
+                  setDuplicateName(event.target.value)
+                  if (duplicateError) setDuplicateError(null)
+                }}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {duplicateError ? (
+                <p role="alert" className="text-xs text-destructive">{duplicateError}</p>
+              ) : null}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={duplicating}
+              onClick={() => {
+                setDuplicateVariable(null)
+                setDuplicateError(null)
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={duplicating}
+              onClick={() => void duplicateVariableSubmit()}
+            >
+              {duplicating ? "Duplicating…" : "Duplicate variable"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
       <AlertDialog open={variableToRemove !== null} onOpenChange={(open) => { if (!open && !removing) { setVariableToRemove(null); setRemoveError(null) } }}>

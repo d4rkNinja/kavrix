@@ -72,6 +72,7 @@ function makeService(overrides: Partial<OrganizationService> = {}): Organization
 async function renderSidebar(service = makeService(), selection: OrganizationSelection = { kind: "all" }) {
   const onSelect = vi.fn()
   const onChanged = vi.fn()
+  const onCreateCredential = vi.fn()
   render(
     <OrganizationSidebar
       service={service}
@@ -79,12 +80,13 @@ async function renderSidebar(service = makeService(), selection: OrganizationSel
       section="credentials"
       onSectionChange={() => {}}
       onSelect={onSelect}
+      onCreateCredential={onCreateCredential}
       onChanged={onChanged}
     />,
   )
   await waitFor(() => expect(screen.getByText("Infrastructure")).toBeInTheDocument())
   await waitFor(() => expect(screen.getByText("prod")).toBeInTheDocument())
-  return { service, onSelect, onChanged }
+  return { service, onSelect, onChanged, onCreateCredential }
 }
 
 function folderRow(name: string): HTMLElement {
@@ -108,7 +110,7 @@ describe("folder context menu", () => {
     await renderSidebar()
     fireEvent.contextMenu(folderRow("Infrastructure"))
     await waitFor(() => expect(screen.getByRole("menu")).toBeInTheDocument())
-    for (const label of ["Filter by folder", "New subfolder", "Rename…", "Move to new parent…", "Remove folder…"]) {
+    for (const label of ["Filter by folder", "New credential here", "New subfolder", "Rename…", "Move to new parent…", "Remove folder…"]) {
       expect(screen.getByRole("menuitem", { name: label })).toBeInTheDocument()
     }
     // Removal is styled destructive, consistent with the destructive hover action.
@@ -128,6 +130,15 @@ describe("folder context menu", () => {
     fireEvent.contextMenu(folderRow("Infrastructure"))
     await user.click(await screen.findByRole("menuitem", { name: "Filter by folder" }))
     expect(onSelect).toHaveBeenCalledWith({ kind: "folder", folder: infra })
+  })
+
+  it("new credential here invokes the create callback with the exact folder", async () => {
+    const user = userEvent.setup()
+    const { onCreateCredential } = await renderSidebar()
+    fireEvent.contextMenu(folderRow("Infrastructure"))
+    await user.click(await screen.findByRole("menuitem", { name: "New credential here" }))
+    expect(onCreateCredential).toHaveBeenCalledTimes(1)
+    expect(onCreateCredential).toHaveBeenCalledWith(infra)
   })
 
   it("new subfolder opens the shared create-folder editor with the parent prefilled", async () => {
@@ -206,6 +217,50 @@ describe("folder context menu", () => {
     expect(await screen.findByRole("heading", { name: "Move folder" })).toBeInTheDocument()
   })
 
+  it("folder editor picks icon and color through the shared pickers on create", async () => {
+    const user = userEvent.setup()
+    const { service } = await renderSidebar()
+    await user.click(screen.getByRole("button", { name: "Create folder" }))
+    expect(await screen.findByText("Create folder")).toBeInTheDocument()
+    await user.type(screen.getByLabelText("Name"), "Network")
+    await user.click(screen.getByRole("button", { name: /Icon \(optional\): No icon/ }))
+    await user.type(await screen.findByLabelText("Search icons"), "globe")
+    await user.click(await screen.findByRole("radio", { name: "Globe" }))
+    fireEvent.click(screen.getByRole("radio", { name: "Green" }))
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() =>
+      expect(service.folderCreate).toHaveBeenCalledWith({
+        name: "Network",
+        icon: "globe",
+        color: "#22c55e",
+      }),
+    )
+  })
+
+  it("folder rename clears icon and color with explicit flags when reset in the pickers", async () => {
+    const user = userEvent.setup()
+    const marked = folder("folder_1", "Infrastructure", { icon: "server", color: "#3b82f6" })
+    const service = makeService()
+    ;(service.folderTree as ReturnType<typeof vi.fn>).mockResolvedValue([{ folder: marked, children: [] }])
+    await renderSidebar(service)
+    fireEvent.contextMenu(folderRow("Infrastructure"))
+    await user.click(await screen.findByRole("menuitem", { name: "Rename…" }))
+    expect(await screen.findByText("Rename folder")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /Icon \(optional\): Server/ }))
+    await user.click(await screen.findByRole("button", { name: "No icon" }))
+    fireEvent.click(screen.getByRole("radio", { name: "No color" }))
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() =>
+      expect(service.folderUpdate).toHaveBeenCalledWith({
+        reference: "folder_1",
+        expectedRevision: 5,
+        name: "Infrastructure",
+        clearIcon: true,
+        clearColor: true,
+      }),
+    )
+  })
+
   it("removal always routes through the strategy confirmation and never fires directly", async () => {
     const user = userEvent.setup()
     const { service } = await renderSidebar()
@@ -271,12 +326,12 @@ describe("tag context menu", () => {
     const { service } = await renderSidebar()
     fireEvent.contextMenu(tagBadge("prod"))
     await user.click(await screen.findByRole("menuitem", { name: "Rename…" }))
-    expect(await screen.findByText("Rename tag")).toBeInTheDocument()
-    const input = screen.getByLabelText("Name")
+    expect(await screen.findByText("Edit tag")).toBeInTheDocument()
+    const input = screen.getByLabelText("Tag name")
     expect(input).toHaveValue("prod")
     await user.clear(input)
     await user.type(input, "production")
-    await user.click(screen.getByRole("button", { name: "Save" }))
+    await user.click(screen.getByRole("button", { name: "Save changes" }))
     await waitFor(() =>
       expect(service.tagUpdate).toHaveBeenCalledWith({
         reference: "tag_1",
@@ -294,7 +349,7 @@ describe("tag context menu", () => {
     fireEvent.pointerMove(trigger)
     fireEvent.mouseMove(trigger)
     fireEvent.mouseOver(trigger)
-    const colorItem = await screen.findByRole("menuitem", { name: "#3b82f6" }, { timeout: 3000 })
+    const colorItem = await screen.findByRole("menuitem", { name: "Blue" }, { timeout: 3000 })
     fireEvent.click(colorItem)
     await waitFor(() =>
       expect(service.tagUpdate).toHaveBeenCalledWith({
@@ -335,8 +390,8 @@ describe("tag context menu", () => {
     expect(await screen.findByText("Manage tags")).toBeInTheDocument()
     expect(await screen.findByText("Merge tag")).toBeInTheDocument()
     expect(service.tagMerge).not.toHaveBeenCalled()
-    await user.click(screen.getByLabelText("Merge into"))
-    await user.click(await screen.findByRole("option", { name: "legacy" }))
+    // Searchable radiogroup target list replaces the old select dropdown.
+    await user.click(await screen.findByRole("radio", { name: /legacy/ }))
     await user.click(screen.getByRole("button", { name: "Merge tags" }))
     await waitFor(() =>
       expect(service.tagMerge).toHaveBeenCalledWith({

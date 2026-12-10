@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Copy, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react"
+import { Copy, CopyPlus, History, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react"
 
 import { formatTimestamp } from "@/lib/format"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -32,13 +32,15 @@ import {
 } from "@/components/ui/dialog"
 import type { CredentialDetails } from "@/features/credentials/contracts"
 import { useClearOnWindowChange } from "@/hooks/use-clear-on-window-change"
-import type { NoteMetadata, NoteService } from "../contracts"
+import type { NoteHistoryEntry, NoteMetadata, NoteService } from "../contracts"
 import { MarkdownPreview } from "./MarkdownPreview"
 import { NoteEditorDialog } from "./NoteEditorDialog"
+import { NoteHistorySheet } from "./NoteHistorySheet"
 import { NoteRenameDialog } from "./NoteRenameDialog"
 
 type PendingAction =
-  | { kind: "reveal" | "copy" | "edit" | "remove"; note: NoteMetadata }
+  | { kind: "reveal" | "copy" | "edit" | "duplicate" | "remove"; note: NoteMetadata }
+  | { kind: "history-reveal"; note: NoteMetadata; versionId: string }
   | null
 
 /**
@@ -63,6 +65,8 @@ export function AttachedNotes({
   const [revealed, setRevealed] = useState<{ noteId: string; content: string } | null>(null)
   const [pending, setPending] = useState<PendingAction>(null)
   const [renaming, setRenaming] = useState<NoteMetadata | null>(null)
+  const [historyNote, setHistoryNote] = useState<NoteMetadata | null>(null)
+  const [historyRevealed, setHistoryRevealed] = useState<{ versionId: string; content: string } | null>(null)
   const credentialRef = { id: credential.id }
 
   const refresh = useCallback(async () => {
@@ -99,7 +103,10 @@ export function AttachedNotes({
   }, [revealed])
 
   // Re-mask revealed note content when the window changes underneath it.
-  useClearOnWindowChange(() => setRevealed(null))
+  useClearOnWindowChange(() => {
+    setRevealed(null)
+    setHistoryRevealed(null)
+  })
 
   async function performPending() {
     if (!pending) return
@@ -119,6 +126,22 @@ export function AttachedNotes({
         setViewing(action.note)
       } else if (action.kind === "edit") {
         await openEditor(action.note)
+      } else if (action.kind === "duplicate") {
+        await service.duplicate({
+          reference: action.note.id,
+          credential: credentialRef,
+          confirmed: true,
+        })
+        await refresh()
+      } else if (action.kind === "history-reveal") {
+        const content = await service.historyReveal({
+          reference: action.note.id,
+          credential: credentialRef,
+          versionId: action.versionId,
+          confirmed: true,
+          includeArchived: false,
+        })
+        setHistoryRevealed({ versionId: action.versionId, content })
       } else if (action.kind === "copy") {
         await service.copy({
           reference: action.note.id,
@@ -141,6 +164,16 @@ export function AttachedNotes({
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The note action failed.")
+    }
+  }
+
+  async function duplicateNote(note: NoteMetadata) {
+    setError(null)
+    try {
+      await service.duplicate({ reference: note.id, credential: credentialRef, confirmed: true })
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The note could not be duplicated.")
     }
   }
 
@@ -248,6 +281,23 @@ export function AttachedNotes({
                 <ContextMenuItem onClick={() => void togglePin(note)}>
                   {note.pinned ? <PinOff /> : <Pin />} {note.pinned ? "Unpin" : "Pin"}
                 </ContextMenuItem>
+                <ContextMenuItem
+                  onClick={() =>
+                    note.sensitivity === "sensitive"
+                      ? setPending({ kind: "duplicate", note })
+                      : void duplicateNote(note)
+                  }
+                >
+                  <CopyPlus /> Duplicate…
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onClick={() => {
+                    setHistoryRevealed(null)
+                    setHistoryNote(note)
+                  }}
+                >
+                  <History /> View history…
+                </ContextMenuItem>
                 <ContextMenuSeparator />
                 <ContextMenuItem variant="destructive" onClick={() => setPending({ kind: "remove", note })}>
                   <Trash2 /> Remove…
@@ -340,6 +390,23 @@ export function AttachedNotes({
         </DialogContent>
       </Dialog>
 
+      <NoteHistorySheet
+        note={historyNote}
+        service={service}
+        credential={credentialRef}
+        includeArchived={false}
+        revealedVersion={historyRevealed}
+        onClose={() => {
+          setHistoryNote(null)
+          setHistoryRevealed(null)
+        }}
+        onRestored={() => void refresh()}
+        onRevealRequest={(entry: NoteHistoryEntry) => {
+          if (historyNote) setPending({ kind: "history-reveal", note: historyNote, versionId: entry.versionId })
+        }}
+        onHideVersion={() => setHistoryRevealed(null)}
+      />
+
       {pending?.kind === "remove" ? (
         <AlertDialog open onOpenChange={(next) => { if (!next) setPending(null) }}>
           <AlertDialogContent>
@@ -360,14 +427,26 @@ export function AttachedNotes({
           <DialogContent size="md">
             <DialogHeader>
               <DialogTitle>
-                {pending?.kind === "reveal" ? "Reveal secure note?" : pending?.kind === "copy" ? "Copy secure note?" : "Edit sensitive note?"}
+                {pending?.kind === "reveal"
+                  ? "Reveal secure note?"
+                  : pending?.kind === "copy"
+                    ? "Copy secure note?"
+                    : pending?.kind === "duplicate"
+                      ? "Duplicate secure note?"
+                      : pending?.kind === "history-reveal"
+                        ? "Reveal historical version?"
+                        : "Edit sensitive note?"}
               </DialogTitle>
               <DialogDescription>
                 {pending?.kind === "reveal"
                   ? "Plaintext will be shown in this window and cleared from view after a short interval."
                   : pending?.kind === "edit"
                     ? "Plaintext will be loaded into the editor and visible on screen while you edit. Make sure your screen is private before continuing."
-                    : "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."}
+                    : pending?.kind === "duplicate"
+                      ? "A sensitive copy will be created inside the encrypted vault with the same sensitivity."
+                      : pending?.kind === "history-reveal"
+                        ? "An earlier version of this note will be shown. If that version was sensitive, reveal requires confirmation just like current content."
+                        : "Plaintext will be placed on the operating-system clipboard with best-effort automatic clearing. Kavrix cannot erase clipboard history controlled by the OS or other applications."}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
@@ -375,7 +454,15 @@ export function AttachedNotes({
                 Cancel
               </Button>
               <Button type="button" onClick={() => void performPending()}>
-                {pending?.kind === "reveal" ? "Reveal note" : pending?.kind === "copy" ? "Copy note" : "Edit note"}
+                {pending?.kind === "reveal"
+                  ? "Reveal note"
+                  : pending?.kind === "copy"
+                    ? "Copy note"
+                    : pending?.kind === "duplicate"
+                      ? "Duplicate note"
+                      : pending?.kind === "history-reveal"
+                        ? "Reveal version"
+                        : "Edit note"}
               </Button>
             </DialogFooter>
           </DialogContent>

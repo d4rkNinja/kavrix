@@ -15,6 +15,7 @@ pub mod keychain;
 pub mod locking;
 pub mod platform;
 pub mod process;
+pub mod project_roots;
 pub mod storage;
 #[cfg(windows)]
 pub(crate) mod windows_acl;

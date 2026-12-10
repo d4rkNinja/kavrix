@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { ArrowLeftRight } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { formatTimestamp } from "@/lib/format"
 import {
@@ -23,8 +24,22 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import type { CompareReport, EnvironmentSummary, ProjectsService } from "../service"
+import type { CompareEntry, CompareReport, EnvironmentSummary, ProjectsService } from "../service"
 
+const KNOWN_STATES = new Set(["same", "changed", "left-only", "right-only"])
+
+function stateLabel(entry: CompareEntry): string {
+  // The engine emits exactly four states. An unknown state is contract
+  // drift: show it plainly instead of implying a difference class.
+  return KNOWN_STATES.has(entry.state) ? entry.state : "Unknown"
+}
+
+/**
+ * Metadata-only environment comparison. The engine compares direct values
+ * and reference identities without returning plaintext; this sheet renders
+ * only its report, hides unchanged rows behind a filter, and never claims
+ * secret equality beyond what the engine computed.
+ */
 export function CompareEnvironmentSheet({
   open,
   project,
@@ -42,6 +57,7 @@ export function CompareEnvironmentSheet({
 }) {
   const [other, setOther] = useState("")
   const [report, setReport] = useState<CompareReport | null>(null)
+  const [showSame, setShowSame] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -49,6 +65,7 @@ export function CompareEnvironmentSheet({
     if (open) {
       setOther("")
       setReport(null)
+      setShowSame(false)
       setError(null)
     }
   }, [open])
@@ -59,6 +76,7 @@ export function CompareEnvironmentSheet({
     setError(null)
     try {
       setReport(await service.compareEnvironments(project, environment.name, other))
+      setShowSame(false)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The comparison failed.")
     } finally {
@@ -67,6 +85,26 @@ export function CompareEnvironmentSheet({
   }
 
   const candidates = environments.filter((item) => item.name !== environment?.name)
+
+  const summary = useMemo(() => {
+    if (!report) return null
+    const counts = { same: 0, changed: 0, leftOnly: 0, rightOnly: 0, unknown: 0 }
+    for (const entry of report.entries) {
+      if (entry.state === "same") counts.same += 1
+      else if (entry.state === "changed") counts.changed += 1
+      else if (entry.state === "left-only") counts.leftOnly += 1
+      else if (entry.state === "right-only") counts.rightOnly += 1
+      else counts.unknown += 1
+    }
+    return counts
+  }, [report])
+
+  const visibleEntries = useMemo(() => {
+    if (!report) return []
+    return showSame
+      ? report.entries
+      : report.entries.filter((entry) => entry.state !== "same")
+  }, [report, showSame])
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -108,16 +146,34 @@ export function CompareEnvironmentSheet({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
-          {report ? (
+          {report && summary ? (
             <div className="grid gap-2">
               <div className="flex flex-wrap gap-2 text-xs">
                 <Badge variant="outline">{report.differences} differences</Badge>
                 <Badge variant="outline">{report.entries.length} entries</Badge>
                 <span className="text-muted-foreground">generated {formatTimestamp(report.generatedAt)}</span>
               </div>
+              <p className="text-xs text-muted-foreground">
+                {summary.same} same · {summary.changed} changed · {summary.leftOnly} only in{" "}
+                {environment?.name ?? "left"} · {summary.rightOnly} only in {other}
+                {summary.unknown > 0 ? ` · ${summary.unknown} unknown` : ""}
+              </p>
+              {summary.same > 0 ? (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Checkbox
+                    checked={showSame}
+                    onCheckedChange={(checked) => setShowSame(checked === true)}
+                  />
+                  Show unchanged variables
+                </label>
+              ) : null}
               {report.entries.length === 0 ? (
                 <p className="rounded-lg border p-3 text-xs text-muted-foreground">
                   Neither environment has variables to compare.
+                </p>
+              ) : visibleEntries.length === 0 ? (
+                <p className="rounded-lg border p-3 text-xs text-muted-foreground">
+                  Every compared variable is the same in both environments.
                 </p>
               ) : (
               <div className="rounded-lg border text-xs">
@@ -131,11 +187,13 @@ export function CompareEnvironmentSheet({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {report.entries.map((entry) => (
+                    {visibleEntries.map((entry) => (
                       <TableRow key={entry.variableName}>
                         <TableCell className="font-mono">{entry.variableName}</TableCell>
                         <TableCell>
-                          <Badge variant={entry.state === "same" ? "outline" : "secondary"}>{entry.state}</Badge>
+                          <Badge variant={entry.state === "same" ? "outline" : "secondary"}>
+                            {stateLabel(entry)}
+                          </Badge>
                         </TableCell>
                         <TableCell>{entry.valueChanged ? "yes" : "no"}</TableCell>
                         <TableCell>{entry.sensitivityChanged ? "yes" : "no"}</TableCell>

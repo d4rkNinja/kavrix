@@ -5,4 +5,6 @@ pub(crate) mod model;
 mod service;
 
 pub(crate) use analytics::AnalyticsRequest;
+#[cfg(test)]
+pub(crate) use service::UsageEventOutput;
 pub(crate) use service::{UsageListRequest, UsageService};

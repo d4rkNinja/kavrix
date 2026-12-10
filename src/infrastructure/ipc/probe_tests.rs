@@ -197,12 +197,23 @@ impl ProbeFixture {
         let security_service = Arc::new(SecurityService::new(key_service.clone()));
         let projects = Arc::new(ProjectService::new(service.clone()));
         let environments = Arc::new(EnvironmentService::new(projects.clone()));
+        let run_configurations = Arc::new(crate::modules::project::RunConfigurationService::new(
+            service.clone(),
+        ));
         let usage = Arc::new(UsageService::new(service.clone()));
+        let roots = Arc::new(
+            crate::infrastructure::project_roots::FsProjectRootResolver::new(
+                Arc::new(LocalProtectedFileSystem::new()),
+                Some(dir.join("config").to_string_lossy().into_owned()),
+            ),
+        );
         let execution = Arc::new(ExecutionService::new(
             projects.clone(),
             environments.clone(),
+            run_configurations.clone(),
             usage.clone(),
             Arc::new(crate::infrastructure::process::LocalProcessRunner::new()),
+            roots.clone(),
         ));
         let app = tauri::test::mock_builder()
             .manage(DesktopCredentialState::new(service.clone()))
@@ -213,8 +224,11 @@ impl ProbeFixture {
             ))
             .manage(DesktopKeySecurityState::new(key_service, security_service))
             .manage(DesktopProjectState::new(
+                service.clone(),
                 projects,
                 environments,
+                run_configurations,
+                roots,
                 usage,
                 execution,
             ))
@@ -546,6 +560,119 @@ fn raw_ipc_organization_and_note_security_probes() {
     assert!(!contains_key_recursive(&list, "content"));
     assert_eq!(list["items"].as_array().map(Vec::len), Some(1));
 
+    // Duplicate, history, and restore probes over the same note.
+    expect_error(
+        &fixture,
+        "note_duplicate",
+        Some(json!({"reference":note_id,"confirmed":false})),
+        "confirmation-required",
+        "unconfirmed sensitive note duplicate",
+    );
+    expect_error(
+        &fixture,
+        "note_history_list",
+        Some(json!({"vaultId":wrong_vault,"reference":note_id})),
+        "authorization-denied",
+        "cross-vault note history list",
+    );
+    let duplicated = expect_success(
+        &fixture,
+        "note_duplicate",
+        json!({"reference":note_id,"confirmed":true}),
+        "confirmed note duplicate",
+    );
+    let copy_id = duplicated["noteId"].as_str().expect("copy id").to_owned();
+    assert_ne!(copy_id, note_id);
+    assert!(!contains_key_recursive(&duplicated, "content"));
+
+    // Editing the original captures a history entry; history stays secret-free.
+    let edited = expect_success(
+        &fixture,
+        "note_update",
+        json!({"reference":note_id,"expectedRevision":0,"content":"edited runbook body"}),
+        "edit note for history",
+    );
+    assert_eq!(edited["noteRevision"].as_u64(), Some(1));
+    let history = expect_success(
+        &fixture,
+        "note_history_list",
+        json!({"reference":note_id}),
+        "list note history",
+    );
+    assert!(!contains_key_recursive(&history, "content"));
+    let entries = history["items"].as_array().expect("history items");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["sourceRevision"].as_u64(), Some(0));
+    let version_id = entries[0]["versionId"]
+        .as_str()
+        .expect("history version id")
+        .to_owned();
+
+    // Historical reveal keeps the sensitive gate; stale restore conflicts.
+    expect_error(
+        &fixture,
+        "note_history_reveal",
+        Some(json!({"reference":note_id,"versionId":version_id})),
+        "confirmation-required",
+        "unconfirmed historical note reveal",
+    );
+    // A confirmed historical reveal is the one probe allowed to carry the
+    // note canary back, so it bypasses the ambient canary scan deliberately
+    // and asserts the exact recorded plaintext instead.
+    let historical = invoke(
+        &fixture,
+        "note_history_reveal",
+        Some(json!({"reference":note_id,"versionId":version_id,"confirmed":true})),
+    )
+    .unwrap_or_else(|error| panic!("confirmed historical note reveal failed: {error}"));
+    assert_eq!(historical["content"].as_str(), Some(NOTE_SECRET));
+    expect_error(
+        &fixture,
+        "note_history_restore",
+        Some(
+            json!({"reference":note_id,"versionId":version_id,"expectedRevision":99,"confirmed":true}),
+        ),
+        "conflict",
+        "stale note history restore",
+    );
+    let restored = expect_success(
+        &fixture,
+        "note_history_restore",
+        json!({"reference":note_id,"versionId":version_id,"expectedRevision":1,"confirmed":true}),
+        "note history restore",
+    );
+    assert_eq!(restored["noteRevision"].as_u64(), Some(2));
+
+    // Archive then unarchive through the dedicated routes; archived metadata
+    // is visible but the note leaves the live list.
+    let removed = expect_success(
+        &fixture,
+        "note_remove",
+        json!({"reference":note_id,"expectedRevision":2,"confirmed":true}),
+        "archive note",
+    );
+    assert_eq!(removed["noteRevision"].as_u64(), Some(3));
+    let archived_list = expect_success(
+        &fixture,
+        "note_list_archived",
+        json!({}),
+        "list archived notes",
+    );
+    assert!(!contains_key_recursive(&archived_list, "content"));
+    let archived_items = archived_list["items"].as_array().expect("archived items");
+    assert!(
+        archived_items
+            .iter()
+            .any(|item| item["id"].as_str() == Some(note_id.as_str()))
+    );
+    let unarchived = expect_success(
+        &fixture,
+        "note_restore_archived",
+        json!({"reference":note_id,"expectedRevision":3,"confirmed":true}),
+        "restore archived note",
+    );
+    assert_eq!(unarchived["noteRevision"].as_u64(), Some(4));
+
     // Recursive folder deletion is destructive and requires explicit confirmation.
     expect_error(
         &fixture,
@@ -826,6 +953,59 @@ fn raw_ipc_project_environment_and_usage_probes() {
     );
     assert_eq!(project["project"]["name"], "ipc-project");
 
+    // Project icon/color clear semantics: absent = keep, present =
+    // replace, `clearIcon`/`clearColor` = clear to unset (clear wins).
+    // An empty-string value stays a stored value, never a silent clear.
+    expect_success(
+        &fixture,
+        "project_update",
+        json!({"project":"ipc-project","icon":"server","color":"#3b82f6"}),
+        "set project icon and color",
+    );
+    let marked = expect_success(
+        &fixture,
+        "project_get",
+        json!({"project":"ipc-project"}),
+        "get marked project",
+    );
+    assert_eq!(marked["project"]["icon"], "server");
+    assert_eq!(marked["project"]["color"], "#3b82f6");
+    expect_success(
+        &fixture,
+        "project_update",
+        json!({"project":"ipc-project","clearColor":true}),
+        "clear project color only",
+    );
+    let cleared = expect_success(
+        &fixture,
+        "project_get",
+        json!({"project":"ipc-project"}),
+        "get project after color clear",
+    );
+    assert_eq!(cleared["project"]["icon"], "server");
+    assert!(
+        cleared["project"].get("color").is_none_or(Value::is_null),
+        "clearColor must unset the stored color"
+    );
+    expect_success(
+        &fixture,
+        "project_update",
+        json!({"project":"ipc-project","icon":"database","clearIcon":true}),
+        "clear flag wins over a simultaneous icon value",
+    );
+    let icon_cleared = expect_success(
+        &fixture,
+        "project_get",
+        json!({"project":"ipc-project"}),
+        "get project after icon clear",
+    );
+    assert!(
+        icon_cleared["project"]
+            .get("icon")
+            .is_none_or(Value::is_null),
+        "clearIcon must unset the stored icon even when a value is present"
+    );
+
     let environment = expect_success(
         &fixture,
         "environment_create",
@@ -941,6 +1121,110 @@ fn raw_ipc_project_environment_and_usage_probes() {
     assert_eq!(imported["added"].as_u64(), Some(1));
     assert_eq!(imported["skipped"].as_u64(), Some(1));
 
+    // Atomic batch add: every row lands in one transaction, or none does.
+    let batch = expect_success(
+        &fixture,
+        "environment_variable_add_batch",
+        json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "variables":[
+                {"variable":"BATCH_A","value":"batch-value-a","sensitive":true},
+                {"variable":"BATCH_B","value":"batch-value-b","sensitive":false,"required":true,"description":"batch row"}
+            ]
+        }),
+        "add variables as one atomic batch",
+    );
+    assert_eq!(batch["added"].as_u64(), Some(2));
+    // A case-insensitive duplicate inside the batch aborts the whole batch,
+    // including the otherwise-valid first row.
+    expect_error(
+        &fixture,
+        "environment_variable_add_batch",
+        Some(json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "variables":[
+                {"variable":"BATCH_ROLLBACK","value":"x"},
+                {"variable":"batch_a","value":"y"}
+            ]
+        })),
+        "validation",
+        "duplicate name aborts the whole batch",
+    );
+    let after_batch = expect_success(
+        &fixture,
+        "environment_get",
+        json!({"project":"ipc-project","environment":"customer-demo"}),
+        "get environment after batch probes",
+    );
+    let names = after_batch["variables"]
+        .as_array()
+        .expect("variables array response")
+        .iter()
+        .map(|variable| variable["name"].as_str().unwrap_or_default().to_owned())
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"BATCH_A".to_owned()));
+    assert!(names.contains(&"BATCH_B".to_owned()));
+    assert!(
+        !names.contains(&"BATCH_ROLLBACK".to_owned()),
+        "a failed batch must not land partially"
+    );
+    // An empty batch is a transport-level validation failure.
+    expect_error(
+        &fixture,
+        "environment_variable_add_batch",
+        Some(json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "variables":[]
+        })),
+        "validation",
+        "empty batch rejected",
+    );
+
+    // Selective import: only selected names land; an unselected conflict
+    // (NEW_VAR already exists) does not abort the selected new name.
+    let selective = expect_success(
+        &fixture,
+        "environment_import_selected",
+        json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "content":"SELECTED_NEW=selected-value\nNEW_VAR=must-not-land\n",
+            "selected":["SELECTED_NEW"]
+        }),
+        "selective import lands only the chosen row",
+    );
+    assert_eq!(selective["added"].as_u64(), Some(1));
+    assert_eq!(selective["skipped"].as_u64(), Some(0));
+    // A selected conflict with the default reject strategy aborts.
+    expect_error(
+        &fixture,
+        "environment_import_selected",
+        Some(json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "content":"NEW_VAR=must-not-land\n",
+            "selected":["NEW_VAR"]
+        })),
+        "conflict",
+        "selected conflict respects the reject strategy",
+    );
+    // An empty selection is rejected before anything mutates.
+    expect_error(
+        &fixture,
+        "environment_import_selected",
+        Some(json!({
+            "project":"ipc-project",
+            "environment":"customer-demo",
+            "content":"SELECTED_NEW=selected-value\n",
+            "selected":[]
+        })),
+        "validation",
+        "empty selection rejected",
+    );
+
     let report = expect_success(
         &fixture,
         "environment_validate",
@@ -976,13 +1260,257 @@ fn raw_ipc_project_environment_and_usage_probes() {
         "unsupported conflict strategy",
     );
 
+    // Machine-local project root: absent until explicitly mapped, stored
+    // only in the fixture config dir (never in the vault payload).
+    let root_before = expect_success(
+        &fixture,
+        "project_root_get",
+        json!({"project":"ipc-project"}),
+        "root mapping starts unmapped",
+    );
+    assert!(root_before["path"].is_null(), "no root mapped initially");
+    let fixture_root = fixture.dir.to_string_lossy().into_owned();
+    expect_success(
+        &fixture,
+        "project_root_set",
+        json!({"project":"ipc-project","path":fixture_root}),
+        "map machine-local project root",
+    );
+    let root_after = expect_success(
+        &fixture,
+        "project_root_get",
+        json!({"project":"ipc-project"}),
+        "read back machine-local root",
+    );
+    let mapped_path = root_after["path"].as_str().expect("mapped root path");
+    let leaf = fixture
+        .dir
+        .file_name()
+        .expect("fixture leaf")
+        .to_string_lossy();
+    assert!(
+        mapped_path.ends_with(leaf.as_ref()),
+        "mapped root should end with the fixture directory name: {mapped_path}"
+    );
+
+    // Run configuration lifecycle.
+    let current_exe = std::env::current_exe()
+        .expect("current test executable")
+        .to_string_lossy()
+        .into_owned();
+    let config = expect_success(
+        &fixture,
+        "run_configuration_create",
+        json!({
+            "project":"ipc-project",
+            "name":"frontend",
+            "executable":current_exe,
+            "arguments":["--list"],
+            "environments":["customer-demo"],
+            "isDefault":true
+        }),
+        "create run configuration",
+    );
+    let run_configuration_id = config["runConfigurationId"]
+        .as_str()
+        .expect("run configuration id")
+        .to_owned();
+    expect_error(
+        &fixture,
+        "run_configuration_create",
+        Some(json!({
+            "project":"ipc-project",
+            "name":"FRONTEND",
+            "executable":current_exe,
+            "environments":["customer-demo"]
+        })),
+        "conflict",
+        "duplicate run configuration name",
+    );
+    let configs = expect_success(
+        &fixture,
+        "run_configuration_list",
+        json!({"project":"ipc-project"}),
+        "list run configurations",
+    );
+    assert_eq!(configs["total"].as_u64(), Some(1));
+    assert_eq!(configs["items"][0]["isDefault"], true);
+    assert_eq!(configs["items"][0]["environments"][0], "customer-demo");
+
+    // No working-directory segment and no one-time override must block:
+    // Kavrix never falls back to its own process directory.
+    expect_error(
+        &fixture,
+        "execution_preview",
+        Some(json!({
+            "project":"ipc-project",
+            "environments":["customer-demo"],
+            "executable":current_exe,
+            "arguments":["--list"],
+            "confirmed":true
+        })),
+        "validation",
+        "unconfigured working directory blocks preview",
+    );
+
+    // A portable project segment resolves under the machine-local root.
+    expect_success(
+        &fixture,
+        "project_update",
+        json!({"project":"ipc-project","workingDirectory":"config"}),
+        "set portable project working-directory segment",
+    );
+    let preview = expect_success(
+        &fixture,
+        "execution_preview",
+        json!({
+            "project":"ipc-project",
+            "environments":["customer-demo"],
+            "executable":current_exe,
+            "arguments":["--list"],
+            "runConfigurationId":run_configuration_id,
+            "confirmed":true
+        }),
+        "preview run configuration execution",
+    );
+    assert_eq!(preview["workingDirectorySource"], "project");
+    let preview_cwd = preview["workingDirectory"].as_str().expect("preview cwd");
+    assert!(
+        preview_cwd.ends_with("config"),
+        "preview cwd should resolve root + segment: {preview_cwd}"
+    );
+    assert_eq!(preview["runConfigurationName"], "frontend");
+    assert_eq!(preview["conflictStrategy"], "reject");
+
+    // Real shell-free execution of the saved configuration. The harmless
+    // child is this test binary in `--list` mode (prints tests, runs none).
+    let run = expect_success(
+        &fixture,
+        "execution_run",
+        json!({
+            "project":"ipc-project",
+            "environments":["customer-demo"],
+            "executable":current_exe,
+            "arguments":["--list"],
+            "runConfigurationId":run_configuration_id,
+            "confirmed":true
+        }),
+        "execute saved run configuration",
+    );
+    assert_eq!(run["status"], "completed");
+    let execution_id = run["executionId"]
+        .as_str()
+        .expect("execution id")
+        .to_owned();
+
+    let detail = expect_success(
+        &fixture,
+        "usage_get_execution",
+        json!({"executionId":execution_id}),
+        "read execution evidence",
+    );
+    assert_eq!(
+        detail["execution"]["runConfigurationId"],
+        run_configuration_id
+    );
+    assert_eq!(detail["execution"]["conflictStrategy"], "reject");
+
+    // Update + duplicate + remove keep exactly one default.
+    expect_success(
+        &fixture,
+        "run_configuration_update",
+        json!({
+            "project":"ipc-project",
+            "runConfiguration":"frontend",
+            "description":"probe frontend config"
+        }),
+        "update run configuration",
+    );
+    expect_success(
+        &fixture,
+        "run_configuration_duplicate",
+        json!({
+            "project":"ipc-project",
+            "runConfiguration":"frontend",
+            "name":"frontend-copy"
+        }),
+        "duplicate run configuration",
+    );
+    let configs = expect_success(
+        &fixture,
+        "run_configuration_list",
+        json!({"project":"ipc-project"}),
+        "list after duplicate",
+    );
+    assert_eq!(configs["total"].as_u64(), Some(2));
+    expect_success(
+        &fixture,
+        "run_configuration_remove",
+        json!({"project":"ipc-project","runConfiguration":"frontend"}),
+        "remove original run configuration",
+    );
+    let configs = expect_success(
+        &fixture,
+        "run_configuration_list",
+        json!({"project":"ipc-project"}),
+        "list after remove promotes copy",
+    );
+    assert_eq!(configs["total"].as_u64(), Some(1));
+    assert_eq!(configs["items"][0]["name"], "frontend-copy");
+    assert_eq!(
+        configs["items"][0]["isDefault"], true,
+        "removing the default promotes the remaining configuration"
+    );
+
+    // An environment still referenced by a run configuration cannot be
+    // removed (the reference would orphan).
+    expect_success(
+        &fixture,
+        "run_configuration_create",
+        json!({
+            "project":"ipc-project",
+            "name":"worker-cfg",
+            "executable":current_exe,
+            "environments":["worker"]
+        }),
+        "create config referencing worker environment",
+    );
+    expect_error(
+        &fixture,
+        "environment_remove",
+        Some(json!({"project":"ipc-project","environment":"worker"})),
+        "validation",
+        "environment referenced by run configuration is protected",
+    );
+    expect_success(
+        &fixture,
+        "run_configuration_remove",
+        json!({"project":"ipc-project","runConfiguration":"worker-cfg"}),
+        "remove referencing configuration",
+    );
+
+    // Clearing the mapping removes it locally only.
+    expect_success(
+        &fixture,
+        "project_root_clear",
+        json!({"project":"ipc-project"}),
+        "clear machine-local root",
+    );
+    let root_cleared = expect_success(
+        &fixture,
+        "project_root_get",
+        json!({"project":"ipc-project"}),
+        "root mapping cleared",
+    );
+    assert!(root_cleared["path"].is_null());
+
     let usage = expect_success(
         &fixture,
         "usage_list",
         json!({"executions":true}),
         "list executions",
     );
-    assert_eq!(usage["items"].as_array().map(Vec::len), Some(0));
+    assert_eq!(usage["items"].as_array().map(Vec::len), Some(1));
     let stats = expect_success(&fixture, "usage_stats", json!({}), "usage statistics");
-    assert_eq!(stats["totalExecutions"].as_u64(), Some(0));
+    assert_eq!(stats["totalExecutions"].as_u64(), Some(1));
 }

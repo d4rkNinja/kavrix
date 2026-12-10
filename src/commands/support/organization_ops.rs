@@ -24,7 +24,8 @@ use crate::modules::credential::tags::{
     CreateTagRequest, TagDetails, TagMutationReceipt, TagService, UpdateTagRequest,
 };
 use crate::modules::note::{
-    CreateNoteRequest, ListNotesRequest, NoteFormat, NoteMetadata, NoteMutationReceipt,
+    CreateNoteRequest, ListNotesRequest, NoteFormat, NoteHistoryEntry, NoteHistoryListRequest,
+    NoteHistoryRestoreRequest, NoteHistoryVersionRequest, NoteMetadata, NoteMutationReceipt,
     NoteReference, NoteSensitivity, NoteService, UpdateNoteRequest,
 };
 use crate::presentation::terminal::sanitize_control_text;
@@ -671,6 +672,21 @@ fn note_receipt_json(receipt: &NoteMutationReceipt) -> Value {
     json!({"noteId": receipt.note_id, "noteRevision": receipt.note_revision, "vaultRevision": receipt.vault_revision})
 }
 
+fn note_history_json(entry: &NoteHistoryEntry) -> Value {
+    json!({"versionId": entry.version_id, "sourceRevision": entry.source_revision, "createdAt": entry.created_at, "changeCategory": entry.change_category, "changeSummary": sanitize_control_text(&entry.change_summary), "changedFields": entry.changed_fields, "restoredFromVersion": entry.restored_from_version, "sensitivity": entry.sensitivity, "archivedAt": entry.archived_at})
+}
+
+fn note_history_text(entry: &NoteHistoryEntry) -> String {
+    format!(
+        "{}\trevision {}\t{}\t{}\t{}\n",
+        entry.version_id,
+        entry.source_revision,
+        entry.change_category,
+        sanitize_control_text(&entry.change_summary),
+        entry.created_at
+    )
+}
+
 fn unlock_note_content(
     matches: &ArgMatches,
     context: &AppContext,
@@ -961,5 +977,168 @@ pub(crate) fn run_note_remove(
         invocation,
         &note_receipt_json(&receipt),
         format!("removed note {}\n", receipt.note_id),
+    )
+}
+
+pub(crate) fn run_note_duplicate(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    unlock(matches, context, 0)?;
+    let service = note_service(context)?;
+    let (reference, metadata) = current_note(matches, &service)?;
+    let confirmed = if metadata.sensitivity == "sensitive" {
+        flag(matches, "confirm") || confirm_interactive("Duplicate this sensitive secure note?")?
+    } else {
+        true
+    };
+    let receipt = service
+        .duplicate(
+            explicit(matches, "vault").as_deref(),
+            &reference,
+            explicit(matches, "new-title").as_deref(),
+            confirmed,
+        )
+        .map_err(credential_error)?;
+    mutation_outcome(
+        matches,
+        invocation,
+        &note_receipt_json(&receipt),
+        format!("duplicated note {}\n", receipt.note_id),
+    )
+}
+
+pub(crate) fn run_note_restore(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    unlock(matches, context, 0)?;
+    let service = note_service(context)?;
+    let reference = note_reference(matches)?;
+    let archived = service
+        .list_archived(
+            explicit(matches, "vault").as_deref(),
+            reference.credential.as_ref(),
+            100,
+        )
+        .map_err(credential_error)?
+        .into_iter()
+        .find(|note| note.id == reference.reference || note.title == reference.reference)
+        .ok_or_else(|| usage("no archived secure note matches"))?;
+    let confirmed =
+        flag(matches, "confirm") || confirm_interactive("Restore this archived secure note?")?;
+    let receipt = service
+        .restore_archived(
+            explicit(matches, "vault").as_deref(),
+            &reference,
+            archived.revision,
+            confirmed,
+        )
+        .map_err(credential_error)?;
+    mutation_outcome(
+        matches,
+        invocation,
+        &note_receipt_json(&receipt),
+        format!("restored note {}\n", receipt.note_id),
+    )
+}
+
+pub(crate) fn run_note_history_list(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    unlock(matches, context, 0)?;
+    let rows = note_service(context)?
+        .history_list(&NoteHistoryListRequest {
+            vault_id: explicit(matches, "vault"),
+            reference: note_reference(matches)?,
+            include_archived: flag(matches, "include-archived"),
+            limit: explicit(matches, "limit")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(100)
+                .clamp(1, 500),
+        })
+        .map_err(credential_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        json_outcome(&json!({"items": rows.iter().map(note_history_json).collect::<Vec<_>>()}))
+    } else {
+        Ok(text_outcome(
+            rows.iter().map(note_history_text).collect::<String>(),
+        ))
+    }
+}
+
+pub(crate) fn run_note_history_show(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    unlock(matches, context, 0)?;
+    let service = note_service(context)?;
+    let historical_text = service
+        .history_reveal(&NoteHistoryVersionRequest {
+            vault_id: explicit(matches, "vault"),
+            reference: note_reference(matches)?,
+            version_id: positional(matches, "version")?,
+            include_archived: flag(matches, "include-archived"),
+            confirmed: flag(matches, "confirm")
+                || confirm_interactive("Reveal this historical secure-note version?")?,
+        })
+        .map_err(credential_error)?;
+    if json_requested(matches, invocation.json_requested()) {
+        return json_outcome(&json!({"content": historical_text.expose_secret()}));
+    }
+    Ok(text_outcome(format!(
+        "{}\n",
+        sanitize_control_text(historical_text.expose_secret())
+    )))
+}
+
+pub(crate) fn run_note_history_restore(
+    matches: &ArgMatches,
+    invocation: &CommandInvocation,
+    context: &AppContext,
+) -> Result<CommandOutcome, AppError> {
+    unlock(matches, context, 0)?;
+    let service = note_service(context)?;
+    let reference = note_reference(matches)?;
+    let metadata = match service.get_metadata(explicit(matches, "vault").as_deref(), &reference) {
+        Ok(live) => live,
+        Err(cause) => {
+            // Archived notes are invisible to live resolution; look the
+            // revision up in the archived list before giving up.
+            let archived = service
+                .list_archived(
+                    explicit(matches, "vault").as_deref(),
+                    reference.credential.as_ref(),
+                    100,
+                )
+                .map_err(credential_error)?;
+            archived
+                .into_iter()
+                .find(|note| note.id == reference.reference || note.title == reference.reference)
+                .ok_or_else(|| credential_error(cause))?
+        }
+    };
+    let confirmed = flag(matches, "confirm")
+        || confirm_interactive("Restore this historical secure-note version?")?;
+    let receipt = service
+        .history_restore(&NoteHistoryRestoreRequest {
+            vault_id: explicit(matches, "vault"),
+            reference,
+            version_id: positional(matches, "version")?,
+            expected_revision: metadata.revision,
+            confirmed,
+            include_archived: flag(matches, "include-archived"),
+        })
+        .map_err(credential_error)?;
+    mutation_outcome(
+        matches,
+        invocation,
+        &note_receipt_json(&receipt),
+        format!("restored note {}\n", receipt.note_id),
     )
 }

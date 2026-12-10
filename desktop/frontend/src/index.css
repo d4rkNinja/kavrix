@@ -14,9 +14,12 @@
     --font-heading: var(--font-interface);
     --font-sans: var(--font-interface);
     --font-mono: var(--font-technical);
-    --font-display: "Doto", "Geist Variable", sans-serif;
-    --font-interface: "Geist Variable", sans-serif;
-    --font-technical: "JetBrains Mono", ui-monospace, monospace;
+    /* Runtime variables only: the @theme values above are compile-time
+       aliases emitted as var(--font-*) references in utilities, so concrete
+       families live in :root below and preset/font overrides can win. */
+    --font-display: var(--font-display-runtime, "Doto", "Geist Variable", sans-serif);
+    --font-interface: var(--font-interface-runtime, "Geist Variable", sans-serif);
+    --font-technical: var(--font-technical-runtime, "JetBrains Mono", ui-monospace, monospace);
     /* Semantic spacing (single owner per boundary; see
        docs/design/spacing-and-sizing.md). Page inset steps up at lg
        (0.75rem base, 1rem at lg), so the effective sidebar-to-content
@@ -31,7 +34,10 @@
     --shell-gap: 0.75rem;
     --shell-gutter: 0.5rem;
     --shell-sidebar-radius: 0.75rem;
-    --shell-nav-height: 2.125rem;
+    /* The one shell-owned floating workspace surface (16px). Pages never
+       paint their own outer panel; this radius is the only workspace radius. */
+    --shell-workspace-radius: 1rem;
+    --shell-nav-height: 2.25rem;
     --shell-titlebar-height: 2.25rem;
     --shell-sidebar-width: 16rem;
     --shell-sidebar-width-icon: 4rem;
@@ -39,10 +45,10 @@
        font-display/font-sans/font-mono so presets keep working). */
     --text-page-title: 1.5rem;
     --text-page-title--line-height: 2rem;
-    --text-section-title: 1rem;
-    --text-section-title--line-height: 1.5rem;
-    --text-panel-title: 0.875rem;
-    --text-panel-title--line-height: 1.25rem;
+    --text-section-title: 1.125rem;
+    --text-section-title--line-height: 1.625rem;
+    --text-panel-title: 0.9375rem;
+    --text-panel-title--line-height: 1.375rem;
     --text-metric: 1.5rem;
     --text-metric--line-height: 1;
     /* Motion and layering primitives live in the plain :root block below
@@ -132,7 +138,7 @@
    Settings > Appearance to preview each theme/accent regardless of the
    currently active theme. */
 @theme {
-    --text-micro: 0.6875rem;
+    --text-micro: 0.75rem;
     --text-micro--line-height: 1rem;
     /* Control-label role: nav, buttons, inputs, labels at 13px. Tailwind's
        text-sm (14px) is body size; dense controls need their own step so
@@ -331,24 +337,28 @@
     --status-active: var(--status-allowed);
 }
 
-/* Font-family resolution from the provider's data attributes. */
+/* Font-family resolution from the provider's data attributes. Concrete
+   families live in the runtime variables the @theme aliases reference, so
+   these overrides (and the preset display overrides below) actually win.
+   Source order matters: the preset blocks come later and take precedence
+   over the display-font attribute when both would apply. */
 :root[data-interface-font="inter"] {
-    --font-interface: "Inter", sans-serif;
+    --font-interface-runtime: "Inter", sans-serif;
 }
 :root[data-interface-font="ibm-plex-sans"] {
-    --font-interface: "IBM Plex Sans", sans-serif;
+    --font-interface-runtime: "IBM Plex Sans", sans-serif;
 }
 :root[data-display-font="pixelify-sans"] {
-    --font-display: "Pixelify Sans", "Geist Variable", sans-serif;
+    --font-display-runtime: "Pixelify Sans", "Geist Variable", sans-serif;
 }
 :root[data-display-font="standard"] {
-    --font-display: var(--font-interface);
+    --font-display-runtime: var(--font-interface);
 }
 :root[data-technical-font="geist-mono"] {
-    --font-technical: "Geist Mono", ui-monospace, monospace;
+    --font-technical-runtime: "Geist Mono", ui-monospace, monospace;
 }
 :root[data-technical-font="ibm-plex-mono"] {
-    --font-technical: "IBM Plex Mono", ui-monospace, monospace;
+    --font-technical-runtime: "IBM Plex Mono", ui-monospace, monospace;
 }
 
 /* Centralized type scale: small 14px base, default 16px, large 18px. */
@@ -366,8 +376,8 @@
 :root {
     --density-row: 2.5rem;
     --density-pad: 0.75rem;
-    --density-control: 2rem;
-    --density-form-gap: 0.5rem;
+    --density-control: 2.25rem;
+    --density-form-gap: 0.625rem;
     /* Dot-matrix geometry is tokenized so each visual preset adjusts the
        same components instead of forking them. */
     --matrix-cell-height: 5px;
@@ -379,15 +389,15 @@
     --matrix-segment-width: 0.5rem;
 }
 :root[data-density="compact"] {
-    --density-row: 2rem;
+    --density-row: 2.25rem;
     --density-pad: 0.5rem;
-    --density-control: 1.75rem;
-    --density-form-gap: 0.25rem;
+    --density-control: 2rem;
+    --density-form-gap: 0.375rem;
 }
 :root[data-density="spacious"] {
     --density-row: 3rem;
     --density-pad: 1rem;
-    --density-control: 2.25rem;
+    --density-control: 2.5rem;
     --density-form-gap: 0.75rem;
 }
 
@@ -397,7 +407,7 @@
  * dimensions and cell padding. These rules live in @layer components so
  * specificity (not layer accident) decides conflicts with utilities.
  *
- * Sidebar rows keep one height across densities (34px); density drives the
+ * Sidebar rows keep one height across densities (36px); density drives the
  * surrounding rhythm instead of resizing the navigation itself, so the
  * collapsed/expanded geometry never shifts when density changes. Control
  * heights for button/toggle/select/input are owned by their data-size
@@ -425,7 +435,7 @@
  * terminal-inspired flat surfaces.
  */
 :root[data-preset="minimal"] {
-    --font-display: var(--font-interface);
+    --font-display-runtime: var(--font-interface);
     --radius: 0.5rem;
     /* Decorative dot geometry recedes; data-bearing visuals still render. */
     --matrix-cell-height: 3px;
@@ -437,7 +447,7 @@
     --matrix-segment-width: 0.25rem;
 }
 :root[data-preset="terminal"] {
-    --font-display: var(--font-technical);
+    --font-display-runtime: var(--font-technical);
     --radius: 0.125rem;
     --matrix-cell-height: 4px;
     --matrix-cell-width: 8px;
@@ -453,6 +463,17 @@
  * geometry stays tokenized instead of leaking arbitrary sizes into screens.
  * `font-display` and `font-technical` come from the @theme font tokens.
  */
+/**
+ * View-only masking for multiline secret inputs in credential forms: a
+ * masked textarea renders bullet glyphs while the underlying value stays
+ * untouched. Toggled via `data-secret-masked` so no inline styles are used.
+ */
+@utility secret-input-masked {
+    -webkit-text-security: disc;
+}
+@utility secret-input-revealed {
+    -webkit-text-security: none;
+}
 @utility matrix-cell {
     height: var(--matrix-cell-height);
     width: var(--matrix-cell-width);
@@ -520,9 +541,11 @@
 }
 
 /* Looping dot assembly for the vault lock mark: a hardware bounce (fast
-   steps-eased rise, slow fall), one dot per step of the fall in sequence,
-   identity only, never lock state. The loop pauses from 80% so the sweep
-   rests before repeating. */
+   steps-eased rise, slow fall), one dot per step of the fall in sequence.
+   The loop pauses from 80% so the sweep rests before repeating. State
+   variants (driven by the `data-state` attribute on the mark) keep the
+   same resting levels with no new colors: processing pulses in place,
+   success holds every dot lit, error rests at the dim level. */
 .matrix-lock-dot {
     opacity: 0.16;
     animation: matrix-lock-in 3200ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
@@ -540,14 +563,52 @@
         opacity: 1;
     }
 }
+[data-state="processing"] .matrix-lock-dot {
+    animation-name: matrix-lock-process;
+    animation-duration: 1400ms;
+}
+@keyframes matrix-lock-process {
+    0%,
+    100% {
+        opacity: 0.35;
+    }
+    50% {
+        opacity: 1;
+    }
+}
+[data-state="success"] .matrix-lock-dot {
+    animation: none;
+    opacity: 1;
+}
+[data-state="error"] .matrix-lock-dot {
+    animation: none;
+    opacity: 0.16;
+}
 :root[data-motion="off"] .matrix-lock-dot,
 :root[data-motion="reduced"] .matrix-lock-dot {
     animation: none;
+}
+:root[data-motion="off"] [data-state="success"] .matrix-lock-dot,
+:root[data-motion="reduced"] [data-state="success"] .matrix-lock-dot {
+    opacity: 1;
+}
+:root[data-motion="off"] [data-state="error"] .matrix-lock-dot,
+:root[data-motion="reduced"] [data-state="error"] .matrix-lock-dot {
+    opacity: 0.16;
+}
+:root[data-motion="off"] .matrix-lock-dot,
+:root[data-motion="reduced"] .matrix-lock-dot {
     opacity: 1;
 }
 @media (prefers-reduced-motion: reduce) {
     .matrix-lock-dot {
         animation: none;
+        opacity: 1;
+    }
+    [data-state="error"] .matrix-lock-dot {
+        opacity: 0.16;
+    }
+    [data-state="success"] .matrix-lock-dot {
         opacity: 1;
     }
 }

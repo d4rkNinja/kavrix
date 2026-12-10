@@ -15,12 +15,13 @@ use crate::core::errors::{AppError, ErrorCode};
 use crate::modules::activity::UsageService;
 use crate::modules::activity::model::{ExecutionCredentialReference, ExecutionRecord};
 use crate::modules::credential::domain::CredentialError;
-use crate::modules::environment::EnvironmentService;
+use crate::modules::environment::{EnvironmentService, ExecutionConflictStrategy};
 use crate::modules::execution::process::{
     ProcessExit, ProcessInvocation, ProcessRunner, ProcessSpawn, ProcessSpawnFailure,
     SecretEnvironment, base_environment,
 };
-use crate::modules::project::ProjectService;
+use crate::modules::project::model::{MAX_TIMEOUT_MS, normalize_name};
+use crate::modules::project::{ProjectService, RunConfigurationService};
 use crate::security::secrets::SecretBytes;
 use crate::shared::identifiers::prefixed_uuid4_from_bytes;
 use crate::shared::time::format_canonical_timestamp;
@@ -29,14 +30,39 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 const MAX_ENVIRONMENTS: usize = 8;
 const MAX_ARGS: usize = 128;
 
+/// Machine-local lookup of the absolute directory a project lives in on
+/// this machine. Vaults store only portable relative segments below that
+/// root; the mapping itself never enters the vault. Implementations are
+/// infrastructure adapters over protected local storage.
+pub(crate) trait ProjectRootResolver: Send + Sync {
+    /// Returns the mapped root for one profile/vault/project triple, or
+    /// `None` when no mapping exists (execution then fails closed).
+    fn project_root(&self, profile_id: &str, vault_id: &str, project_id: &str) -> Option<PathBuf>;
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ManagedRunRequest {
     pub vault_id: Option<String>,
+    /// Unlocked profile that owns the vault session. Required to resolve
+    /// stored working-directory segments against machine-local roots and
+    /// recorded as execution evidence.
+    pub profile_id: Option<String>,
     pub project: String,
     pub environments: Vec<String>,
     pub executable: String,
     pub arguments: Vec<String>,
+    /// One-time working directory override. Never persisted; wins over any
+    /// stored segment. `None` means "resolve from run configuration,
+    /// environment, then project storage".
     pub working_directory: Option<PathBuf>,
+    /// Reusable run configuration to execute as saved. When present, its
+    /// executable, arguments, environments, and timeout are authoritative
+    /// and the same-named request fields must still be supplied by the
+    /// caller (they are ignored for planning).
+    pub run_configuration_id: Option<String>,
+    /// Per-run conflict strategy override. `None` falls back to the run
+    /// configuration's saved strategy, then to `reject`.
+    pub conflict_strategy: Option<ExecutionConflictStrategy>,
     pub confirmed: bool,
     pub timeout_ms: Option<u64>,
     pub capture_output: bool,
@@ -72,8 +98,17 @@ pub(crate) struct ManagedRunPreview {
     pub resolved_executable: Option<String>,
     pub arguments: Vec<String>,
     pub working_directory: String,
+    /// Which precedence tier supplied the working directory: `oneTime`,
+    /// `runConfiguration`, `environment`, or `project`.
+    pub working_directory_source: &'static str,
     pub authorized_variable_count: usize,
     pub delivered_variable_count: usize,
+    /// Definitions overridden by later environments under `lastWins`.
+    pub overridden_variable_count: usize,
+    /// Effective conflict strategy wire value (`reject` or `lastWins`).
+    pub conflict_strategy: &'static str,
+    pub run_configuration_id: Option<String>,
+    pub run_configuration_name: Option<String>,
     pub source_kinds: Vec<(String, usize)>,
     pub sensitive_variable_count: usize,
     pub credential_reference_count: usize,
@@ -86,7 +121,6 @@ struct PlannedVariable {
     name: String,
     value: Zeroizing<String>,
     sensitive: bool,
-    environment_id: String,
     credential_id: Option<String>,
     credential_revision: Option<u64>,
     field_key: Option<String>,
@@ -114,13 +148,91 @@ struct ExecutionPlan {
     credential_references: Vec<ExecutionCredentialReference>,
     variables: Vec<PlannedVariable>,
     working_directory: PathBuf,
+    working_directory_source: &'static str,
+    executable: String,
+    arguments: Vec<String>,
+    timeout_ms: Option<u64>,
+    conflict_strategy: ExecutionConflictStrategy,
+    overridden_variable_count: usize,
+    run_configuration_id: Option<String>,
+    run_configuration_name: Option<String>,
 }
 
 pub(crate) struct ExecutionService {
     projects: Arc<ProjectService>,
     environments: Arc<EnvironmentService>,
+    run_configurations: Arc<RunConfigurationService>,
     usage: Arc<UsageService>,
     process: Arc<dyn ProcessRunner>,
+    roots: Arc<dyn ProjectRootResolver>,
+}
+
+/// Requested environments resolved in caller order, retaining zero-variable
+/// environments for evidence and canonical names for authorization.
+struct ResolvedEnvironmentSelection {
+    ids: Vec<String>,
+    names: Vec<String>,
+    revisions: Vec<u64>,
+    working_directory_segments: Vec<Option<String>>,
+    canonical_references: Vec<String>,
+}
+
+fn resolve_environment_selection(
+    available: &[crate::modules::environment::EnvironmentSummary],
+    environments: &[String],
+) -> Result<ResolvedEnvironmentSelection, CredentialError> {
+    let mut selection = ResolvedEnvironmentSelection {
+        ids: Vec::with_capacity(environments.len()),
+        names: Vec::with_capacity(environments.len()),
+        revisions: Vec::with_capacity(environments.len()),
+        working_directory_segments: Vec::with_capacity(environments.len()),
+        canonical_references: Vec::with_capacity(environments.len()),
+    };
+    for reference in environments {
+        let normalized = normalize_name(reference);
+        let Some(environment) = available.iter().find(|candidate| {
+            candidate.id == *reference
+                || candidate.name.to_lowercase() == normalized
+                || normalize_name(&candidate.name) == normalized
+        }) else {
+            return Err(CredentialError::NotFound);
+        };
+        if selection.ids.contains(&environment.id) {
+            return Err(CredentialError::Validation(
+                "environments must be unique".into(),
+            ));
+        }
+        selection.ids.push(environment.id.clone());
+        selection.names.push(environment.name.clone());
+        selection.revisions.push(environment.revision);
+        selection
+            .working_directory_segments
+            .push(environment.working_directory.clone());
+        selection
+            .canonical_references
+            .push(environment.name.clone());
+    }
+    Ok(selection)
+}
+
+fn credential_references(variables: &[PlannedVariable]) -> Vec<ExecutionCredentialReference> {
+    let mut references = variables
+        .iter()
+        .filter_map(|variable| {
+            Some(ExecutionCredentialReference {
+                credential_id: variable.credential_id.clone()?,
+                credential_revision: variable.credential_revision?,
+                field_key: variable.field_key.clone()?,
+            })
+        })
+        .collect::<Vec<_>>();
+    references.sort_by(|a, b| {
+        a.credential_id
+            .cmp(&b.credential_id)
+            .then(a.field_key.cmp(&b.field_key))
+    });
+    references.dedup_by(|a, b| a.credential_id == b.credential_id && a.field_key == b.field_key);
+    references
 }
 
 fn now_timestamp() -> Result<String, CredentialError> {
@@ -133,25 +245,37 @@ fn opaque_id(prefix: &str) -> Result<String, CredentialError> {
     Ok(prefixed_uuid4_from_bytes(prefix, &bytes))
 }
 
-fn validate_invocation(request: &ManagedRunRequest) -> Result<(), CredentialError> {
-    if request.agent_id.is_some() {
+fn validate_invocation(
+    agent_id: Option<&str>,
+    environments: &[String],
+    executable: &str,
+    arguments: &[String],
+    timeout_ms: Option<u64>,
+) -> Result<(), CredentialError> {
+    if agent_id.is_some() {
         return Err(CredentialError::Unsupported);
     }
-    if request.environments.is_empty() || request.environments.len() > MAX_ENVIRONMENTS {
+    if environments.is_empty() || environments.len() > MAX_ENVIRONMENTS {
         return Err(CredentialError::Validation(
             "one to eight environments may be selected".into(),
         ));
     }
-    if request.executable.is_empty()
-        || request.executable.len() > 4096
-        || request.executable.chars().any(char::is_control)
+    let mut seen = std::collections::BTreeSet::new();
+    for reference in environments {
+        if !seen.insert(normalize_name(reference)) {
+            return Err(CredentialError::Validation(
+                "environments must be unique".into(),
+            ));
+        }
+    }
+    if executable.is_empty() || executable.len() > 4096 || executable.chars().any(char::is_control)
     {
         return Err(CredentialError::Validation(
             "executable is outside bounds".into(),
         ));
     }
     if cfg!(windows)
-        && Path::new(&request.executable)
+        && Path::new(executable)
             .extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| {
@@ -162,14 +286,18 @@ fn validate_invocation(request: &ManagedRunRequest) -> Result<(), CredentialErro
             "Windows command scripts cannot be spawned shell-free".into(),
         ));
     }
-    if request.arguments.len() > MAX_ARGS
-        || request
-            .arguments
+    if arguments.len() > MAX_ARGS
+        || arguments
             .iter()
             .any(|arg| arg.len() > 4096 || arg.chars().any(char::is_control))
     {
         return Err(CredentialError::Validation(
             "child arguments are outside bounds".into(),
+        ));
+    }
+    if timeout_ms.is_some_and(|timeout| timeout > MAX_TIMEOUT_MS) {
+        return Err(CredentialError::Validation(
+            "timeout exceeds the 24 hour bound".into(),
         ));
     }
     Ok(())
@@ -284,14 +412,18 @@ impl ExecutionService {
     pub(crate) fn new(
         projects: Arc<ProjectService>,
         environments: Arc<EnvironmentService>,
+        run_configurations: Arc<RunConfigurationService>,
         usage: Arc<UsageService>,
         process: Arc<dyn ProcessRunner>,
+        roots: Arc<dyn ProjectRootResolver>,
     ) -> Self {
         Self {
             projects,
             environments,
+            run_configurations,
             usage,
             process,
+            roots,
         }
     }
 
@@ -300,24 +432,69 @@ impl ExecutionService {
     /// a dry run cannot disagree with an actual run about authorization,
     /// duplicate effective names, or argument safety.
     fn plan(&self, request: &ManagedRunRequest) -> Result<ExecutionPlan, CredentialError> {
-        validate_invocation(request)?;
+        // Effective invocation: a saved run configuration is authoritative
+        // for executable, arguments, environments, and timeout. Deliberate
+        // non-override: a caller that edits the command runs ad-hoc instead
+        // of silently diverging from the saved definition.
+        let configuration = match &request.run_configuration_id {
+            Some(reference) => Some(self.run_configurations.resolve_for_execution(
+                request.vault_id.as_deref(),
+                &request.project,
+                reference,
+            )?),
+            None => None,
+        };
+        let executable = configuration
+            .as_ref()
+            .map_or_else(|| request.executable.clone(), |c| c.executable.clone());
+        let arguments = configuration
+            .as_ref()
+            .map_or_else(|| request.arguments.clone(), |c| c.arguments.clone());
+        let environments = configuration
+            .as_ref()
+            .map_or_else(|| request.environments.clone(), |c| c.environments.clone());
+        let timeout_ms = configuration
+            .as_ref()
+            .map_or(request.timeout_ms, |c| c.timeout_ms);
+        let conflict_strategy = request
+            .conflict_strategy
+            .or_else(|| {
+                configuration
+                    .as_ref()
+                    .and_then(|c| c.conflict_strategy.as_deref())
+                    .and_then(ExecutionConflictStrategy::from_wire)
+            })
+            .unwrap_or_default();
+        validate_invocation(
+            request.agent_id.as_deref(),
+            &environments,
+            &executable,
+            &arguments,
+            timeout_ms,
+        )?;
+
         let project = self
             .projects
             .get(request.vault_id.as_deref(), &request.project)?;
-        let variables = self
-            .environments
-            .resolve_authorized(
-                request.vault_id.as_deref(),
-                &request.project,
-                &request.environments,
-                request.confirmed,
-            )?
+
+        // Evidence lists follow the *requested* environment order and keep
+        // environments that contribute no variables, so the record shows
+        // exactly what was selected, in selection order.
+        let resolved_selection =
+            resolve_environment_selection(&project.environments, &environments)?;
+        let (resolved, resolution) = self.environments.resolve_authorized(
+            request.vault_id.as_deref(),
+            &request.project,
+            &resolved_selection.canonical_references,
+            request.confirmed,
+            conflict_strategy,
+        )?;
+        let variables = resolved
             .into_iter()
             .map(|variable| PlannedVariable {
                 name: variable.name,
                 value: variable.value,
                 sensitive: variable.sensitive,
-                environment_id: variable.environment_id,
                 credential_id: variable.credential_id,
                 credential_revision: variable.credential_revision,
                 field_key: variable.field_key,
@@ -325,8 +502,7 @@ impl ExecutionService {
             .collect::<Vec<_>>();
         if variables.iter().any(|variable| {
             !variable.value.is_empty()
-                && request
-                    .arguments
+                && arguments
                     .iter()
                     .any(|argument| argument.contains(variable.value.as_str()))
         }) {
@@ -334,52 +510,107 @@ impl ExecutionService {
                 "child arguments must not contain resolved secret values".into(),
             ));
         }
-        let mut environment_ids = Vec::new();
-        let mut environment_names = Vec::new();
-        let mut environment_revisions = Vec::new();
-        for environment in &project.environments {
-            if variables
-                .iter()
-                .any(|variable| variable.environment_id == environment.id)
-            {
-                environment_ids.push(environment.id.clone());
-                environment_names.push(environment.name.clone());
-                environment_revisions.push(environment.revision);
-            }
-        }
-        let mut credential_references = variables
-            .iter()
-            .filter_map(|variable| {
-                Some(ExecutionCredentialReference {
-                    credential_id: variable.credential_id.clone()?,
-                    credential_revision: variable.credential_revision?,
-                    field_key: variable.field_key.clone()?,
-                })
-            })
-            .collect::<Vec<_>>();
-        credential_references.sort_by(|a, b| {
-            a.credential_id
-                .cmp(&b.credential_id)
-                .then(a.field_key.cmp(&b.field_key))
-        });
-        credential_references
-            .dedup_by(|a, b| a.credential_id == b.credential_id && a.field_key == b.field_key);
-        let working_directory = request
-            .working_directory
-            .clone()
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(|| PathBuf::from("."));
+        let credential_references = credential_references(&variables);
+
+        let (working_directory, source) = self.resolve_working_directory(
+            request,
+            &project.summary,
+            configuration
+                .as_ref()
+                .and_then(|c| c.working_directory.as_deref()),
+            &resolved_selection.working_directory_segments,
+        )?;
+
         Ok(ExecutionPlan {
             vault_id: project.summary.vault_id,
             project_id: project.summary.id,
             project_name: project.summary.name,
-            environment_ids,
-            environment_names,
-            environment_revisions,
+            environment_ids: resolved_selection.ids,
+            environment_names: resolved_selection.names,
+            environment_revisions: resolved_selection.revisions,
             credential_references,
             variables,
             working_directory,
+            working_directory_source: source,
+            executable,
+            arguments,
+            timeout_ms,
+            conflict_strategy,
+            overridden_variable_count: resolution.overridden_count,
+            run_configuration_id: configuration.as_ref().map(|c| c.id.clone()),
+            run_configuration_name: configuration.as_ref().map(|c| c.name.clone()),
         })
+    }
+
+    /// Working-directory precedence: one-time override, run-configuration
+    /// segment, first environment segment in requested order, project
+    /// segment. There is deliberately no fallback to the Kavrix process
+    /// directory: an unconfigured run blocks with an actionable error.
+    /// Stored segments resolve under the machine-local project root and the
+    /// final candidate must exist as a directory.
+    fn resolve_working_directory(
+        &self,
+        request: &ManagedRunRequest,
+        summary: &crate::modules::project::ProjectSummary,
+        configuration_segment: Option<&str>,
+        environment_segments: &[Option<String>],
+    ) -> Result<(PathBuf, &'static str), CredentialError> {
+        let (candidate, source): (PathBuf, &'static str) = if let Some(override_path) =
+            &request.working_directory
+        {
+            (override_path.clone(), "oneTime")
+        } else {
+            let (segment, source) = if let Some(segment) = configuration_segment {
+                (Some(segment.to_owned()), "runConfiguration")
+            } else if let Some(segment) = environment_segments.iter().flatten().next() {
+                (Some(segment.clone()), "environment")
+            } else {
+                (summary.working_directory.clone(), "project")
+            };
+            let Some(segment) = segment else {
+                return Err(CredentialError::Validation(
+                        "no working directory is configured for this run; choose one in the run panel or with --working-directory (Kavrix never substitutes its own process directory)"
+                            .into(),
+                    ));
+            };
+            let Some(profile_id) = request.profile_id.as_deref().filter(|id| !id.is_empty()) else {
+                return Err(CredentialError::Validation(
+                        "a profile-scoped local working directory cannot be resolved without the active profile id"
+                            .into(),
+                    ));
+            };
+            let Some(root) = self
+                .roots
+                .project_root(profile_id, &summary.vault_id, &summary.id)
+            else {
+                return Err(CredentialError::Validation(
+                        "no local project root is mapped on this machine for this project; choose the project directory once and Kavrix will remember it locally"
+                            .into(),
+                    ));
+            };
+            let mut joined = root;
+            for component in segment.split('/').filter(|part| !part.is_empty()) {
+                joined.push(component);
+            }
+            (joined, source)
+        };
+        // A relative one-time override resolves against the invoker's
+        // directory (the user named it explicitly); stored segments always
+        // join under an absolute mapped root above. Either way the final
+        // candidate must canonicalize to an existing directory.
+        let working_directory = std::fs::canonicalize(&candidate).map_err(|_| {
+            CredentialError::Validation(format!(
+                "working directory {} does not exist or is not a directory",
+                candidate.display()
+            ))
+        })?;
+        if !working_directory.is_dir() {
+            return Err(CredentialError::Validation(format!(
+                "working directory {} does not exist or is not a directory",
+                candidate.display()
+            )));
+        }
+        Ok((working_directory, source))
     }
 
     /// Produces the secret-free dry-run projection. No child is spawned, no
@@ -387,9 +618,9 @@ impl ExecutionService {
     /// leave this method.
     pub(crate) fn preview(
         &self,
-        request: ManagedRunRequest,
+        request: &ManagedRunRequest,
     ) -> Result<ManagedRunPreview, CredentialError> {
-        let plan = self.plan(&request)?;
+        let plan = self.plan(request)?;
         let mut source_kinds = BTreeMap::<String, usize>::new();
         for variable in &plan.variables {
             *source_kinds
@@ -400,7 +631,7 @@ impl ExecutionService {
             .get("PATH")
             .map(String::as_str)
             .map(str::to_owned);
-        let resolved_executable = resolve_executable(&request.executable, path_value.as_deref())
+        let resolved_executable = resolve_executable(&plan.executable, path_value.as_deref())
             .map(|path| path.to_string_lossy().into_owned());
         Ok(ManagedRunPreview {
             vault_id: plan.vault_id,
@@ -409,12 +640,17 @@ impl ExecutionService {
             environment_ids: plan.environment_ids,
             environment_names: plan.environment_names,
             environment_revisions: plan.environment_revisions,
-            executable: request.executable,
+            executable: plan.executable,
             resolved_executable,
-            arguments: request.arguments,
+            arguments: plan.arguments,
             working_directory: plan.working_directory.to_string_lossy().into_owned(),
+            working_directory_source: plan.working_directory_source,
             authorized_variable_count: plan.variables.len(),
             delivered_variable_count: 0,
+            overridden_variable_count: plan.overridden_variable_count,
+            conflict_strategy: plan.conflict_strategy.as_wire(),
+            run_configuration_id: plan.run_configuration_id,
+            run_configuration_name: plan.run_configuration_name,
             source_kinds: source_kinds.into_iter().collect(),
             sensitive_variable_count: plan
                 .variables
@@ -449,7 +685,7 @@ impl ExecutionService {
             id: execution_id.clone(),
             correlation_id,
             vault_id: plan.vault_id.clone(),
-            profile_id: None,
+            profile_id: request.profile_id.clone(),
             database_id: None,
             project_id: plan.project_id.clone(),
             project_name: plan.project_name.clone(),
@@ -461,8 +697,8 @@ impl ExecutionService {
             request_source: request.request_source.clone(),
             agent_id: request.agent_id.clone(),
             working_directory: cwd_text,
-            executable: request.executable.clone(),
-            arguments: request.arguments.clone(),
+            executable: plan.executable.clone(),
+            arguments: plan.arguments.clone(),
             process_id: None,
             runner_process_id: std::process::id(),
             status: "requested".into(),
@@ -472,6 +708,9 @@ impl ExecutionService {
             duration_ms: None,
             authorized_variable_count,
             delivered_variable_count: 0,
+            run_configuration_id: plan.run_configuration_id.clone(),
+            overridden_variable_count: plan.overridden_variable_count,
+            conflict_strategy: Some(plan.conflict_strategy.as_wire().to_owned()),
             exit_code: None,
             failure_classification: None,
             termination_reason: None,
@@ -507,7 +746,7 @@ impl ExecutionService {
                 secrets.push(Zeroizing::new(variable.value.to_string()));
             }
         }
-        let invocation = ProcessInvocation::new(&request.executable, request.arguments.clone())
+        let invocation = ProcessInvocation::new(&plan.executable, plan.arguments.clone())
             .with_working_directory(Path::new(&record.working_directory).to_path_buf());
         let spawn = ProcessSpawn::new(invocation, secret_environment, request.capture_output);
 
@@ -575,7 +814,7 @@ impl ExecutionService {
         let stderr_handle = child
             .take_stderr()
             .map(|reader| spawn_capture(reader, Arc::clone(&output_limit_flag)));
-        let timeout = request.timeout_ms.map(Duration::from_millis);
+        let timeout = plan.timeout_ms.map(Duration::from_millis);
         let mut timed_out = false;
         let status = loop {
             match child.try_wait() {
@@ -760,7 +999,6 @@ mod tests {
             name: "DIRECT".into(),
             value: Zeroizing::new("synthetic-secret".into()),
             sensitive: true,
-            environment_id: "env_direct".into(),
             credential_id: None,
             credential_revision: None,
             field_key: None,
@@ -770,7 +1008,6 @@ mod tests {
             name: "REFERENCE".into(),
             value: Zeroizing::new("synthetic-secret".into()),
             sensitive: false,
-            environment_id: "env_reference".into(),
             credential_id: Some("cred_reference".into()),
             credential_revision: Some(1),
             field_key: Some("value".into()),

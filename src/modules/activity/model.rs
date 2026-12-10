@@ -75,6 +75,11 @@ impl UsageEventRecord {
     }
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip_serializing_if passes &T.
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct ExecutionRecord {
@@ -104,6 +109,18 @@ pub(crate) struct ExecutionRecord {
     pub duration_ms: Option<u64>,
     pub authorized_variable_count: usize,
     pub delivered_variable_count: usize,
+    /// Run configuration that produced this execution, when one was used.
+    /// Additive in schema v5; older payloads default to `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_configuration_id: Option<String>,
+    /// Secret definitions overridden by later environments under the
+    /// `lastWins` conflict strategy. Additive in schema v5.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub overridden_variable_count: usize,
+    /// Conflict strategy applied while resolving this execution
+    /// (`reject` or `lastWins`). Additive in schema v5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_strategy: Option<String>,
     pub exit_code: Option<i32>,
     pub failure_classification: Option<String>,
     pub termination_reason: Option<String>,
@@ -141,6 +158,15 @@ impl ExecutionRecord {
                 .iter()
                 .all(|arg| arg.len() <= 4_096 && !arg.chars().any(char::is_control))
             && self.status.len() <= 32
+            && self
+                .run_configuration_id
+                .as_deref()
+                .is_none_or(is_legacy_opaque_id)
+            && self.overridden_variable_count <= 8_000
+            && self
+                .conflict_strategy
+                .as_deref()
+                .is_none_or(|strategy| matches!(strategy, "reject" | "lastWins"))
             && valid_timestamp(&self.requested_at)
             && self.started_at.as_deref().is_none_or(valid_timestamp)
             && self.completed_at.as_deref().is_none_or(valid_timestamp)

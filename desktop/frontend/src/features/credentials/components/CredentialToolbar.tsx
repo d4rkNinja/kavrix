@@ -1,11 +1,13 @@
 import {
   ArrowUpDown,
   Check,
+  List,
   ListChecks,
   MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
+  Rows3,
 } from "lucide-react"
 
 import { Toolbar } from "@/components/layout/section"
@@ -22,6 +24,7 @@ import type {
   CredentialSortDirection,
   CredentialSortKey,
 } from "../contracts"
+import type { CredentialListDensity } from "../workspace-layout"
 
 const SORT_OPTIONS: ReadonlyArray<{
   label: string
@@ -46,11 +49,13 @@ export function CredentialToolbar({
   direction,
   refreshing,
   selectionMode,
+  density,
   onQueryChange,
   onSortChange,
   onRefresh,
   onCreate,
   onToggleSelectionMode,
+  onDensityChange,
 }: {
   title: string
   query: string
@@ -58,11 +63,13 @@ export function CredentialToolbar({
   direction: CredentialSortDirection
   refreshing: boolean
   selectionMode: boolean
+  density?: CredentialListDensity
   onQueryChange: (value: string) => void
   onSortChange: (sort: CredentialSortKey, direction: CredentialSortDirection) => void
   onRefresh: () => void
   onCreate: () => void
   onToggleSelectionMode: () => void
+  onDensityChange?: (density: CredentialListDensity) => void
 }) {
   return (
     <Toolbar>
@@ -122,6 +129,23 @@ export function CredentialToolbar({
               <ListChecks aria-hidden="true" />
               {selectionMode ? "Exit selection" : "Select multiple"}
             </DropdownMenuItem>
+            {density && onDensityChange ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => onDensityChange("comfortable")}>
+                  {density === "comfortable" ? (
+                    <Check aria-hidden="true" />
+                  ) : (
+                    <Rows3 aria-hidden="true" />
+                  )}
+                  Comfortable rows
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onDensityChange("compact")}>
+                  {density === "compact" ? <Check aria-hidden="true" /> : <List aria-hidden="true" />}
+                  Compact rows
+                </DropdownMenuItem>
+              </>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
         <Button type="button" size="sm" onClick={onCreate}>

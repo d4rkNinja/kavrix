@@ -58,6 +58,24 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
                 "milliseconds",
                 "Optional execution timeout in milliseconds.",
             ),
+            crate::commands::support::value(
+                "working-directory",
+                "working-directory",
+                "directory",
+                "One-time child working directory (never persisted, never defaults to the Kavrix process directory).",
+            ),
+            crate::commands::support::value(
+                "run-config",
+                "run-config",
+                "id-or-name",
+                "Execute a saved run configuration for the project (its executable, arguments, environments, and timeout are authoritative).",
+            ),
+            crate::commands::support::value(
+                "on-conflict",
+                "on-conflict",
+                "mode",
+                "Environment conflict behavior: reject or lastWins.",
+            ),
             crate::commands::support::flag(
                 "dry-run",
                 "dry-run",

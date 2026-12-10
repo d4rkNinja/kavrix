@@ -14,6 +14,12 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
         templates: &[crate::commands::support::OptionTemplate::StructuredDatabase],
         options: &[
             crate::commands::support::value("description", "description", "text", "Description."),
+            crate::commands::support::value(
+                "working-directory",
+                "working-directory",
+                "segment",
+                "Environment working directory as a portable relative segment within the machine-local project root.",
+            ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
         ],
         trailing: None,

@@ -3944,7 +3944,9 @@ pub(crate) fn app_error(error: &CredentialError) -> AppError {
         CredentialError::Locked | CredentialError::Authentication => {
             ErrorCode::AuthenticationFailed
         }
-        CredentialError::NotFound => ErrorCode::CredentialMissing,
+        CredentialError::NotFound | CredentialError::ArtifactMissing => {
+            ErrorCode::CredentialMissing
+        }
         CredentialError::AuthorizationDenied => ErrorCode::AuthorizationDenied,
         CredentialError::Storage => ErrorCode::DatastoreFailure,
         CredentialError::Malformed | CredentialError::Crypto => ErrorCode::SecurityIntegrityFailure,
@@ -4340,6 +4342,7 @@ mod tests {
             description: None,
             icon: None,
             color: None,
+            working_directory: None,
             default_environment_id: None,
             environment_count: 1,
             variable_count: 1,
@@ -4354,6 +4357,7 @@ mod tests {
             vault_id: "vault_1".to_owned(),
             name: "staging".to_owned(),
             description: None,
+            working_directory: None,
             variable_count: 1,
             sensitive_count: 1,
             revision: 1,

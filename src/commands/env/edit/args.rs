@@ -15,6 +15,17 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
         options: &[
             crate::commands::support::value("name", "name", "name", "New environment name."),
             crate::commands::support::value("description", "description", "text", "Description."),
+            crate::commands::support::value(
+                "working-directory",
+                "working-directory",
+                "segment",
+                "Environment working directory as a portable relative segment within the machine-local project root.",
+            ),
+            crate::commands::support::flag(
+                "clear-working-directory",
+                "clear-working-directory",
+                "Clear the environment working directory.",
+            ),
             crate::commands::support::flag("json", "json", "Emit machine-readable output."),
         ],
         trailing: None,

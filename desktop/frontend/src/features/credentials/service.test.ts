@@ -52,6 +52,45 @@ const summary: CredentialSummary = {
 }
 
 describe("credential service contract parsing", () => {
+  it("parses presence flags on the access status", async () => {
+    const service = makeService({
+      credential_status: {
+        locked: true,
+        storageKind: "local",
+        storageLocation: "D:\\kavrix\\dwe.vault",
+        storageFilePresent: false,
+        keyFilePresent: true,
+      },
+    })
+    const status = await service.status()
+    expect(status.locked).toBe(true)
+    expect(status.storageFilePresent).toBe(false)
+    expect(status.keyFilePresent).toBe(true)
+  })
+
+  it("rejects non-boolean presence flags on the access status", async () => {
+    for (const flags of [
+      { storageFilePresent: "false" },
+      { keyFilePresent: 0 },
+    ]) {
+      const service = makeService({
+        credential_status: { locked: true, ...flags },
+      })
+      await expect(service.status()).rejects.toMatchObject({
+        code: "MALFORMED_RESPONSE",
+      })
+    }
+  })
+
+  it("omits presence flags when the engine does not report them", async () => {
+    const service = makeService({
+      credential_status: { locked: false, storageKind: "mongodb" },
+    })
+    const status = await service.status()
+    expect(status).not.toHaveProperty("storageFilePresent")
+    expect(status).not.toHaveProperty("keyFilePresent")
+  })
+
   it("parses a valid list page", async () => {
     const service = makeService({
       credential_list: { items: [summary], total: 1, offset: 0, limit: 100 },

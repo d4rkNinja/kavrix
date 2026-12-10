@@ -22,7 +22,12 @@ import {
   type OnboardingClientErrorCategory,
 } from "../contracts"
 
-export type EditableOnboardingStepId = "storage" | "security" | "vault" | "recovery"
+export type EditableOnboardingStepId =
+  | "welcome"
+  | "storage"
+  | "security"
+  | "vault"
+  | "recovery"
 
 export function getOnboardingStepIndex(step: OnboardingStepId): number {
   return ONBOARDING_STEPS.findIndex((item) => item.id === step)
@@ -112,7 +117,9 @@ function invalidateForEdit(
   const validation = { ...state.validation }
 
   stepOutcomes[step] = "in-progress"
-  validation[step] = createInitialStepValidation()
+  if (isValidatableStep(step)) {
+    validation[step] = createInitialStepValidation()
+  }
 
   for (const dependent of ONBOARDING_STEP_DEPENDENTS[step]) {
     stepOutcomes[dependent] = "in-progress"
@@ -134,15 +141,46 @@ function invalidateForEdit(
   }
 }
 
+/**
+ * Steps that exist in the active mode. Existing-vault registration skips the
+ * recovery-kit step: registration creates no recovery artifact, so asking
+ * for one would be meaningless. Every other step keeps its canonical index
+ * into ONBOARDING_STEPS so maxStepIndex comparisons stay valid.
+ */
+export function getActiveOnboardingStepIds(
+  mode: OnboardingFlowState["draft"]["mode"],
+): OnboardingStepId[] {
+  return ONBOARDING_STEPS.map((step) => step.id).filter(
+    (id) => !(mode === "existing" && id === "recovery"),
+  )
+}
+
+function nextStepAfter(
+  state: OnboardingFlowState,
+  step: OnboardingStepId,
+): OnboardingStepId {
+  const currentIndex = getOnboardingStepIndex(step)
+  const active = getActiveOnboardingStepIds(state.draft.mode)
+  for (let index = currentIndex + 1; index < ONBOARDING_STEPS.length; index += 1) {
+    const candidate = ONBOARDING_STEPS[index].id
+    if (active.includes(candidate)) {
+      return candidate
+    }
+  }
+  return "completion"
+}
+
 function advanceFromStep(
   state: OnboardingFlowState,
   step: OnboardingStepId,
 ): Pick<OnboardingFlowState, "currentStep" | "maxStepIndex"> {
-  const currentIndex = getOnboardingStepIndex(step)
-  const nextIndex = Math.min(currentIndex + 1, ONBOARDING_STEPS.length - 1)
+  const next = nextStepAfter(state, step)
   return {
-    currentStep: ONBOARDING_STEPS[nextIndex].id,
-    maxStepIndex: Math.max(state.maxStepIndex, nextIndex),
+    currentStep: next,
+    maxStepIndex: Math.max(
+      state.maxStepIndex,
+      getOnboardingStepIndex(next),
+    ),
   }
 }
 
@@ -150,12 +188,28 @@ function applyDefaults(
   draft: OnboardingDraft,
   defaults: OnboardingDefaultsResult,
 ): OnboardingDraft {
-  const next: OnboardingDraft = {
-    ...draft,
-    profileId: draft.profileId || defaults.profileId,
-  }
+  // In additional-profile mode the default profile id and artifact paths
+  // belong to the existing installation. Leaving them in place would make
+  // initialization collide with that installation, so only profile-independent
+  // defaults (vault name and MongoDB names) are offered.
+  const next: OnboardingDraft = draft.additionalProfile
+    ? {
+        ...draft,
+        profileId:
+          draft.profileId !== "default" || draft.existingProfileIds.length === 0
+            ? draft.profileId
+            : "",
+      }
+    : {
+        ...draft,
+        profileId: draft.profileId || defaults.profileId,
+      }
 
-  if (defaults.storage.type === "local" && next.localDataFile.length === 0) {
+  if (
+    !draft.additionalProfile &&
+    defaults.storage.type === "local" &&
+    next.localDataFile.length === 0
+  ) {
     next.localDataFile = defaults.storage.dataFile
   }
   if (defaults.mongodb !== undefined) {
@@ -171,10 +225,10 @@ function applyDefaults(
     next.mongoAllowInsecureTransport = defaults.mongodb.allowInsecureTransport
   }
 
-  if (next.keyFile.length === 0) {
+  if (!draft.additionalProfile && next.keyFile.length === 0) {
     next.keyFile = defaults.keyFile
   }
-  if (next.recoveryFile.length === 0) {
+  if (!draft.additionalProfile && next.recoveryFile.length === 0) {
     next.recoveryFile = defaults.recoveryFile
   }
   if (next.vaultName.trim().length === 0) {
@@ -288,6 +342,18 @@ export function onboardingFlowReducer(
         action.patch.storageType === "local" && state.secrets.mongoUri.length > 0
           ? { ...state.secrets, mongoUri: "" }
           : state.secrets
+      if (action.step === "welcome") {
+        // The setup-mode choice is a routing decision, not an editable
+        // form field: keep downstream progress, but drop any preview that
+        // was computed for the other mode.
+        return {
+          ...state,
+          draft,
+          secrets,
+          formRevision: state.formRevision + 1,
+          preview: createInitialPreviewState(),
+        }
+      }
       return invalidateForEdit(state, action.step, draft, secrets)
     }
     case "update-secrets": {
@@ -513,7 +579,9 @@ export function onboardingFlowReducer(
           ? (["storage"] as ValidatableOnboardingStepId[])
           : []),
         "security",
-        "recovery",
+        ...(state.draft.mode === "existing"
+          ? []
+          : (["recovery"] as ValidatableOnboardingStepId[])),
         "review",
       ]
       for (const step of retrySteps) {
@@ -530,8 +598,36 @@ export function onboardingFlowReducer(
         connectionCheck: createInitialConnectionCheckState(),
       }
     }
-    case "backend-probe-settled":
-      return { ...state, backend: action.backend }
+    case "backend-probe-settled": {
+      const status = action.backend.status
+      const additionalProfile = status?.canAddProfile === true
+      const existingProfileIds = status?.profiles ?? []
+      // Additional-profile mode is fixed by the status probe before the user
+      // enters anything. If the existing installation already uses the
+      // placeholder profile id, clear it so the form asks for a fresh id
+      // instead of silently targeting the registered profile.
+      const profileId =
+        additionalProfile &&
+        existingProfileIds.includes(state.draft.profileId)
+          ? ""
+          : state.draft.profileId
+      return {
+        ...state,
+        backend: action.backend,
+        draft:
+          state.draft.additionalProfile === additionalProfile &&
+          profileId === state.draft.profileId &&
+          state.draft.existingProfileIds.join("\0") ===
+            existingProfileIds.join("\0")
+            ? state.draft
+            : {
+                ...state.draft,
+                additionalProfile,
+                existingProfileIds,
+                profileId,
+              },
+      }
+    }
     case "defaults-loaded": {
       return {
         ...state,

@@ -120,10 +120,12 @@ describe("projects workspace screen", () => {
     )
     await screen.findByText("API_TOKEN")
 
-    // The duplicate project sidebar is gone: one identity mark remains in the
-    // selected project header.
-    expect(screen.getAllByText("server")).toHaveLength(1)
-    expect(screen.getAllByTitle("#2563eb")).toHaveLength(1)
+    // One identity glyph remains in the selected project header: the
+    // catalog icon rendered as a glyph (never the raw "server" text),
+    // tinted by the stored color.
+    expect(screen.queryByText("server")).not.toBeInTheDocument()
+    const header = screen.getByRole("heading", { name: "Backend" }).closest("div")
+    expect(header?.querySelector("svg.lucide-server")).not.toBeNull()
   })
 
   it("switches environments from the backend tab list", async () => {
@@ -136,14 +138,48 @@ describe("projects workspace screen", () => {
     expect(await screen.findByText("No variables in this environment")).toBeInTheDocument()
   })
 
+  it("falls back to the first environment when the active tab is not in the list", async () => {
+    const service = makeService()
+    const user = userEvent.setup()
+    renderProjects(service)
+    await screen.findByText("API_TOKEN")
+    await user.click(screen.getByRole("tab", { name: /prod/ }))
+    expect(await screen.findByText("No variables in this environment")).toBeInTheDocument()
+    // Back to dev, then a second click on the already-active tab must keep
+    // the panel mounted (regression: blank screen when re-opening the
+    // active environment through the tab strip).
+    await user.click(screen.getByRole("tab", { name: /dev/ }))
+    expect(await screen.findByText("API_TOKEN")).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: /dev/ }))
+    expect(await screen.findByText("API_TOKEN")).toBeInTheDocument()
+    // The environment panel specifically (project sections are tabpanels too).
+    expect(document.getElementById("environment-panel")).toBeInTheDocument()
+  })
+
+  it("keeps the workspace mounted when an environment load fails", async () => {
+    const service = makeService({
+      getEnvironment: vi.fn(async (_project: string, name: string) => {
+        if (name === "prod") throw new Error("environment unavailable")
+        return environmentDetails(dev, [variable])
+      }),
+    })
+    const user = userEvent.setup()
+    renderProjects(service)
+    await screen.findByText("API_TOKEN")
+    await user.click(screen.getByRole("tab", { name: /prod/ }))
+    expect(await screen.findByText("environment unavailable")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Backend" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: /prod/ })).toBeInTheDocument()
+  })
+
   it("filters the variable table by search and clears an empty result", async () => {
     const user = userEvent.setup()
     renderProjects(makeService())
     await screen.findByText("API_TOKEN")
     await user.type(screen.getByRole("textbox", { name: "Search variables" }), "missing")
     expect(screen.queryByText("API_TOKEN")).not.toBeInTheDocument()
-    expect(screen.getByText("No variables match the search")).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "Clear search" }))
+    expect(screen.getByText("No variables match the current filters")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Clear search and filters" }))
     expect(await screen.findByText("API_TOKEN")).toBeInTheDocument()
   })
 

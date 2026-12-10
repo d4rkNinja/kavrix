@@ -128,10 +128,8 @@ function ReceiptNotice({ receipt }: { receipt: KeyOperationReceipt | null }) {
   if (!receipt) return null
   return (
     <Alert>
-      <AlertTitle>Verified protected key operation</AlertTitle>
-      <AlertDescription>
-        {receipt.keyFile} — {receipt.semantics}
-      </AlertDescription>
+      <AlertTitle>{receipt.verified ? "Verified protected key operation" : "Protected key operation"}</AlertTitle>
+      <AlertDescription>{receipt.keyFile} — {receipt.semantics}</AlertDescription>
     </Alert>
   )
 }
@@ -141,11 +139,13 @@ export function VerifySecurityDialog({
   service,
   onOpenChange,
   onChanged,
+  onVerified,
 }: {
   open: boolean
   service: SecurityService
   onOpenChange: (open: boolean) => void
   onChanged?: () => void
+  onVerified?: (result: SecurityVerification) => void
 }) {
   const [passphrase, setPassphrase] = useState("")
   const [context, setContext] = useState<ContextState>(emptyContext)
@@ -174,6 +174,7 @@ export function VerifySecurityDialog({
       const verification = await service.verify({ context: transportContext(context), passphrase })
       setResult(verification)
       onChanged?.()
+      onVerified?.(verification)
     } catch (cause) {
       setError(normalizeSecurityError(cause).message)
     } finally {
@@ -206,8 +207,10 @@ export function VerifySecurityDialog({
             <Alert>
               <AlertTitle>Integrity verified</AlertTitle>
               <AlertDescription>
-                {result.key.vaultCount} vault(s), database revision {result.key.databaseRevision}, catalog and
-                revision anchor verified.
+                {result.key.vaultCount} vault(s), database revision {result.key.databaseRevision}. Catalog:{" "}
+                {result.catalogVerified ? "verified" : "not verified"}. Revision anchor:{" "}
+                {result.revisionAnchorVerified ? "verified" : "not verified"}. Vaults:{" "}
+                {result.vaultsVerified ? "verified" : "not verified"}.
               </AlertDescription>
             </Alert>
           ) : null}

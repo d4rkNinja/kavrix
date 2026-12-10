@@ -31,6 +31,8 @@ export function ExecutionReviewDialog({
   project,
   environments,
   command,
+  workingDirectory,
+  variableCount,
   onConfirm,
 }: {
   open: boolean
@@ -38,6 +40,10 @@ export function ExecutionReviewDialog({
   project: string
   environments: string[]
   command: string
+  /** Engine-resolved canonical directory from preflight, when available. */
+  workingDirectory?: string
+  /** Engine-authorized variable count from preflight, when available. */
+  variableCount?: number
   onConfirm: () => void
 }) {
   return (
@@ -53,6 +59,10 @@ export function ExecutionReviewDialog({
           <Row label="Project" value={project} />
           <Row label="Environments" value={environments.join(", ") || "none"} />
           <Row label="Command" value={command} />
+          {workingDirectory ? <Row label="Working directory" value={workingDirectory} /> : null}
+          {variableCount !== undefined ? (
+            <Row label="Variables authorized" value={String(variableCount)} />
+          ) : null}
         </dl>
         <p className="text-xs text-muted-foreground">
           The Rust engine evaluates authentication, policy, grants, and any required approval. This dialog does

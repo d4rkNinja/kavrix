@@ -87,8 +87,16 @@ export function StorageStep({
       {draft.storageType === "local" ? (
         <ArtifactPathField
           inputId="storage-data-file"
-          label="Encrypted container file"
-          tooltipContent="A single protected file that will hold the encrypted database on this device. It is created during initialization, not when you choose the path."
+          label={
+            draft.mode === "existing"
+              ? "Existing encrypted container file"
+              : "Encrypted container file"
+          }
+          tooltipContent={
+            draft.mode === "existing"
+              ? "The container file of a vault that was already initialized. Registration only reads it to prove your owner key belongs to it — nothing is created or overwritten."
+              : "A single protected file that will hold the encrypted database on this device. It is created during initialization, not when you choose the path."
+          }
           value={draft.localDataFile}
           placeholder="/path/to/kavrix/container.kvx"
           disabled={disabled}
@@ -106,8 +114,9 @@ export function StorageStep({
             </h3>
             <p className="mt-1 text-sm leading-5 text-muted-foreground">
               Database and collection names are non-secret configuration. The
-              connection URI is used only to validate, test, and initialize
-              storage; it is never saved.
+              connection URI is used only to validate, test, and{" "}
+              {draft.mode === "existing" ? "register" : "initialize"} storage;
+              it is never saved.
             </p>
           </div>
 
@@ -255,8 +264,10 @@ export function StorageStep({
               </p>
             ) : (
               <p className="text-sm text-muted-foreground">
-                Optional advance check. Initialization always performs its own
-                connection and transaction verification.
+                Optional advance check.{" "}
+                {draft.mode === "existing"
+                  ? "Registration always performs its own connection and binding verification."
+                  : "Initialization always performs its own connection and transaction verification."}
               </p>
             )}
           </div>

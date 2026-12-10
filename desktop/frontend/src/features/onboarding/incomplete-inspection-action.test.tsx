@@ -7,6 +7,9 @@ import type { OnboardingDraft } from "./contracts/form"
 import { createMockOnboardingService } from "@/test/mock-onboarding-service"
 
 const draft: OnboardingDraft = {
+  mode: "create",
+  additionalProfile: false,
+  existingProfileIds: [],
   profileId: "default",
   storageType: "mongodb",
   localDataFile: "/tmp/kavrix/container.kvx",

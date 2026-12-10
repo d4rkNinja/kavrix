@@ -96,7 +96,7 @@ use crate::modules::profile::registry::{ProfileEntry, ProfileStorage};
 use crate::modules::vault::payload::{VaultAad, vault_seal};
 use crate::security::crypto::{CryptoPrimitives, KEY_BYTES};
 use crate::security::protection::{
-    LockGuard, LockPort, ProtectedFileSystemPort, ProtectionErrorKind,
+    LockGuard, LockPort, PathOccupant, ProtectedFileSystemPort, ProtectionErrorKind,
 };
 use crate::security::secrets::{SecretString, constant_time_eq};
 use crate::shared::identifiers::prefixed_uuid4_from_bytes;
@@ -159,6 +159,57 @@ fn fresh_uuid(crypto: &dyn CryptoPrimitives, prefix: &str) -> Result<String, Cre
     let mut raw = [0u8; 16];
     raw.copy_from_slice(bytes.expose_secret());
     Ok(prefixed_uuid4_from_bytes(prefix, &raw))
+}
+
+/// Resolves the stable key for a new custom field.
+///
+/// Callers may supply a key explicitly (validated against the stable-key
+/// grammar); an empty key means the service generates one, per
+/// `docs/contracts/credential-fields.md`: derive from the label only when
+/// the label already satisfies the grammar, otherwise generate a
+/// collision-checked opaque key. `taken` carries every active key the new
+/// key must not shadow (template and custom fields of the credential, plus
+/// keys already assigned in the same request). Generated keys are
+/// permanent once stored, exactly like caller-supplied ones.
+fn resolve_field_key(
+    requested: &str,
+    label: &str,
+    crypto: &dyn CryptoPrimitives,
+    taken: &std::collections::BTreeSet<String>,
+) -> Result<String, CredentialError> {
+    if !requested.is_empty() {
+        validate_field_key(requested)?;
+        if taken.contains(requested) {
+            return Err(CredentialError::DuplicateFieldKey);
+        }
+        return Ok(requested.to_owned());
+    }
+    if validate_field_key(label).is_ok() && !taken.contains(label) {
+        return Ok(label.to_owned());
+    }
+    if validate_label(label, "field label").is_err() {
+        return Err(invalid("field label is invalid"));
+    }
+    for attempt in 0..16u32 {
+        let base = match attempt {
+            0 => "field".to_owned(),
+            _ => fresh_uuid(crypto, "field-")?,
+        };
+        let candidate = (1..=100u32)
+            .map(|n| {
+                if n == 1 {
+                    base.clone()
+                } else {
+                    format!("{base}-{n}")
+                }
+            })
+            .find(|candidate| !taken.contains(candidate));
+        if let Some(candidate) = candidate {
+            validate_field_key(&candidate)?;
+            return Ok(candidate);
+        }
+    }
+    Err(invalid("unable to generate a unique field key"))
 }
 
 /// Non-secret/secret routing needed to reopen zero-knowledge storage inside
@@ -257,6 +308,13 @@ pub(crate) struct SnapshotMutationContext {
 /// installation belongs to (local file path, or Mongo database/collection).
 /// The location is routing metadata only: no URI, credentials, or key
 /// material ever travels in this struct.
+///
+/// `storage_file_present` / `key_file_present` report whether the local
+/// artifacts the resolved profile points at actually exist on disk right
+/// now (`false` means verified absent or unsafe to inspect; `None` means
+/// not applicable, e.g. MongoDB routing or no resolved profile). A profile
+/// registry entry alone never proves a vault file exists — the unlock
+/// surface must say so instead of claiming the vault is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AccessStatus {
     pub locked: bool,
@@ -265,6 +323,16 @@ pub(crate) struct AccessStatus {
     pub vault_id: Option<String>,
     pub storage_kind: Option<String>,
     pub storage_location: Option<String>,
+    pub storage_file_present: Option<bool>,
+    pub key_file_present: Option<bool>,
+}
+
+struct ResolvedLockedProfile {
+    profile_id: String,
+    storage_kind: String,
+    storage_location: String,
+    storage_file_present: Option<bool>,
+    key_file_present: Option<bool>,
 }
 
 /// Credential reference by opaque id or exact active name.
@@ -281,7 +349,11 @@ pub(crate) enum CredentialReference {
     },
 }
 
-/// Inline custom-field definition and optional initial value.
+/// Inline custom-field definition and optional initial value. `key` is the
+/// caller-supplied stable key; an empty key asks the service to generate a
+/// collision-checked one (derived from the label when it already satisfies
+/// the stable-key grammar, otherwise opaque) — see
+/// `docs/contracts/credential-fields.md`.
 pub(crate) struct CustomFieldInput {
     pub key: String,
     pub label: String,
@@ -782,6 +854,12 @@ impl CredentialService {
             ProfileStorage::File { data_file } => {
                 let path =
                     ProtectedPathBuf::new(data_file).map_err(|_| CredentialError::Storage)?;
+                // Same honesty rule as the owner key: a verified-absent
+                // vault file is a missing artifact, never an authentication
+                // failure the user could fix by retyping a passphrase.
+                if matches!(self.fs.inspect_path(&path), Ok(PathOccupant::Vacant)) {
+                    return Err(CredentialError::ArtifactMissing);
+                }
                 Ok((
                     self.stores.file_store(self.fs.as_ref(), path),
                     StorageRouting::File {
@@ -992,6 +1070,14 @@ impl CredentialService {
             .clone();
         let key_path = ProtectedPathBuf::new(&profile.key_file)
             .map_err(|_| CredentialError::Authentication)?;
+        // A verified-absent owner key file is a missing artifact, not a
+        // passphrase failure: never send the user retrying secrets for a
+        // file that is not on this computer. Inspection errors and unsafe
+        // occupants keep the conservative authentication failure below,
+        // because only `Vacant` proves absence.
+        if matches!(self.fs.inspect_path(&key_path), Ok(PathOccupant::Vacant)) {
+            return Err(CredentialError::ArtifactMissing);
+        }
         let key_bytes = self
             .fs
             .read_owner_only_file(&key_path, KEYFILE_MAX_BYTES)
@@ -1122,48 +1208,79 @@ impl CredentialService {
                 vault_id: Some(state.vault_id.clone()),
                 storage_kind,
                 storage_location,
+                // An unlocked session authenticated these artifacts moments
+                // ago; re-inspecting them here would add I/O to every
+                // status probe for no new information.
+                storage_file_present: None,
+                key_file_present: None,
             });
         }
         // Locked: still resolve the profile so callers can show which stored
         // vault this installation points at. Any resolution failure degrades
         // to no routing rather than an error (see the doc comment above).
-        let resolved = (|| -> Option<(String, String, String)> {
-            let registry_file = registry_path(None).ok()?;
-            let registry = read_registry(self.fs.as_ref(), &registry_file).ok()?;
-            let profile = resolve_profile(&registry, None).ok()?;
-            let (kind, location) = match &profile.storage {
-                crate::modules::profile::registry::ProfileStorage::File { data_file } => {
-                    ("local", data_file.clone())
-                }
-                crate::modules::profile::registry::ProfileStorage::MongoDb {
-                    database,
-                    database_collection,
-                    ..
-                } => ("mongodb", format!("{database}/{database_collection}")),
-            };
-            Some((profile.id.clone(), kind.to_owned(), location))
-        })();
-        Ok(
-            if let Some((profile_id, storage_kind, storage_location)) = resolved {
-                AccessStatus {
-                    locked: true,
-                    profile_id: Some(profile_id),
-                    database_id: None,
-                    vault_id: None,
-                    storage_kind: Some(storage_kind),
-                    storage_location: Some(storage_location),
-                }
-            } else {
-                AccessStatus {
-                    locked: true,
-                    profile_id: None,
-                    database_id: None,
-                    vault_id: None,
-                    storage_kind: None,
-                    storage_location: None,
-                }
-            },
-        )
+        // Presence flags are computed from the same resolved entry: the
+        // registry records intent, only the filesystem proves existence.
+        Ok(if let Some(resolved) = self.resolve_locked_profile() {
+            AccessStatus {
+                locked: true,
+                profile_id: Some(resolved.profile_id),
+                database_id: None,
+                vault_id: None,
+                storage_kind: Some(resolved.storage_kind),
+                storage_location: Some(resolved.storage_location),
+                storage_file_present: resolved.storage_file_present,
+                key_file_present: resolved.key_file_present,
+            }
+        } else {
+            AccessStatus {
+                locked: true,
+                profile_id: None,
+                database_id: None,
+                vault_id: None,
+                storage_kind: None,
+                storage_location: None,
+                storage_file_present: None,
+                key_file_present: None,
+            }
+        })
+    }
+
+    fn resolve_locked_profile(&self) -> Option<ResolvedLockedProfile> {
+        let registry_file = registry_path(None).ok()?;
+        let registry = read_registry(self.fs.as_ref(), &registry_file).ok()?;
+        let profile = resolve_profile(&registry, None).ok()?;
+        let key_file_present = Some(
+            ProtectedPathBuf::new(&profile.key_file)
+                .ok()
+                .and_then(|path| self.fs.inspect_path(&path).ok())
+                .is_some_and(|occupant| matches!(occupant, PathOccupant::ProtectedFile { .. })),
+        );
+        let (kind, location, storage_file_present) = match &profile.storage {
+            crate::modules::profile::registry::ProfileStorage::File { data_file } => {
+                let present = ProtectedPathBuf::new(data_file)
+                    .ok()
+                    .and_then(|path| self.fs.inspect_path(&path).ok())
+                    .is_some_and(|occupant| {
+                        matches!(
+                            occupant,
+                            PathOccupant::ProtectedFile { .. } | PathOccupant::ExposedFile { .. }
+                        )
+                    });
+                ("local", data_file.clone(), Some(present))
+            }
+            crate::modules::profile::registry::ProfileStorage::MongoDb {
+                database,
+                database_collection,
+                ..
+            } => ("mongodb", format!("{database}/{database_collection}"), None),
+        };
+        Some(ResolvedLockedProfile {
+            profile_id: profile.id.clone(),
+            storage_kind: kind.to_owned(),
+            storage_location: location,
+            storage_file_present,
+            key_file_present,
+        })
     }
 
     pub(crate) fn assert_vault_scope(
@@ -1602,37 +1719,52 @@ impl CredentialService {
         }
         let mut seen_keys = std::collections::BTreeSet::new();
         for field in request.custom_fields {
-            if validate_field_key(&field.key).is_err() {
-                issues.push(CredentialValidationIssue {
-                    field: field.key.clone(),
-                    code: "INVALID_FIELD_KEY",
-                    message: "the field key is malformed".to_owned(),
-                });
-                continue;
-            }
-            if !seen_keys.insert(field.key.clone()) {
-                issues.push(CredentialValidationIssue {
-                    field: field.key.clone(),
-                    code: "DUPLICATE_FIELD_KEY",
-                    message: "the field key is supplied more than once".to_owned(),
-                });
-                continue;
-            }
-            let definition =
-                match Self::custom_definition(&field, self.crypto.as_ref(), DRAFT_TIMESTAMP) {
-                    Ok(definition) => definition,
+            let field_ref = if field.key.is_empty() {
+                field.label.clone()
+            } else {
+                field.key.clone()
+            };
+            let stable_key =
+                match resolve_field_key(&field.key, &field.label, self.crypto.as_ref(), &seen_keys)
+                {
+                    Ok(key) => key,
+                    Err(CredentialError::DuplicateFieldKey) => {
+                        issues.push(CredentialValidationIssue {
+                            field: field_ref,
+                            code: "DUPLICATE_FIELD_KEY",
+                            message: "the field key is supplied more than once".to_owned(),
+                        });
+                        continue;
+                    }
                     Err(error) => {
                         issues.push(CredentialValidationIssue {
-                            field: field.key.clone(),
-                            code: "INVALID_FIELD_DEFINITION",
+                            field: field_ref,
+                            code: "INVALID_FIELD_KEY",
                             message: sanitized_issue_message(&error),
                         });
                         continue;
                     }
                 };
+            seen_keys.insert(stable_key.clone());
+            let definition = match Self::custom_definition(
+                &field,
+                self.crypto.as_ref(),
+                DRAFT_TIMESTAMP,
+                &stable_key,
+            ) {
+                Ok(definition) => definition,
+                Err(error) => {
+                    issues.push(CredentialValidationIssue {
+                        field: field_ref,
+                        code: "INVALID_FIELD_DEFINITION",
+                        message: sanitized_issue_message(&error),
+                    });
+                    continue;
+                }
+            };
             if field.required && field.value.is_none() {
                 issues.push(CredentialValidationIssue {
-                    field: field.key.clone(),
+                    field: field_ref.clone(),
                     code: "REQUIRED_FIELD_MISSING",
                     message: "a required custom field has no value".to_owned(),
                 });
@@ -1642,7 +1774,7 @@ impl CredentialService {
                     present_value_from_input(&definition, value, self.crypto.as_ref())
             {
                 issues.push(CredentialValidationIssue {
-                    field: field.key.clone(),
+                    field: field_ref,
                     code: "INVALID_VALUE",
                     message: sanitized_issue_message(&error),
                 });
@@ -1657,8 +1789,9 @@ impl CredentialService {
         input: &CustomFieldInput,
         crypto: &dyn CryptoPrimitives,
         timestamp: &str,
+        stable_key: &str,
     ) -> Result<LegacyFieldDefinition, CredentialError> {
-        validate_field_key(&input.key)?;
+        validate_field_key(stable_key)?;
         validate_label(&input.label, "field label")?;
         validate_constraints_input(&input.validation)?;
         if let Some(description) = &input.description
@@ -1709,7 +1842,7 @@ impl CredentialService {
         }
         Ok(LegacyFieldDefinition {
             id: fresh_uuid(crypto, "field_")?,
-            stable_key: input.key.clone(),
+            stable_key: stable_key.to_owned(),
             label: input.label.clone(),
             description: input.description.clone(),
             field_type: input.field_type.legacy_wire_name().to_owned(),
@@ -1813,10 +1946,11 @@ impl CredentialService {
                 let mut custom_keys = std::collections::BTreeSet::new();
                 let mut custom_inputs = request.custom_fields;
                 for (index, input) in custom_inputs.drain(..).enumerate() {
-                    if !custom_keys.insert(input.key.clone()) {
-                        return Err(CredentialError::DuplicateFieldKey);
-                    }
-                    let mut definition = Self::custom_definition(&input, crypto, timestamp)?;
+                    let stable_key =
+                        resolve_field_key(&input.key, &input.label, crypto, &custom_keys)?;
+                    custom_keys.insert(stable_key.clone());
+                    let mut definition =
+                        Self::custom_definition(&input, crypto, timestamp, &stable_key)?;
                     definition.sort_order = u32::try_from(index).map_err(|_| {
                         CredentialError::Validation("too many custom fields".into())
                     })?;
@@ -2287,32 +2421,42 @@ impl CredentialService {
         request: &RevealFieldRequest,
     ) -> Result<RevealedFieldValue, CredentialError> {
         validate_field_key(&request.field_key)?;
-        self.read_payload(request.vault_id.as_deref(), |payload| {
-            let index = Self::resolve_item(payload, &request.reference)?;
-            let item = &payload.items[index];
-            let group = Self::group_for_item(payload, item)?;
-            let (definition, stored) =
-                find_field(item, group, &request.field_key).ok_or(CredentialError::NotFound)?;
-            if matches!(
-                ReauthenticationPolicy::from_wire(&definition.reauthentication_policy)
-                    .ok_or(CredentialError::Malformed)?,
-                ReauthenticationPolicy::Always
-            ) {
-                return Err(CredentialError::AuthorizationDenied);
-            }
-            if definition.sensitive {
-                match RevealPolicy::from_wire(&definition.reveal_policy)
-                    .ok_or(CredentialError::Malformed)?
-                {
-                    RevealPolicy::Never => return Err(CredentialError::AuthorizationDenied),
-                    RevealPolicy::Confirm if !request.confirmed => {
-                        return Err(CredentialError::ConfirmationRequired);
-                    }
-                    RevealPolicy::Confirm | RevealPolicy::Timed => {}
+        let (revealed, credential_id) =
+            self.read_payload(request.vault_id.as_deref(), |payload| {
+                let index = Self::resolve_item(payload, &request.reference)?;
+                let item = &payload.items[index];
+                let group = Self::group_for_item(payload, item)?;
+                let (definition, stored) =
+                    find_field(item, group, &request.field_key).ok_or(CredentialError::NotFound)?;
+                if matches!(
+                    ReauthenticationPolicy::from_wire(&definition.reauthentication_policy)
+                        .ok_or(CredentialError::Malformed)?,
+                    ReauthenticationPolicy::Always
+                ) {
+                    return Err(CredentialError::AuthorizationDenied);
                 }
-            }
-            reveal_value(definition, &stored.value)
-        })
+                if definition.sensitive {
+                    match RevealPolicy::from_wire(&definition.reveal_policy)
+                        .ok_or(CredentialError::Malformed)?
+                    {
+                        RevealPolicy::Never => return Err(CredentialError::AuthorizationDenied),
+                        RevealPolicy::Confirm if !request.confirmed => {
+                            return Err(CredentialError::ConfirmationRequired);
+                        }
+                        RevealPolicy::Confirm | RevealPolicy::Timed => {}
+                    }
+                }
+                Ok((reveal_value(definition, &stored.value)?, item.id.clone()))
+            })?;
+        self.record_disclosure_best_effort(
+            request.vault_id.as_deref(),
+            "credential-reveal",
+            "credential",
+            &credential_id,
+            Some(&credential_id),
+            Some(&request.field_key),
+        );
+        Ok(revealed)
     }
 
     /// Adds one inline custom field. Template schemas are immutable.
@@ -2331,19 +2475,25 @@ impl CredentialService {
                 if group.template.fields.len() + item.item_fields.len() >= MAX_CREDENTIAL_FIELDS {
                     return Err(invalid("credential exceeds the active field count bound"));
                 }
-                if group
+                let mut taken_keys: std::collections::BTreeSet<String> = group
                     .template
                     .fields
                     .iter()
-                    .any(|field| field.stable_key == request.field.key)
-                    || item
-                        .item_fields
+                    .map(|field| field.stable_key.clone())
+                    .collect();
+                taken_keys.extend(
+                    item.item_fields
                         .iter()
-                        .any(|field| field.stable_key == request.field.key)
-                {
-                    return Err(CredentialError::DuplicateFieldKey);
-                }
-                let mut definition = Self::custom_definition(&request.field, crypto, timestamp)?;
+                        .map(|field| field.stable_key.clone()),
+                );
+                let stable_key = resolve_field_key(
+                    &request.field.key,
+                    &request.field.label,
+                    crypto,
+                    &taken_keys,
+                )?;
+                let mut definition =
+                    Self::custom_definition(&request.field, crypto, timestamp, &stable_key)?;
                 definition.sort_order = u32::try_from(item.item_fields.len())
                     .map_err(|_| CredentialError::Validation("too many fields".into()))?;
                 let value = if let Some(input) = request.field.value {
@@ -2687,7 +2837,7 @@ impl CredentialService {
         {
             return Err(invalid("clipboard auto-clear delay is outside bounds"));
         }
-        let text = self.read_payload(request.vault_id.as_deref(), |payload| {
+        let (text, credential_id) = self.read_payload(request.vault_id.as_deref(), |payload| {
             let index = Self::resolve_item(payload, &request.reference)?;
             let item = &payload.items[index];
             let group = Self::group_for_item(payload, item)?;
@@ -2727,9 +2877,18 @@ impl CredentialService {
             if matches!(revealed, RevealedFieldValue::Empty) {
                 return Err(CredentialError::Unsupported);
             }
-            Ok(revealed_to_clipboard_text(&revealed))
+            Ok((revealed_to_clipboard_text(&revealed), item.id.clone()))
         })?;
-        self.copy_secret_text_best_effort(&text, request.auto_clear_seconds)
+        self.copy_secret_text_best_effort(&text, request.auto_clear_seconds)?;
+        self.record_disclosure_best_effort(
+            request.vault_id.as_deref(),
+            "credential-copy",
+            "credential",
+            &credential_id,
+            Some(&credential_id),
+            Some(&request.field_key),
+        );
+        Ok(())
     }
 
     /// Executes one authorized feature operation through the generic command

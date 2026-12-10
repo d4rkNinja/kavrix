@@ -75,7 +75,7 @@ export function RecoveryStep({
   }
 
   return (
-    <div className="flex flex-col gap-7">
+    <div className="flex flex-col gap-5">
       <Alert variant="destructive">
         <TriangleAlert aria-hidden="true" />
         <AlertTitle>Recovery is powerful and easy to misuse</AlertTitle>

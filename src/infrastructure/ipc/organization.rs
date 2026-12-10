@@ -14,8 +14,9 @@ use crate::modules::credential::tags::{
     CreateTagRequest, TagDetails, TagService, UpdateTagRequest,
 };
 use crate::modules::note::{
-    CreateNoteRequest, ListNotesRequest, NoteFormat, NoteMetadata, NoteReference, NoteSensitivity,
-    NoteService, UpdateNoteRequest,
+    CreateNoteRequest, ListNotesRequest, NoteFormat, NoteHistoryEntry, NoteHistoryListRequest,
+    NoteHistoryRestoreRequest, NoteHistoryVersionRequest, NoteMetadata, NoteReference,
+    NoteSensitivity, NoteService, UpdateNoteRequest,
 };
 use crate::security::secrets::SecretString;
 
@@ -78,6 +79,10 @@ fn note_json(note: &NoteMetadata) -> Value {
 
 fn note_receipt(receipt: &crate::modules::note::NoteMutationReceipt) -> Value {
     json!({"noteId":receipt.note_id,"noteRevision":receipt.note_revision,"vaultRevision":receipt.vault_revision})
+}
+
+fn note_history_json(entry: &NoteHistoryEntry) -> Value {
+    json!({"versionId":entry.version_id,"sourceRevision":entry.source_revision,"createdAt":entry.created_at,"changeCategory":entry.change_category,"changeSummary":entry.change_summary,"changedFields":entry.changed_fields,"restoredFromVersion":entry.restored_from_version,"sensitivity":entry.sensitivity,"archivedAt":entry.archived_at})
 }
 
 fn bounded_reference(value: &str, field: &str) -> Result<(), IpcError> {
@@ -999,6 +1004,241 @@ pub(crate) async fn note_list_for_credential(
         let credential = request.credential.into_reference()?;
         notes
             .list_for_credential(request.vault_id.as_deref(), &credential)
+            .map(|rows| json!({"items":rows.iter().map(note_json).collect::<Vec<_>>()}))
+            .map_err(credential_error)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NoteDuplicateTransport {
+    vault_id: Option<String>,
+    reference: String,
+    credential: Option<ReferenceTransport>,
+    title: Option<String>,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+#[tauri::command]
+pub(crate) async fn note_duplicate(
+    state: State<'_, DesktopOrganizationState>,
+    request: NoteDuplicateTransport,
+) -> Result<Value, IpcError> {
+    bounded_reference(&request.reference, "note reference")?;
+    bounded_optional(request.title.as_ref(), 256, "copy title")?;
+    let notes = state.notes.clone();
+    blocking(move || {
+        let reference = note_reference(&NoteReferenceTransport {
+            vault_id: request.vault_id.clone(),
+            reference: request.reference.clone(),
+            credential: request.credential.clone(),
+        })?;
+        notes
+            .duplicate(
+                request.vault_id.as_deref(),
+                &reference,
+                request.title.as_deref(),
+                request.confirmed,
+            )
+            .map(|receipt| note_receipt(&receipt))
+            .map_err(credential_error)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NoteHistoryListTransport {
+    vault_id: Option<String>,
+    reference: String,
+    credential: Option<ReferenceTransport>,
+    #[serde(default)]
+    include_archived: bool,
+    limit: Option<u64>,
+}
+
+#[tauri::command]
+pub(crate) async fn note_history_list(
+    state: State<'_, DesktopOrganizationState>,
+    request: NoteHistoryListTransport,
+) -> Result<Value, IpcError> {
+    bounded_reference(&request.reference, "note reference")?;
+    let notes = state.notes.clone();
+    blocking(move || {
+        let reference = note_reference(&NoteReferenceTransport {
+            vault_id: request.vault_id.clone(),
+            reference: request.reference.clone(),
+            credential: request.credential.clone(),
+        })?;
+        notes
+            .history_list(&NoteHistoryListRequest {
+                vault_id: request.vault_id,
+                reference,
+                include_archived: request.include_archived,
+                limit: usize::try_from(request.limit.unwrap_or(100)).map_err(|_| {
+                    ipc_error_named("validation", "note history limit is outside bounds")
+                })?,
+            })
+            .map(|rows| json!({"items":rows.iter().map(note_history_json).collect::<Vec<_>>()}))
+            .map_err(credential_error)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NoteHistoryVersionTransport {
+    vault_id: Option<String>,
+    reference: String,
+    credential: Option<ReferenceTransport>,
+    version_id: String,
+    #[serde(default)]
+    include_archived: bool,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+#[tauri::command]
+pub(crate) async fn note_history_reveal(
+    state: State<'_, DesktopOrganizationState>,
+    request: NoteHistoryVersionTransport,
+) -> Result<Value, IpcError> {
+    bounded_reference(&request.reference, "note reference")?;
+    bounded(&request.version_id, 512, "history version id")?;
+    let notes = state.notes.clone();
+    blocking(move || {
+        let reference = note_reference(&NoteReferenceTransport {
+            vault_id: request.vault_id.clone(),
+            reference: request.reference.clone(),
+            credential: request.credential.clone(),
+        })?;
+        notes
+            .history_reveal(&NoteHistoryVersionRequest {
+                vault_id: request.vault_id,
+                reference,
+                version_id: request.version_id,
+                include_archived: request.include_archived,
+                confirmed: request.confirmed,
+            })
+            .map(|content| json!({"content":content.expose_secret()}))
+            .map_err(credential_error)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NoteHistoryRestoreTransport {
+    vault_id: Option<String>,
+    reference: String,
+    credential: Option<ReferenceTransport>,
+    version_id: String,
+    expected_revision: u64,
+    #[serde(default)]
+    confirmed: bool,
+    #[serde(default)]
+    include_archived: bool,
+}
+
+#[tauri::command]
+pub(crate) async fn note_history_restore(
+    state: State<'_, DesktopOrganizationState>,
+    request: NoteHistoryRestoreTransport,
+) -> Result<Value, IpcError> {
+    bounded_reference(&request.reference, "note reference")?;
+    bounded(&request.version_id, 512, "history version id")?;
+    let notes = state.notes.clone();
+    blocking(move || {
+        let reference = note_reference(&NoteReferenceTransport {
+            vault_id: request.vault_id.clone(),
+            reference: request.reference.clone(),
+            credential: request.credential.clone(),
+        })?;
+        notes
+            .history_restore(&NoteHistoryRestoreRequest {
+                vault_id: request.vault_id,
+                reference,
+                version_id: request.version_id,
+                expected_revision: request.expected_revision,
+                confirmed: request.confirmed,
+                include_archived: request.include_archived,
+            })
+            .map(|receipt| note_receipt(&receipt))
+            .map_err(credential_error)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NoteRestoreArchivedTransport {
+    vault_id: Option<String>,
+    reference: String,
+    credential: Option<ReferenceTransport>,
+    expected_revision: u64,
+    #[serde(default)]
+    confirmed: bool,
+}
+
+#[tauri::command]
+pub(crate) async fn note_restore_archived(
+    state: State<'_, DesktopOrganizationState>,
+    request: NoteRestoreArchivedTransport,
+) -> Result<Value, IpcError> {
+    bounded_reference(&request.reference, "note reference")?;
+    let notes = state.notes.clone();
+    blocking(move || {
+        let reference = note_reference(&NoteReferenceTransport {
+            vault_id: request.vault_id.clone(),
+            reference: request.reference.clone(),
+            credential: request.credential.clone(),
+        })?;
+        notes
+            .restore_archived(
+                request.vault_id.as_deref(),
+                &reference,
+                request.expected_revision,
+                request.confirmed,
+            )
+            .map(|receipt| note_receipt(&receipt))
+            .map_err(credential_error)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NoteListArchivedTransport {
+    vault_id: Option<String>,
+    credential: Option<ReferenceTransport>,
+    limit: Option<u64>,
+}
+
+#[tauri::command]
+pub(crate) async fn note_list_archived(
+    state: State<'_, DesktopOrganizationState>,
+    request: Option<NoteListArchivedTransport>,
+) -> Result<Value, IpcError> {
+    let notes = state.notes.clone();
+    let request = request.unwrap_or(NoteListArchivedTransport {
+        vault_id: None,
+        credential: None,
+        limit: None,
+    });
+    blocking(move || {
+        let credential = request
+            .credential
+            .map(ReferenceTransport::into_reference)
+            .transpose()?;
+        notes
+            .list_archived(
+                request.vault_id.as_deref(),
+                credential.as_ref(),
+                usize::try_from(request.limit.unwrap_or(50))
+                    .map_err(|_| ipc_error_named("validation", "note limit is outside bounds"))?,
+            )
             .map(|rows| json!({"items":rows.iter().map(note_json).collect::<Vec<_>>()}))
             .map_err(credential_error)
     })

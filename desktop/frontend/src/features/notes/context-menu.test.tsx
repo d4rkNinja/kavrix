@@ -43,14 +43,20 @@ function makeNoteService(notes: NoteMetadata[], overrides: Partial<NoteService> 
   return {
     isBackendAvailable: () => true,
     list: vi.fn(async () => notes),
+    listArchived: vi.fn(async () => [] as NoteMetadata[]),
     listForCredential: vi.fn(async () => notes),
-    create: vi.fn(),
+    create: vi.fn(async () => ({ noteId: "note_new", noteRevision: 0, vaultRevision: 4 })),
     update: vi.fn(async () => ({ noteId: notes[0]?.id ?? "note_1", noteRevision: 3, vaultRevision: 4 })),
     reveal: vi.fn(async () => "secret content"),
     copy: vi.fn(async () => {}),
     pin: vi.fn(async () => ({ noteId: "note_1", noteRevision: 3, vaultRevision: 4 })),
     unpin: vi.fn(async () => ({ noteId: "note_1", noteRevision: 3, vaultRevision: 4 })),
     remove: vi.fn(async () => ({ noteId: "note_1", noteRevision: 3, vaultRevision: 4 })),
+    duplicate: vi.fn(async () => ({ noteId: "note_copy", noteRevision: 0, vaultRevision: 5 })),
+    historyList: vi.fn(async () => []),
+    historyReveal: vi.fn(async () => "earlier content"),
+    historyRestore: vi.fn(async () => ({ noteId: "note_1", noteRevision: 4, vaultRevision: 6 })),
+    restoreArchived: vi.fn(async () => ({ noteId: "note_1", noteRevision: 4, vaultRevision: 6 })),
     ...overrides,
   }
 }

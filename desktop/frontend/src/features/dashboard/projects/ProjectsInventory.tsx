@@ -1,4 +1,4 @@
-import { FolderGit2, Plus, Star } from "lucide-react"
+import { Plus, Star } from "lucide-react"
 
 import { PageBody } from "@/components/layout/page"
 import { Button } from "@/components/ui/button"
@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { EntityIcon } from "@/components/pickers"
 import type { ProjectSummary } from "@/features/projects/service"
 import { EmptyAnalytics, formatTimestamp } from "../shared"
 
@@ -76,7 +77,7 @@ export function ProjectsInventory({
                 <TableRow key={project.id}>
                   <TableCell className="max-w-64 text-xs">
                     <span className="flex items-center gap-1.5">
-                      <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <EntityIcon icon={project.icon} color={project.color} className="size-3.5" />
                       <span className="truncate font-medium">{project.name}</span>
                       {project.defaultEnvironmentId ? (
                         <Star
