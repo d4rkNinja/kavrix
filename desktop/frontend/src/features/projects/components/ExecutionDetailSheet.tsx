@@ -171,7 +171,7 @@ export function ExecutionDetailSheet({
                       label="Run configuration"
                       value={execution.runConfigurationId ? (
                         <span title={execution.runConfigurationId} className="font-mono text-xs">
-                          {execution.runConfigurationId}
+                          {execution.runConfigurationName ?? execution.runConfigurationId}
                         </span>
                       ) : (
                         "Ad-hoc"
@@ -241,8 +241,8 @@ export function ExecutionDetailSheet({
                   Authorization ran inside the engine before this execution was permitted. A
                   per-decision policy trace is not stored on execution records — the recorded
                   status ({execution.status}) and failure classification are the evidence available.
-                  Attempts stopped before a record was written are not persisted anywhere, so their
-                  absence here is not proof that nothing was denied.
+                  Attempts rejected before a durable execution context exists are not persisted,
+                  so their absence here is not proof that nothing was denied.
                 </p>
               </section>
               <section className="grid gap-1">

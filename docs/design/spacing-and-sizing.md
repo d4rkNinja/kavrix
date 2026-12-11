@@ -13,13 +13,13 @@ the mode switcher segments.
 | Form field vertical gap | 12px |
 | Related control group | 8px |
 | Section padding | 12px (`--spacing-panel`) |
-| Screen gutter | 12px / 16px lg via `--spacing-page-x` / `--spacing-page-x-lg` (single owner: layout primitives) |
+| Screen gutter | 16px via `--spacing-page-x` / `--spacing-page-x-lg` (single owner: layout primitives) |
 | Dialog padding | 16px |
 | Table row height | 40px comfortable / 36px compact via `--density-row` |
 
 Every layout boundary has exactly one spacing owner. The effective
-sidebar-to-content distance is the 8px shell gutter plus the page inset
-(24px at lg, 20px below lg) — pages never add their own margins on top.
+sidebar-to-content distance is the 12px shell gap plus the 16px page inset
+(28px total) — pages never add their own margins on top.
 
 ## Density tokens
 
@@ -64,12 +64,28 @@ navigation, hide content, or change which actions exist.
 
 ## Layout
 
-- Desktop shell: floating sidebar 256px expanded / 64px collapsed panel
-  (plus 12px outer inset and 8px workspace gutter, tokens in
-  `docs/design/design-system.md` § Application shell), content fluid, details
-  pane 320-420px. Collapse panes below 1024px. Sidebar becomes an off-canvas
-  sheet below the 768px mobile breakpoint; the window minimum is 760px.
-- Breakpoints: `sm` 640, `md` 768, `lg` 1024, `xl` 1280.
+- Desktop shell: integrated flush sidebar 256px expanded / 64px collapsed
+  (drag-resizable 208-416px expanded), one floating workspace with a 12px
+  gap to the sidebar and 12px outer insets (tokens in
+  `docs/design/design-system.md` § Application shell), content fluid.
+  Page-level breakpoints key off the floating workspace panel with
+  Tailwind container queries (`@container` on the workspace root,
+  `@min-[…]:`), never off the window width: sidebar collapse/drag changes
+  available width at a fixed window size. The sidebar becomes an
+  off-canvas sheet below the 768px mobile breakpoint; the Tauri window
+  minimum is 760x600, so 760-767px windows run in sheet mode with a
+  full-width workspace and no app-wide horizontal scroll at any size.
+- Scrolling ownership: the shell and titlebar are stationary; only the
+  sidebar explorer region and the workspace content scroll. Every scroll
+  container declares its horizontal axis explicitly (`overflow-x-clip`
+  alongside `overflow-y-auto`) so no stray horizontal scrollbar appears.
+  Dense technical tables opt into internal horizontal scroll via the
+  `Table wide` prop; all other tables fill their container and truncate.
+- Breakpoints: container bands are declared per component in rem
+  (`@min-[28rem]`, `@min-[36rem]`, `@min-[45rem]`, `@min-[52rem]`,
+  `@min-[62rem]`, `@min-[75rem]`); viewport breakpoints `sm` 640, `md`
+  768, `lg` 1024, `xl` 1280 remain only for surfaces outside the workspace
+  container (onboarding, the mobile sheet).
 - Tables scroll horizontally inside their container; the page never scrolls
   horizontally.
 - Dialogs: max-width sm 420, md 520, lg 640; never full-bleed on desktop.

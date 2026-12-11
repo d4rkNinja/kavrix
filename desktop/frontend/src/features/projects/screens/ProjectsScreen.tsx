@@ -137,6 +137,8 @@ export function ProjectsScreen({
   onConsumeDialogRequest,
   onDirtyChange,
   onOpenUsage,
+  profileLabel,
+  vaultLabel,
   onOpenCredential,
 }: {
   service: ProjectsService
@@ -172,6 +174,10 @@ export function ProjectsScreen({
   onDirtyChange?: (dirty: boolean) => void
   /** Opens the global usage investigation pre-filtered to this project. */
   onOpenUsage?: (projectId: string) => void
+  /** Non-secret active datastore profile label/id for agent-instructions context. */
+  profileLabel?: string
+  /** Non-secret active vault display label for agent-instructions context. */
+  vaultLabel?: string
   /** Opens a referenced credential in the credentials workspace. */
   onOpenCredential?: (credentialId: string) => void
 }) {
@@ -462,16 +468,28 @@ export function ProjectsScreen({
 
   // Open agent instructions for one environment and refresh the saved
   // run-configuration names it may include. Names are metadata only.
-  function openAgentInstructions(project: ProjectSummary, environment: EnvironmentSummary) {
-    setAgentInstructionsTarget({ project, environment })
-    setAgentRunConfigurations([])
-    setAgentInstructionsOpen(true)
+  function loadAgentRunConfigurations(projectName: string) {
     service
-      .listRunConfigurations?.(project.name)
+      .listRunConfigurations?.(projectName)
       .then((rows) => {
         setAgentRunConfigurations(rows.map((row) => ({ name: row.name, isDefault: row.isDefault })))
       })
       .catch(() => undefined)
+  }
+
+  function openAgentInstructions(project: ProjectSummary, environment: EnvironmentSummary) {
+    setAgentInstructionsTarget({ project, environment })
+    setAgentRunConfigurations([])
+    setAgentInstructionsOpen(true)
+    loadAgentRunConfigurations(project.name)
+  }
+
+  function regenerateAgentInstructions() {
+    if (!agentInstructionsTarget) return
+    loadAgentRunConfigurations(agentInstructionsTarget.project.name)
+    if (agentInstructionsTarget.environment.id === activeEnvironment?.id) {
+      void refreshCurrent(agentInstructionsTarget.environment.name)
+    }
   }
 
   async function setDefaultEnvironment(environment: EnvironmentSummary) {
@@ -663,7 +681,7 @@ export function ProjectsScreen({
                         />
                       }
                     >
-                      <Bot /> Agent instructions
+                      <Bot /> Copy agent instructions
                     </TooltipTrigger>
                     <TooltipContent>
                       {activeEnvironment
@@ -713,7 +731,7 @@ export function ProjectsScreen({
                   <TabsTrigger value="settings">Settings</TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="overview" className="min-h-0 flex-1 overflow-y-auto">
+                <TabsContent value="overview" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto">
                   <ProjectOverviewSection
                     project={activeProject}
                     environments={environments}
@@ -802,7 +820,7 @@ export function ProjectsScreen({
                           <DropdownMenuItem
                             onClick={() => openAgentInstructions(activeProject, activeEnvironment)}
                           >
-                            <Bot /> Agent instructions
+                            <Bot /> Copy agent instructions
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -820,6 +838,7 @@ export function ProjectsScreen({
                         selected={selectedVariableIds}
                         onSelectedChange={setSelectedVariableIds}
                         onAdd={() => setVariableEditor({ open: true })}
+                        onImport={() => setImportOpen(true)}
                         onEdit={(variable) => setVariableEditor({ open: true, variable })}
                         onDuplicate={openDuplicate}
                         onRemove={setVariableToRemove}
@@ -834,7 +853,7 @@ export function ProjectsScreen({
               )}
                 </TabsContent>
 
-                <TabsContent value="run-configurations" className="min-h-0 flex-1 overflow-y-auto">
+                <TabsContent value="run-configurations" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto">
                   <RunConfigurationsSection
                     service={service}
                     project={activeProject.name}
@@ -846,7 +865,7 @@ export function ProjectsScreen({
                   />
                 </TabsContent>
 
-                <TabsContent value="history" className="min-h-0 flex-1 overflow-y-auto">
+                <TabsContent value="history" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto">
                   <ExecutionHistorySection
                     service={service}
                     projectId={activeProject.id}
@@ -854,7 +873,7 @@ export function ProjectsScreen({
                   />
                 </TabsContent>
 
-                <TabsContent value="settings" className="min-h-0 flex-1 overflow-y-auto">
+                <TabsContent value="settings" className="min-h-0 flex-1 overflow-x-clip overflow-y-auto">
                   <ProjectSettingsSection
                     service={service}
                     project={activeProject}
@@ -918,6 +937,7 @@ export function ProjectsScreen({
             credentialService={credentialService}
             organizationService={organizationService}
             existingNames={(environmentDetails?.variables ?? []).map((item) => item.name)}
+            onOpenImport={() => setImportOpen(true)}
             onOpenChange={(open) => setVariableEditor((current) => ({ ...current, open }))}
             onSaved={() => {
               toast.add({ title: "Variable saved." })
@@ -975,9 +995,12 @@ export function ProjectsScreen({
         <AgentInstructionsDialog
           open={agentInstructionsOpen}
           onOpenChange={setAgentInstructionsOpen}
+          onRegenerate={regenerateAgentInstructions}
           input={{
             projectName: agentInstructionsTarget.project.name,
             environmentName: agentInstructionsTarget.environment.name,
+            profileLabel,
+            vaultLabel,
             projectDescription: agentInstructionsTarget.project.description ?? null,
             environmentDescription: agentInstructionsTarget.environment.description ?? null,
             projectWorkingDirectorySegment: agentInstructionsTarget.project.workingDirectory ?? null,
@@ -1041,7 +1064,7 @@ export function ProjectsScreen({
           }
         }}
       >
-        <DialogContent size="md" className="dialog-frame">
+        <DialogContent size="md" framed>
           <DialogHeader>
             <DialogTitle>
               Duplicate {duplicateVariable?.name ?? "variable"}

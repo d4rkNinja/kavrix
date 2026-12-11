@@ -8,7 +8,7 @@ import type { ReactNode } from "react"
  */
 export function MetadataList({ children }: { children: ReactNode }) {
   return (
-    <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[11rem_minmax(0,1fr)]">
+    <dl className="grid gap-x-6 gap-y-3 text-sm @min-[35rem]:grid-cols-[11rem_minmax(0,1fr)]">
       {children}
     </dl>
   )

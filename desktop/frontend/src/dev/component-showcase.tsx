@@ -53,6 +53,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogScroll,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -408,21 +409,21 @@ function Showcase() {
           <Row label="dialog / alert">
             <Dialog>
               <DialogTrigger render={<Button>Open dialog</Button>} />
-              <DialogContent size="md" className="dialog-frame">
+              <DialogContent size="md" framed>
                 <DialogHeader>
                   <DialogTitle>Dialog with a very long title that must clear the close button</DialogTitle>
                   <DialogDescription>
                     Header and footer stay pinned; only the body scrolls.
                   </DialogDescription>
                 </DialogHeader>
-                <div className="dialog-scroll grid gap-3">
+                <DialogScroll className="grid gap-3">
                   {Array.from({ length: 8 }, (_, i) => (
                     <p key={i} className="text-sm text-muted-foreground">
                       Scrollable body row {i + 1}. The footer below never
                       scrolls away.
                     </p>
                   ))}
-                </div>
+                </DialogScroll>
                 <DialogFooter>
                   <Button variant="outline">Cancel</Button>
                   <Button>Save</Button>

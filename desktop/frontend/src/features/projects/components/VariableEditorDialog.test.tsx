@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -39,7 +39,7 @@ const credentialService = {
 
 function renderDialog(
   service: ProjectsService,
-  props: { existingNames?: string[]; onSaved?: () => void } = {},
+  props: { existingNames?: string[]; onSaved?: () => void; onOpenImport?: () => void } = {},
 ) {
   return render(
     <VariableEditorDialog
@@ -51,6 +51,7 @@ function renderDialog(
       credentialService={credentialService}
       existingNames={props.existingNames ?? []}
       onOpenChange={vi.fn()}
+      onOpenImport={props.onOpenImport}
       onSaved={props.onSaved ?? vi.fn()}
     />,
   )
@@ -60,7 +61,8 @@ describe("VariableEditorDialog single mode", () => {
   it("shows the current project and environment context", async () => {
     renderDialog(makeService())
     const dialog = await screen.findByRole("dialog", { name: "Add environment variable" })
-    expect(within(dialog).getByText(/Backend \/ dev/)).toBeInTheDocument()
+    expect(within(dialog).getByText("Backend")).toBeInTheDocument()
+    expect(within(dialog).getByText("dev")).toBeInTheDocument()
     expect(within(dialog).getByRole("button", { name: "Direct value" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -71,16 +73,64 @@ describe("VariableEditorDialog single mode", () => {
     )
   })
 
-  it("toggles masking for the new value only", async () => {
+  it("masks only visually and supports reviewing newly entered multiline values", async () => {
     const user = userEvent.setup()
     renderDialog(makeService())
     const dialog = await screen.findByRole("dialog", { name: "Add environment variable" })
     const valueInput = within(dialog).getByLabelText("Direct value")
-    expect(valueInput).toHaveAttribute("type", "password")
+    expect(valueInput.tagName).toBe("TEXTAREA")
+    fireEvent.change(valueInput, { target: { value: "line-one\nline-two" } })
+    expect(valueInput).toHaveValue("line-one\nline-two")
+    expect(valueInput.className).toContain("text-transparent")
+    expect(within(dialog).getByText(/2 lines/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "Show value" }))
-    expect(valueInput).toHaveAttribute("type", "text")
+    expect(valueInput.className).not.toContain("text-transparent")
     await user.click(within(dialog).getByRole("button", { name: "Hide value" }))
-    expect(valueInput).toHaveAttribute("type", "password")
+    expect(valueInput.className).toContain("text-transparent")
+  })
+
+  it("saves multiline direct values unchanged", async () => {
+    const service = makeService()
+    renderDialog(service)
+    const dialog = await screen.findByRole("dialog", { name: "Add environment variable" })
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "CERTIFICATE_PEM" } })
+    fireEvent.change(within(dialog).getByLabelText("Direct value"), {
+      target: { value: "-----BEGIN-----\nabc123\n-----END-----" },
+    })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add variable" }))
+    await waitFor(() =>
+      expect(service.addVariable).toHaveBeenCalledWith("Backend", "dev", {
+        variable: "CERTIFICATE_PEM",
+        source: { value: "-----BEGIN-----\nabc123\n-----END-----" },
+        sensitive: true,
+        required: false,
+        description: undefined,
+      }),
+    )
+  })
+
+  it("opens the authoritative .env import flow from creation mode", async () => {
+    const user = userEvent.setup()
+    const onOpenImport = vi.fn()
+    const onOpenChange = vi.fn()
+    render(
+      <VariableEditorDialog
+        open
+        request={null}
+        project="Backend"
+        environment="dev"
+        service={makeService()}
+        credentialService={credentialService}
+        existingNames={[]}
+        onOpenChange={onOpenChange}
+        onOpenImport={onOpenImport}
+        onSaved={vi.fn()}
+      />,
+    )
+    const dialog = await screen.findByRole("dialog", { name: "Add environment variable" })
+    await user.click(within(dialog).getByRole("button", { name: "Paste or import .env" }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(onOpenImport).toHaveBeenCalledOnce()
   })
 
   it("clears typed plaintext when switching to a reference", async () => {

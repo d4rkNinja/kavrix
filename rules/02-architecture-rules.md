@@ -4,7 +4,7 @@
 
 - Exactly one Cargo package for Kavrix's Rust implementation.
 - Exactly one committed lockfile for that package.
-- Exactly one user-facing executable named `kavrix`.
+- Exactly two user-facing executable targets approved by ADR 0010: the console CLI/TUI `kavrix` and the windowed desktop `kavrix-desktop`, both thin entry points over the same engine.
 - No internal Cargo workspace and no internal Kavrix crates.
 - No separate CLI backend, desktop backend, engine executable, daemon executable, or duplicated security engine.
 - A library target inside the same package is allowed for testability and Tauri integration.

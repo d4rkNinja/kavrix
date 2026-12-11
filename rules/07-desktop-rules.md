@@ -32,7 +32,7 @@ Treat the webview as a separate trust boundary. Every privileged Tauri command i
 
 ## Layout constraint
 
-The standard Tauri project layout conflicts in part with the existing root-package layout. ADR 0006 and the Phase 1 integration spike own this decision. Do not create a second Rust package or extra production executable to make the directory tree look conventional.
+The standard Tauri project layout conflicts in part with the existing root-package layout. ADR 0006 and the Phase 1 integration spike own the single-package integration decision; ADR 0010 owns the approved two-entry-point console/windowed executable split. Do not create a second Rust package or any additional production executable beyond those two targets to make the directory tree look conventional.
 
 
 ## Approved frontend tooling scope

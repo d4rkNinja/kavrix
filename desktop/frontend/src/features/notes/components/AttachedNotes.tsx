@@ -26,6 +26,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogScroll,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -340,7 +341,7 @@ export function AttachedNotes({
       />
 
       <Dialog open={viewing !== null && editing === null} onOpenChange={(next) => { if (!next) { setViewing(null); setRevealed(null) } }}>
-        <DialogContent size="xl" className="dialog-frame">
+        <DialogContent size="xl" framed>
           <DialogHeader>
             <DialogTitle>{viewing?.title}</DialogTitle>
             <DialogDescription>
@@ -348,7 +349,7 @@ export function AttachedNotes({
             </DialogDescription>
           </DialogHeader>
           {viewing ? (
-            <div className="dialog-scroll grid gap-3">
+            <DialogScroll className="grid gap-3">
               <div className="flex flex-wrap gap-1">
                 <Badge variant={viewing.sensitivity === "sensitive" ? "destructive" : "secondary"}>{viewing.sensitivity}</Badge>
                 <Badge variant="outline">{viewing.format}</Badge>
@@ -366,7 +367,7 @@ export function AttachedNotes({
               ) : (
                 <pre className="whitespace-pre-wrap break-words rounded-lg border p-3 text-sm leading-6">{shownContent}</pre>
               )}
-            </div>
+            </DialogScroll>
           ) : null}
           <DialogFooter className="flex-wrap">
             {viewing ? (

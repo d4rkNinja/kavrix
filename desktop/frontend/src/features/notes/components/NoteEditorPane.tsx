@@ -725,9 +725,9 @@ export const NoteEditorPane = forwardRef<
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col @min-[52rem]:flex-row">
         <div className="flex min-h-[180px] min-w-0 flex-1 flex-col">
-          <div className={cn("flex min-h-0 flex-1", viewMode === "split" && "flex-col lg:flex-row")}>
+          <div className={cn("flex min-h-0 flex-1", viewMode === "split" && "flex-col @min-[45rem]:flex-row")}>
             {viewMode !== "preview" ? (
               <Textarea
                 ref={textareaRef}
@@ -739,8 +739,8 @@ export const NoteEditorPane = forwardRef<
                 aria-label="Content"
                 placeholder={isMarkdown ? "Write Markdown…" : "Write plain text…"}
                 className={cn(
-                  "min-h-0 flex-1 resize-none overflow-auto rounded-none border-0 px-4 py-3 font-technical text-sm leading-6 shadow-none field-sizing-fixed focus-visible:ring-0",
-                  viewMode === "split" && "lg:border-r",
+                  "min-h-0 min-w-0 flex-1 resize-none overflow-auto rounded-none border-0 px-4 py-3 font-technical text-sm leading-6 shadow-none field-sizing-fixed focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset",
+                  viewMode === "split" && "@min-[45rem]:border-r",
                 )}
               />
             ) : null}
@@ -770,7 +770,7 @@ export const NoteEditorPane = forwardRef<
         </div>
 
         {showProperties ? (
-          <aside className="max-h-64 shrink-0 overflow-x-clip overflow-y-auto border-t px-3 py-3 xl:max-h-none xl:w-70 xl:border-l xl:border-t-0" aria-label="Note properties">
+          <aside className="max-h-64 shrink-0 overflow-x-clip overflow-y-auto border-t px-3 py-3 @min-[52rem]:max-h-none @min-[52rem]:w-70 @min-[52rem]:border-l @min-[52rem]:border-t-0" aria-label="Note properties">
             <div className="grid gap-3">
               {isNew ? (
                 <div className="grid gap-1.5">

@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react"
 
 import { cn } from "@/lib/utils"
-import { resolveEntityIcon, safeCssColor } from "./index"
+import { resolveEntityIcon } from "./icon-catalog"
+import { safeCssColor } from "./color-palette"
 
 /**
  * Entity identity glyph: the catalog icon for a stored identifier, tinted

@@ -2,6 +2,102 @@
 
 This register records current evidence and its limits. It must not be read as a release approval. Evidence is host- and scope-bound; unlisted platforms, deployment shapes, and interface behaviors are unverified.
 
+## KAV-ONB-001/KAV-UI-003 final unsigned Windows dual-entry-point snapshot (2026-12-11)
+
+Scope: native Windows x86_64 repository-local build, install, CLI onboarding, production-webview interaction, installer in-use protection, shortcut behavior, reinstall preservation, and removal. All test data was isolated below `target/kavrix-test-tmp/`; synthetic passphrases only were used. This is evidence for one unsigned local artifact on this host only; it is not a signed release, signed-updater proof, cross-platform proof, interactive PTY proof, visual-design review, or production-readiness approval.
+
+### Final artifact identity
+
+- CLI: `target/release/kavrix.exe`, 34,464,256 bytes, PE subsystem 3 (console), SHA-256 `99e6db88a4fdae62770052da61adb06692c023ee8408ef8cead9e2af88f674b6`.
+- Desktop: `target/release/kavrix-desktop.exe`, 31,139,840 bytes, PE subsystem 2 (Windows GUI), SHA-256 `604e7da9b04fd418ba9cb147db720bfde33c287db471eeb3ea93e39f9ca61351`.
+- Installer: `target/release/bundle/nsis/Kavrix_0.1.0_x64-setup.exe`, 19,976,941 bytes, SHA-256 `4b28f4663c6995b5b223c0faccfa570dc4ea097bcfa10650e4b537406ea3a67f`.
+- The generated NSIS script uses `kavrix-desktop.exe` as `MAINBINARYNAME`/`MAINBINARYSRCPATH`; shortcuts and finish actions launch it directly with no arguments. Temporary `desktop/Cargo.toml` and `desktop/target` bridge paths were absent after build cleanup.
+- The installer payload contains `kavrix.exe`, `kavrix-desktop.exe`, and `uninstall.exe`. The installed CLI SHA-256 exactly matches the release CLI. The installed desktop SHA-256 is `52a56eefc8d8e742e0274340a6ca5d6b61b72a89ed8021069a4087ff30940049`; the small intentional difference from the release desktop binary is the documented Tauri NSIS bundle-type patch, not corruption.
+
+### Installer lifecycle evidence
+
+- Silent installation to a custom repository-local directory exited 0 and wrote the complete payload.
+- Desktop and Start Menu shortcuts were created, both targeting the installed `kavrix-desktop.exe` with empty arguments.
+- The user uninstall registry entry reported `DisplayName` Kavrix, `DisplayVersion` 0.1.0, the custom install location, and the local uninstaller path.
+- With the installed CLI deliberately kept running while awaiting protected stdin frames, rerunning the installer exited 2 and stdout was exactly `Kavrix CLI is running! Please close it first then try again.` The running CLI process remained alive. After controlled termination, the same installer invocation exited 0 and restored the complete payload.
+- After CLI onboarding, a same-version silent reinstall exited 0. `auth verify` still exited 0 with zero stderr bytes, and SHA-256 hashes of `data.kvx`, `owner.key`, `recovery.kit`, and `profiles.json` were byte-for-byte unchanged.
+- Silent uninstall exited 0; the custom install directory, both shortcuts, and the uninstall registry entry were absent afterward.
+- Shortcut text and interactive installer copy were not visually reviewed. Upgrade/downgrade replacement across differing versions, per-machine installation, cancellation, partial-write recovery, signed installer validation, and reboot interaction remain untested.
+
+### Installed-CLI onboarding evidence
+
+- The installed `kavrix.exe` completed `init --json --non-interactive --passphrase-stdin` against isolated synthetic local file storage with exit 0 and zero stderr bytes. Output JSON reported `status: completed`, profile `final-installed-rebuild`, and all verification booleans true (`datastoreReadbackAuthenticated`, `keyFileAuthenticated`, `profileSelected`, `recoveryKitAuthenticated`).
+- `auth verify --json --passphrase-stdin` against that profile exited 0 with zero stderr bytes, authenticated the passphrase/binding/database/catalog/anchor, reported one verified vault, and reported database revision 2.
+- The encrypted datastore, owner key, recovery kit, and `profiles.json` were present.
+- `init --help` and `frames init` on the installed CLI document guided terminal onboarding, `--json --non-interactive`, `--passphrase-stdin`, and the exact non-interactive frame order. Non-GUI scripted onboarding is therefore directly proven on the final installed Windows CLI. Guided human terminal onboarding still lacks interactive Windows PTY automation evidence.
+
+### Production-webview smoke evidence
+
+- The installed `kavrix-desktop.exe` was launched with isolated repository-local `HOME`, XDG config, application-data, and WebView2 data directories. The production binary was driven through Windows UI Automation against the real window and real embedded production frontend. CDP was not used: release builds intentionally disable WebView2 devtools, so a remote-debugging endpoint is not part of the production artifact or validation contract.
+- The synthetic vault unlock screen was exposed through UIA with the stored-vault path and master-passphrase edit control. Entering the synthetic passphrase and invoking Unlock opened the real workspace navigation (`Dashboard`, credential areas, `Runtime Activity`, `Security`, and `Settings`).
+- Application menu → About opened successfully. UIA verified the required product description, version 0.1.0, `Updater not configured`, maintainer `d4rkNinja`, the public maintainer bio, MIT/license acknowledgement text, Rust/Tauri/React acknowledgement text, and Copy System Information.
+- The visible external-resource links were Website, GitHub, Documentation, Changelog, Report an issue, Security disclosure, and the `d4rkNinja` maintainer link. UIA does not expose their href values; exact URL review is source/static evidence rather than runtime DOM evidence in this snapshot.
+- Copy System Information wrote only `Application`, `Channel`, `Platform`, updater configuration/phase, active managed execution count, and user agent lines to the clipboard. It did not contain either synthetic passphrase or the isolated home/config paths.
+- Application menu → Updates opened the settings section. UIA verified the automatic-check, automatic-download, and release-notes preferences, manual Check for updates action, installed version, and the honest unsigned-build message that signed updater support/endpoints are not configured.
+- Desktop process stdout and stderr remained zero bytes.
+- The production opener capability was checked as an exact static ACL allowlist: it contains only the approved Kavrix website, GitHub repository/docs/releases/issues/security, and maintainer URLs; it does not contain `example.com` or a wildcard. Direct renderer-to-plugin denial for a disallowed URL could not be driven through UIA and remains covered only by static ACL/source review plus raw IPC ACL tests, not by this production-window interaction.
+- A plaintext canary scan after CLI onboarding and the desktop UIA interaction found neither synthetic master nor recovery passphrase anywhere in generated files under the isolated run root, including WebView2 profile data and desktop output files.
+- This smoke does not prove complete business workflows, visual resizing/accessibility, external browser completion, signed update installation, Linux/macOS webviews, or picker settlement.
+
+### Final gate evidence for this artifact/source sweep
+
+- `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, and `cargo clippy --locked --all-targets -- -D warnings` passed after the final Rust/updater/dependency changes.
+- `cargo test --locked` passed in the final sweep: 444 library tests (1 ignored), 18 CLI black-box tests, 2 organization parity tests, and 0 doc-tests.
+- The Tauri release build and NSIS packaging completed with `custom-protocol` and `--no-sign`.
+- `npm --prefix desktop/frontend ci` passed with 0 reported npm vulnerabilities. `npm run typecheck` passed. The full frontend suite passed 64 files/561 tests. The production frontend build passed with the existing non-fatal >500 kB chunk warning. `npm run lint` exited 0 but still reports non-failing design-system/React warnings.
+- `cargo audit --file Cargo.lock` exited 0 after updating `serde` to 1.0.230 and `serde_json` to 1.0.157; allowed maintenance/unsoundness warnings remain documented rather than hidden. `cargo deny --locked check all` exited 0 for advisories/bans/licenses/sources, with non-failing default-feature warnings.
+- `scripts/check-module-boundaries.py`, `scripts/check-docs.py`, and `scripts/check-ui-anti-slop.py` passed. The release workflow YAML parsed successfully. A scan of the production frontend bundle found no development mock-IPC markers.
+
+### Snapshot limits
+
+The updater public key is intentionally empty in source and this artifact was built unsigned with `--no-sign`; the UI correctly reports `Updater not configured`. No signed end-to-end update, invalid signature, interrupted download, failed migration, macOS/Linux package, real release-tag workflow run, or live MongoDB test was performed in this snapshot. Production readiness remains blocked independently by the missing policy/grant/agent-broker/audit workflows recorded in the production-readiness audit.
+
+## KAV-ONB-001 Windows CLI onboarding snapshot (2026-12-11)
+
+**Superseded artifact evidence.** The commands and behavior remain relevant,
+but the exact binary/hash snapshot below predates the final dual-binary
+installer rebuild. Use the newer 2026-12-11 dual-binary installer snapshot
+for current artifact hashes and installed-CLI evidence.
+
+Scope: explicit command-line onboarding without any GUI, using the native Windows release CLI artifact and repository-local isolated destinations. This is local CLI evidence only; it is not installer, desktop-webview, MongoDB, interactive-PTY, or cross-platform evidence.
+
+- `target/release/kavrix.exe --help` exposes `init` as the first command and prints the first-run hint "New here? Run `kavrix init`".
+- `target/release/kavrix.exe init --help` documents both guided terminal onboarding and `--json --non-interactive` protected stdin-frame onboarding. `target/release/kavrix.exe frames init` documents the exact mandatory modern frame order.
+- A manual native Windows release-binary initialization used `--json --non-interactive` with local file storage and synthetic passphrase frames. It exited 0, emitted exactly one compact JSON document, emitted zero stderr bytes, created the encrypted database, owner key, recovery kit, revision anchors, and profile registry, and reported `datastoreReadbackAuthenticated`, `keyFileAuthenticated`, `profileSelected`, and `recoveryKitAuthenticated` as true.
+- `auth verify --json --passphrase-stdin` against that newly initialized profile exited 0 and authenticated the passphrase, key binding, database access, catalog, one vault, and revision anchor.
+- A plaintext scan of generated artifacts found neither synthetic master nor recovery passphrase canary.
+- `cargo test --locked --test cli_blackbox initialization -- --test-threads=1` passed 3/3: successful non-interactive initialization, machine-safe validation failure, and concurrent initialization winner/loser behavior.
+- `cargo test --locked --test cli_blackbox hidden_frames_init_documents_modern_mandatory_recovery_contract -- --exact` passed.
+- `cargo test --locked --lib commands::init -- --test-threads=1` passed 53/53, including scripted guided-flow navigation, cancellation, validation correction, protected-frame parsing, output sanitization, and adapter mapping tests.
+- Manual test artifacts were confined below `target/kavrix-test-tmp/` and removed after verification.
+
+Limit: guided terminal onboarding is implemented in `kavrix init` and covered by scripted terminal-adapter tests, but this Windows host has no interactive PTY automation evidence. Non-GUI scripted onboarding is directly proven by the release-binary black-box evidence above.
+
+## KAV-UI-003 unsigned Windows desktop packaging snapshot (2026-12-11)
+
+**Superseded artifact evidence.** The packaging defect correction described
+below remains historically important, but the exact binaries/installer hash
+predate the final dual-binary installer lifecycle rebuild. Use the newer
+2026-12-11 dual-binary installer snapshot for current artifact hashes and
+native install/removal evidence.
+
+Scope: unsigned local test artifact built from the current dirty working tree with `packaging/build-windows-local.ps1`. This is not a signed release, updater verification, installer lifecycle test, or production-readiness claim.
+
+- The Tauri/NSIS build completed in release mode with `custom-protocol` and `--no-sign`.
+- Corrected executable: `target/release/kavrix-desktop.exe`, 30,990,848 bytes, PE subsystem 2 (Windows GUI), SHA-256 `418f94b0239650e02620ab12ad971c84f664075e96739766c81994b1cc31e007`.
+- Independent CLI executable built in the same package: `target/release/kavrix.exe`, 34,316,800 bytes, PE subsystem 3 (console), SHA-256 `38e087bc0876c6fd68da6788dc320ddf7c38abdf7af94afc6fb3ccfa3f2d1ed1`. The distinct subsystem and hash prove the desktop artifact is not the earlier misselected console executable.
+- Installer: `target/release/bundle/nsis/Kavrix_0.1.0_x64-setup.exe`, 9,598,013 bytes, SHA-256 `132822dec0ee19559ddf8cca151f6ff147294b40bbc35bd6c4b82eadc8e87665`.
+- The generated NSIS script uses `kavrix-desktop.exe` as `MAINBINARYNAME` and `MAINBINARYSRCPATH`; shortcuts and finish actions pass no CLI route argument.
+- The corrected desktop executable launched a native top-level window titled `Kavrix` in an isolated repository-local home/config smoke environment and remained running until controlled termination.
+- Temporary `desktop/Cargo.toml` and `desktop/target` bridge paths were absent after the build cleanup.
+
+Limits: the installer payload was verified through the generated script and exact source artifact metadata, not by extracting the NSIS payload or completing install/upgrade/uninstall. The updater public key remains an empty placeholder in source and `--no-sign` was used, so real signed update download/install behavior is not proven.
+
 ## KAV-UI-001 local desktop build smoke snapshot (2026-12-07, Windows development host)
 
 Scope: local test build of the real single-package Rust/Tauri application with the current production React assets embedded through the custom-protocol build. This is not release packaging, installer evidence, signing evidence, or a production-readiness claim.
@@ -693,3 +789,31 @@ Evidence:
 - No macOS/Linux native execution evidence is produced by this Windows-host
   change; the POSIX path was changed symmetrically but is unverified on those
   platforms.
+
+## 2026-12-10 — system-wide input selection audit and shared pickers
+
+Change: consolidated entity identity selection behind `ColorPicker`,
+`IconPicker`, `IconColorPicker`, and `EntityAppearancePreview`; hardened legacy
+color rendering; added shared `PathInput`; wired native open/save artifact
+pickers into security/recovery path fields; extended `onboarding_pick_file`
+with backward-compatible optional `open`/`save` mode; audited production input
+surfaces in `docs/engineering/input-selection-audit.md`.
+
+Evidence:
+
+- `npm --prefix desktop/frontend run typecheck`: passed.
+- `npm --prefix desktop/frontend run lint`: passed with 0 errors; pre-existing
+  warning volume remains.
+- `npm --prefix desktop/frontend run test -- --run`: **543 passed, 0 failed**
+  across 61 files.
+- `npm --prefix desktop/frontend run build`: passed.
+- `cargo fmt --all -- --check`, `cargo check --locked --all-targets`,
+  `cargo clippy --locked --all-targets -- -D warnings`: passed.
+- `cargo test --locked`: **437 library + 17 CLI black-box + 2 organization
+  parity tests passed**, 1 MongoDB live test ignored pending a server.
+- `cargo build --locked --release`: passed.
+- Python boundary/docs/anti-slop gates and `cargo audit`/`cargo deny` remain
+  environment-blocked exactly as recorded in `docs/testing/end-to-end-verification.md`.
+- Native platform file-picker interaction is not proven by jsdom or the audit
+  shell; typed IPC shape and component integration are verified, but a human
+  Windows native-dialog pass remains unverified.

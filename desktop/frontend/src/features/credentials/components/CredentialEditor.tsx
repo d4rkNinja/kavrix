@@ -23,6 +23,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogScroll,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -459,7 +460,7 @@ export function CredentialEditor({
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !next && attemptClose()}>
-        <DialogContent size="2xl" className="dialog-frame">
+        <DialogContent size="2xl" framed>
           <DialogHeader>
             <DialogTitle>{editing ? "Edit credential" : "New credential"}</DialogTitle>
             <DialogDescription>
@@ -468,7 +469,7 @@ export function CredentialEditor({
                 : "Name the credential and add its fields."}
             </DialogDescription>
           </DialogHeader>
-          <div className="dialog-scroll">
+          <DialogScroll >
             <div className="grid gap-3">
               <div className="grid gap-2">
                 <Label htmlFor="cred-name">Name</Label>
@@ -591,7 +592,7 @@ export function CredentialEditor({
                 </Alert>
               ) : null}
             </div>
-          </div>
+          </DialogScroll>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={attemptClose}>
               Cancel

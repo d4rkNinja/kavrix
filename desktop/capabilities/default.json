@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "kavrix-onboarding",
-  "description": "Least-privilege access for the Kavrix desktop onboarding window. No shell, filesystem, clipboard, or remote network plugin permissions are granted.",
+  "description": "Least-privilege access for the Kavrix desktop onboarding window. No shell, filesystem, clipboard, or remote network plugin permissions are granted; external opening is limited to the seven explicit project, documentation, and maintainer HTTPS URLs listed below.",
   "windows": [
     "main"
   ],
@@ -143,6 +143,37 @@
     "allow-vault-admin-create",
     "allow-vault-admin-use",
     "allow-vault-admin-rename",
-    "allow-vault-admin-remove"
+    "allow-vault-admin-remove",
+    "allow-updater-status",
+    "allow-updater-check",
+    "allow-updater-download",
+    "allow-updater-install",
+    "allow-updater-restart",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://kavrix.infynon.com/"
+        },
+        {
+          "url": "https://github.com/d4rkNinja/kavrix"
+        },
+        {
+          "url": "https://github.com/d4rkNinja/kavrix/tree/main-rust/docs"
+        },
+        {
+          "url": "https://github.com/d4rkNinja/kavrix/releases"
+        },
+        {
+          "url": "https://github.com/d4rkNinja/kavrix/issues"
+        },
+        {
+          "url": "https://github.com/d4rkNinja/kavrix/security"
+        },
+        {
+          "url": "https://github.com/d4rkNinja"
+        }
+      ]
+    }
   ]
 }

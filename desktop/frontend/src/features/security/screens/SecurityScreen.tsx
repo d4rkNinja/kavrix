@@ -206,6 +206,7 @@ function OverviewMetric({
   tone,
   status,
   statusLabel,
+  index,
 }: {
   icon: typeof ShieldCheckIcon
   label: string
@@ -214,9 +215,25 @@ function OverviewMetric({
   tone: CheckTone
   status: SecurityStatusKind
   statusLabel: string
+  /** Position in the wrapping overview grid; drives hairline dividers that
+   * follow the column count (2 below 52rem, 3 below 75rem, 5 above) instead
+   * of a blanket divide-x, which borders wrapped row starts. */
+  index: number
 }) {
   return (
-    <div className="grid min-w-0 gap-1 px-3 py-2.5">
+    <div
+      className={cn(
+        "grid min-w-0 content-start gap-1 border-border px-3 py-2.5",
+        index % 2 === 1 && "border-l",
+        index > 0 && "border-t",
+        index >= 2 && "@min-[52rem]:border-t",
+        index % 3 !== 0 && "@min-[52rem]:border-l",
+        index % 3 === 0 && index > 0 && "@min-[52rem]:border-l-0",
+        index >= 5 && "@min-[75rem]:border-t-0",
+        index % 5 !== 0 && "@min-[75rem]:border-l",
+        index % 5 === 0 && index > 0 && "@min-[75rem]:border-l-0",
+      )}
+    >
       <dt className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <Icon
           className={cn(
@@ -227,13 +244,13 @@ function OverviewMetric({
           )}
           aria-hidden="true"
         />
-        <span className="truncate">{label}</span>
+        <span className="min-w-0 truncate">{label}</span>
       </dt>
       <dd className="min-w-0">
-        <span className="block truncate text-sm leading-5 font-medium" title={value}>
+        <span className="block text-sm leading-5 font-medium text-balance" title={value}>
           {value}
         </span>
-        <span className="block truncate text-xs leading-4 text-muted-foreground" title={hint}>
+        <span className="mt-0.5 block text-xs leading-4 text-muted-foreground" title={hint}>
           {hint}
         </span>
         <span className="mt-1 block">
@@ -317,7 +334,13 @@ function HierarchyChain() {
   )
 }
 
-export function SecurityScreen({ service }: { service: SecurityService }) {
+export function SecurityScreen({
+  service,
+  onPickKeyFile,
+}: {
+  service: SecurityService
+  onPickKeyFile?: (defaultPath?: string, mode?: "open" | "save") => Promise<string | null>
+}) {
   const [inspection, setInspection] = useState<SecurityInspection | null>(null)
   const [crypto, setCrypto] = useState<CryptoInformation | null>(null)
   const [loading, setLoading] = useState(true)
@@ -482,8 +505,9 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
         {status && key ? (
           <>
             <Section id="overview" title="Overview" description="Structural state from the latest inspection. This is not authenticated verification.">
-              <dl className="grid grid-cols-2 divide-x divide-y overflow-hidden rounded-lg border lg:grid-cols-3 xl:grid-cols-5">
+              <dl className="grid min-w-0 grid-cols-2 overflow-hidden rounded-lg border bg-card @min-[52rem]:grid-cols-3 @min-[75rem]:grid-cols-5">
                 <OverviewMetric
+                  index={0}
                   icon={FileKey2Icon}
                   label="Owner-key protection"
                   value={fileProtectionWord(key)}
@@ -495,6 +519,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
                   }
                 />
                 <OverviewMetric
+                  index={1}
                   icon={DatabaseIcon}
                   label="Database binding"
                   value={bindingWord(key)}
@@ -504,6 +529,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
                   statusLabel={bindingTone === "ok" ? "Matches" : bindingTone === "bad" ? "Mismatch" : "Unknown"}
                 />
                 <OverviewMetric
+                  index={2}
                   icon={ShieldCheckIcon}
                   label="Integrity verification"
                   value={verificationStatus.value}
@@ -513,6 +539,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
                   statusLabel={verificationStatus.label}
                 />
                 <OverviewMetric
+                  index={3}
                   icon={ClockIcon}
                   label="Revision anchor"
                   value={
@@ -528,6 +555,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
                   statusLabel={anchorTone === "ok" ? "Present" : anchorTone === "warn" ? "Warning" : "Missing"}
                 />
                 <OverviewMetric
+                  index={4}
                   icon={KeyRoundIcon}
                   label="Last successful verification"
                   value={verification && verifiedAt ? verifiedAt.toLocaleString() : "Not available"}
@@ -543,7 +571,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
               </dl>
             </Section>
 
-            <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+            <div className="grid min-w-0 gap-4 @min-[62rem]:grid-cols-2">
               <Section
                 id="protection-matrix"
                 title="Protection matrix"
@@ -614,7 +642,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
               </Section>
             </div>
 
-            <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+            <div className="grid min-w-0 gap-4 @min-[62rem]:grid-cols-2">
               <Section id="owner-key" title="Owner key" description="Protection and identity metadata for the current profile.">
                 <DetailList columns={2}>
                   <DetailItem label="File protection" value={fileProtectionWord(key)} />
@@ -734,7 +762,7 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
           title="Cryptographic architecture"
           description="The actual key hierarchy used by the Rust engine. No keys or secrets are shown."
         >
-          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div className="grid min-w-0 gap-4 @min-[62rem]:grid-cols-2">
             <HierarchyChain />
             <div className="min-w-0">
               <p className="text-sm leading-5 text-muted-foreground">
@@ -839,11 +867,13 @@ export function SecurityScreen({ service }: { service: SecurityService }) {
           open={dialog === "copy"}
           service={service}
           onOpenChange={(open) => setDialog(open ? "copy" : null)}
+          onPickKeyFile={onPickKeyFile}
         />
         <CreateShareKeyDialog
           open={dialog === "share"}
           service={service}
           onOpenChange={(open) => setDialog(open ? "share" : null)}
+          onPickKeyFile={onPickKeyFile}
         />
       </PageBody>
     </Page>

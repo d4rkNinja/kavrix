@@ -47,6 +47,7 @@ import {
 } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { CredentialService } from "@/features/credentials/service"
+import { formatTimestamp } from "@/lib/format"
 import type { EnvironmentVariable, ValidationIssue } from "../service"
 
 type SourceFilter = "all" | "direct" | "credentialReference"
@@ -68,6 +69,7 @@ export function VariableTable({
   selected,
   onSelectedChange,
   onAdd,
+  onImport,
   onEdit,
   onDuplicate,
   onRemove,
@@ -82,6 +84,8 @@ export function VariableTable({
   selected: ReadonlySet<string>
   onSelectedChange: (next: ReadonlySet<string>) => void
   onAdd: () => void
+  /** Opens the authoritative .env import flow for this environment. */
+  onImport?: () => void
   onEdit: (variable: EnvironmentVariable) => void
   onDuplicate?: (variable: EnvironmentVariable) => void
   onRemove: (variable: EnvironmentVariable) => void
@@ -283,7 +287,7 @@ export function VariableTable({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Toolbar className="border-b-0">
-        <div className="relative min-w-48 flex-1 sm:max-w-72">
+        <div className="relative min-w-0 flex-1 basis-48 sm:max-w-72">
           <Search
             className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
@@ -300,7 +304,7 @@ export function VariableTable({
           value={sourceFilter}
           onValueChange={(value) => setSourceFilter((value as SourceFilter | undefined) ?? "all")}
         >
-          <SelectTrigger aria-label="Filter by source" className="w-36">
+          <SelectTrigger aria-label="Filter by source" className="w-36 max-w-full min-w-0">
             <SelectValue>
               {sourceFilter === "all"
                 ? "All sources"
@@ -364,9 +368,16 @@ export function VariableTable({
                 Add a direct encrypted value or a reference to an existing credential field.
               </EmptyDescription>
             </EmptyHeader>
-            <Button type="button" size="sm" onClick={onAdd}>
-              <Plus /> Add the first variable
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button type="button" size="sm" onClick={onAdd}>
+                <Plus /> Add the first variable
+              </Button>
+              {onImport ? (
+                <Button type="button" variant="outline" size="sm" onClick={onImport}>
+                  Import .env
+                </Button>
+              ) : null}
+            </div>
           </Empty>
         ) : filtered.length === 0 ? (
           <Empty className="mx-3 my-3 lg:mx-4">
@@ -386,8 +397,8 @@ export function VariableTable({
             </Button>
           </Empty>
         ) : (
-          <Table>
-            <TableHeader className="sticky top-0 z-1 bg-background">
+          <Table stickyHeader>
+            <TableHeader className="bg-card">
               <TableRow>
                 {selectionMode ? (
                   <TableHead className="w-8">
@@ -400,7 +411,7 @@ export function VariableTable({
                   </TableHead>
                 ) : null}
                 <TableHead>{sortHeader("Variable", "name")}</TableHead>
-                <TableHead className="w-32">Value</TableHead>
+                <TableHead className="w-36">Value state</TableHead>
                 <TableHead>{sortHeader("Source", "source")}</TableHead>
                 <TableHead className="w-28">{sortHeader("Flags", "flags")}</TableHead>
                 <TableHead className="w-28">{sortHeader("Updated", "updated")}</TableHead>
@@ -483,15 +494,15 @@ export function VariableTable({
                         {variable.sensitive ? (
                           <LockKeyhole className="size-3 shrink-0" aria-hidden="true" />
                         ) : null}
-                        {variable.empty ? (
+                        {variable.sourceKind === "credentialReference" ? (
+                          <span className="font-sans">Resolves at runtime</span>
+                        ) : variable.empty ? (
                           <span className="font-sans">Empty</span>
                         ) : (
                           <>
-                            <span aria-hidden="true" className="">
-                              ••••••
-                            </span>
+                            <span aria-hidden="true">••••••</span>
                             <span className="sr-only">
-                              {variable.sensitive ? "Sensitive value, masked" : "Value, masked"}
+                              {variable.sensitive ? "Sensitive write-only value, masked" : "Write-only value, masked"}
                             </span>
                           </>
                         )}
@@ -552,7 +563,7 @@ export function VariableTable({
                       </span>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {variable.updatedAt}
+                      {formatTimestamp(variable.updatedAt)}
                     </TableCell>
                     <TableCell className="text-right">
                       <DropdownMenu>

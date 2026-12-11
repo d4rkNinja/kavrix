@@ -24,6 +24,8 @@ import {
 import { ColorPicker } from "./ColorPicker"
 import { IconPicker } from "./IconPicker"
 import { EntityAppearanceEditor } from "./EntityAppearanceEditor"
+import { EntityAppearancePreview } from "./EntityAppearancePreview"
+import { IconColorPicker } from "./IconColorPicker"
 import { EntityIcon } from "./EntityIcon"
 
 beforeAll(() => {
@@ -246,6 +248,27 @@ function AppearanceHarness() {
     />
   )
 }
+
+describe("IconColorPicker and shared appearance preview", () => {
+  it("exposes the canonical combined picker and shared preview", () => {
+    function Harness() {
+      const [icon, setIcon] = useState("server")
+      const [color, setColor] = useState("#3b82f6")
+      return <IconColorPicker icon={icon} color={color} entityName="Backend" onIconChange={setIcon} onColorChange={setColor} />
+    }
+    render(<Harness />)
+    expect(screen.getByText("Backend")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Icon: Server/ })).toBeInTheDocument()
+    expect(screen.getByText("Blue")).toBeInTheDocument()
+  })
+
+  it("renders the shared preview without exposing raw legacy identifiers", () => {
+    const { container } = render(<EntityAppearancePreview icon="legacy-free-text" color="#ef4444" name="API" />)
+    expect(container.textContent).toContain("API")
+    expect(container.textContent).not.toContain("legacy-free-text")
+    expect(container.querySelector("svg")).not.toBeNull()
+  })
+})
 
 describe("EntityAppearanceEditor and EntityIcon", () => {
   it("renders a live glyph-plus-name preview that follows selections", () => {

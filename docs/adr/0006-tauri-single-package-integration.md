@@ -1,6 +1,6 @@
 # ADR 0006 — Tauri single-package integration
 
-**Status:** accepted for the single-package desktop onboarding shell; release remains evidence-bound per platform
+**Status:** accepted for the single-package desktop onboarding shell; release remains evidence-bound per platform; amended by ADR 0010 for the approved console/windowed entry-point split
 
 ## Context
 
@@ -8,7 +8,7 @@ Kavrix requires one Cargo package and one user-facing `kavrix` executable. Stand
 
 ## Decision
 
-Use Tauri v2 inside the existing single Cargo package without creating `src-tauri`, a workspace, another package, or another executable.
+Use Tauri v2 inside the existing single Cargo package without creating `src-tauri`, a workspace, another package, or another application engine. The original single-executable constraint in this section is amended by ADR 0010, which approves exactly two thin entry-point executables (`kavrix` and `kavrix-desktop`) over the same engine.
 
 The approved layout is:
 

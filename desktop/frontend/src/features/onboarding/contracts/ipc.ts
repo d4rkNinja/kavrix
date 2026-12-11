@@ -340,6 +340,8 @@ export type OnboardingDirectoryPickPurpose =
 export interface OnboardingPickFileRequest {
   purpose: OnboardingFilePickPurpose
   defaultPath?: string
+  /** Save is the historical artifact-creation default; open selects an existing file. */
+  mode?: "open" | "save"
 }
 
 export interface OnboardingPickDirectoryRequest {

@@ -18,10 +18,14 @@ pub(crate) type UsageError = CredentialError;
 
 /// Cross-process vault locks are intentionally non-blocking and the lock port
 /// has no wait primitive. Observability writes therefore retry only
-/// revision/lock contention with capped exponential backoff inside one small
-/// time budget. Validation, corruption, lockout, and ambiguous-storage errors
-/// still fail immediately and are never retried into a duplicate write.
-const OBSERVABILITY_CONFLICT_RETRY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// revision/lock contention with capped exponential backoff inside one bounded
+/// time budget. The budget must cover several serialized encrypted-vault
+/// commits on slow Windows filesystems/ACL paths; a shorter budget made
+/// otherwise correct concurrent managed executions fail as revision conflicts.
+/// Validation, corruption, lockout, and ambiguous-storage errors still fail
+/// immediately and are never retried into a duplicate write.
+const OBSERVABILITY_CONFLICT_RETRY_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(30);
 const OBSERVABILITY_CONFLICT_INITIAL_CAP: std::time::Duration =
     std::time::Duration::from_millis(50);
 const OBSERVABILITY_CONFLICT_MAX_CAP: std::time::Duration = std::time::Duration::from_millis(250);

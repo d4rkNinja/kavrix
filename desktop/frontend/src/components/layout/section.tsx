@@ -80,7 +80,7 @@ export function Toolbar({
   return (
     <div
       className={cn(
-        "flex shrink-0 flex-wrap items-center gap-2 border-b px-(--spacing-page-x) py-2 lg:px-(--spacing-page-x-lg)",
+        "flex shrink-0 flex-wrap items-center gap-2 border-b px-(--spacing-page-x) py-2",
         className,
       )}
     >
@@ -103,9 +103,9 @@ export function DetailList({
     <dl
       className={cn(
         "grid gap-x-6 gap-y-3 text-sm",
-        columns === 2 && "sm:grid-cols-2",
-        columns === 3 && "sm:grid-cols-2 lg:grid-cols-3",
-        columns === 4 && "sm:grid-cols-2 lg:grid-cols-4",
+        columns === 2 && "@min-[28rem]:grid-cols-2",
+        columns === 3 && "@min-[28rem]:grid-cols-2 @min-[52rem]:grid-cols-3",
+        columns === 4 && "@min-[28rem]:grid-cols-2 @min-[52rem]:grid-cols-4",
         className,
       )}
     >

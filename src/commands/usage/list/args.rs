@@ -36,6 +36,12 @@ pub(crate) const SPEC: crate::commands::support::CommandSpec =
             ),
             crate::commands::support::value("agent-id", "agent-id", "id", "Filter by agent id."),
             crate::commands::support::value(
+                "event-type",
+                "event-type",
+                "type",
+                "Filter events by recorded event type.",
+            ),
+            crate::commands::support::value(
                 "since",
                 "since",
                 "timestamp",

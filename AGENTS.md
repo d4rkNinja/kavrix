@@ -5,7 +5,7 @@
 Kavrix is a production-oriented, local-first secrets firewall for developers,
 applications, and AI agents. Encrypted vault storage is infrastructure behind
 scoped secret execution, policies, grants, and agent brokers. The product and
-the executable are both named `kavrix`.
+terminal command are both named `kavrix`.
 
 The repository is Rust-native on this branch. The former Node.js/TypeScript
 implementation remains migration evidence on the preserved legacy `main`
@@ -20,11 +20,13 @@ and release gates are implemented and verified.
 
 ## Non-negotiable architecture
 
-- Exactly one Cargo package.
-- Exactly one executable target: `kavrix` at `src/main.rs`.
+- Exactly one Cargo package and one shared Rust application engine.
+- Exactly two executable targets approved by ADR 0010: the console CLI/TUI
+  entry point `kavrix` at `src/main.rs` and the windowed desktop entry point
+  `kavrix-desktop` at `src/desktop-main.rs`. No other executable targets.
 - Exactly one root `Cargo.toml` and one committed `Cargo.lock`.
 - No internal Cargo workspace and no internal Kavrix crates.
-- No separate CLI, engine, agent, TUI, server, or daemon executables.
+- No separate CLI backend, engine, agent, TUI, server, or daemon executables.
 - Internal functionality is organized as a modular monolith under `src/`.
 - Every executable CLI command and executable subcommand has its own dedicated
   folder under `src/commands/` matching its command route.

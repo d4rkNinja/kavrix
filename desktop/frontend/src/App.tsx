@@ -53,6 +53,11 @@ import { createTauriNoteService } from "@/features/notes/service"
 import { createTauriProjectsService } from "@/features/projects/service"
 import { createTauriStorageService } from "@/features/storage/service"
 import { createKeyRecoveryResetClient } from "@/features/security/recovery-reset"
+import {
+  consumePendingSettingsNavigation,
+  SETTINGS_NAVIGATION_EVENT,
+  type SettingsNavigationTab,
+} from "@/features/settings-navigation"
 import { UpdatesProvider } from "@/features/updates/updates"
 import { createTauriSecurityService } from "@/features/security/service"
 import {
@@ -619,6 +624,10 @@ function UnlockedWorkspace({
   const [pendingCredentialId, setPendingCredentialId] = useState<string | null>(null)
   const [selectedExecutionId, setSelectedExecutionId] = useState<string | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
+  const [settingsTabRequest, setSettingsTabRequest] = useState<{
+    tab: SettingsNavigationTab
+    nonce: number
+  } | null>(null)
   // Keyboard switches skip the panel fade so focus and content land together.
   // Pointer switches play it; reduced/off motion removes it in CSS.
   const [animateNextSwitch, setAnimateNextSwitch] = useState(true)
@@ -765,6 +774,23 @@ function UnlockedWorkspace({
   function setManagement(view: ManagementView | null, target: VaultMode = mode) {
     setManagementByMode((current) => ({ ...current, [target]: view }))
   }
+
+  useEffect(() => {
+    const openSettingsTab = (tab: SettingsNavigationTab) => {
+      setManagementByMode((current) => ({ ...current, [mode]: "settings" }))
+      setSettingsTabRequest({ tab, nonce: Date.now() })
+    }
+    const pending = consumePendingSettingsNavigation()
+    if (pending) openSettingsTab(pending)
+    const listener = (event: Event) => {
+      const tab = (event as CustomEvent<{ tab?: SettingsNavigationTab }>).detail?.tab
+      if (tab === "database" || tab === "updates" || tab === "about") openSettingsTab(tab)
+    }
+    window.addEventListener(SETTINGS_NAVIGATION_EVENT, listener)
+    return () => window.removeEventListener(SETTINGS_NAVIGATION_EVENT, listener)
+    // Re-subscribe when the mode changes so menu navigation targets the
+    // currently visible mode's independent management memory.
+  }, [mode])
 
   function selectMode(next: VaultMode, initiatedByKeyboard = false) {
     if (next === mode) return true
@@ -1267,7 +1293,6 @@ function UnlockedWorkspace({
             id="vault-workspace-panel"
             className="flex min-h-0 flex-1 flex-col"
           >
-            <UpdatesProvider>
             <AppErrorBoundary label="The workspace failed to load.">
             <Suspense fallback={<WorkspaceFallback />}>
               <ModeSwitchPanel
@@ -1309,6 +1334,7 @@ function UnlockedWorkspace({
                     service={storageService}
                     onProfileChanged={onLocked}
                     onVaultChanged={onVaultSwitch}
+                    settingsTabRequest={settingsTabRequest}
                   />
                 ) : mode === "credentials" ? (
                   credentialSection === "dashboard" ? (
@@ -1408,7 +1434,6 @@ function UnlockedWorkspace({
               </ModeSwitchPanel>
             </Suspense>
             </AppErrorBoundary>
-            </UpdatesProvider>
           </div>
         </div>
           </div>
@@ -1511,7 +1536,9 @@ function App() {
     <div className="flex h-svh flex-col overflow-hidden bg-background">
       <AppTitleBar />
       <div className="flex min-h-0 flex-1 flex-col">
-        <AppContent />
+        <UpdatesProvider>
+          <AppContent />
+        </UpdatesProvider>
       </div>
       {/* One toast viewport for the whole application. Toasts are the only
           success channel: screens ask through `toast(...)` after the engine

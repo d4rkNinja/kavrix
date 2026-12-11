@@ -9,6 +9,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogScroll,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -247,6 +248,7 @@ export function ImportEnvironmentDialog({
     selected.has(variable.name),
   )
   const rejectWouldAbort = strategy === "reject" && selectedConflicts > 0
+  const emptyCount = (preview?.variables ?? []).filter((variable) => variable.empty).length
 
   function toggleRow(name: string, checked: boolean) {
     setSelected((current) => {
@@ -271,7 +273,7 @@ export function ImportEnvironmentDialog({
         if (!next) requestClose()
       }}
     >
-      <DialogContent size="2xl" className="dialog-frame">
+      <DialogContent size="2xl" framed>
         <DialogHeader>
           <DialogTitle>Import .env into {environment}</DialogTitle>
           <DialogDescription>
@@ -280,7 +282,7 @@ export function ImportEnvironmentDialog({
             or deleted. Choose which rows to import in Review.
           </DialogDescription>
         </DialogHeader>
-        <div className="dialog-scroll">
+        <DialogScroll >
         <div className="grid gap-4">
         <ol className="flex items-center gap-2 text-xs" aria-label="Import steps">
           {STEPS.map((label, index) => (
@@ -387,6 +389,7 @@ export function ImportEnvironmentDialog({
               <Badge variant={preview.conflictCount > 0 ? "destructive" : "outline"}>
                 {preview.conflictCount} conflicts
               </Badge>
+              {emptyCount > 0 ? <Badge variant="outline">{emptyCount} empty</Badge> : null}
               <span className="self-center text-muted-foreground">
                 {selected.size} of {preview.variables.length} selected
                 {selectedConflicts > 0
@@ -503,11 +506,15 @@ export function ImportEnvironmentDialog({
                         </TableCell>
                         <TableCell className="font-mono">{variable.name}</TableCell>
                         <TableCell>
-                          <span className="inline-flex items-center gap-1 text-muted-foreground">
-                            <Lock className="size-3" aria-hidden="true" />
-                            ••••••••
-                            <span className="sr-only">value hidden</span>
-                          </span>
+                          {variable.empty ? (
+                            <span className="text-muted-foreground">Empty value</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-muted-foreground">
+                              <Lock className="size-3" aria-hidden="true" />
+                              ••••••••
+                              <span className="sr-only">value hidden</span>
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell>{variable.conflict ? "Already exists" : "New"}</TableCell>
                         <TableCell>
@@ -551,7 +558,7 @@ export function ImportEnvironmentDialog({
           </div>
         ) : null}
         </div>
-        </div>
+        </DialogScroll>
 
         <DialogFooter>
           {step === 0 ? (

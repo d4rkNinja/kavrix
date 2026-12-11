@@ -33,6 +33,8 @@ export {
   type IconCategory,
 } from "./icon-catalog"
 export { EntityIcon } from "./EntityIcon"
+export { EntityAppearancePreview } from "./EntityAppearancePreview"
 export { ColorPicker } from "./ColorPicker"
 export { IconPicker } from "./IconPicker"
+export { IconColorPicker } from "./IconColorPicker"
 export { EntityAppearanceEditor } from "./EntityAppearanceEditor"

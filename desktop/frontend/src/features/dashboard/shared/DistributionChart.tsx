@@ -205,11 +205,17 @@ export function GroupedDistributionChart({
   series,
   ariaLabel,
   maxRows = 12,
+  stacked = false,
+  onSelectCategory,
 }: {
   categories: Array<{ id: string; label: string }>
   series: GroupedDistributionSeries[]
   ariaLabel: string
   maxRows?: number
+  /** Stack series into one composition bar instead of grouped bars. */
+  stacked?: boolean
+  /** Called with the stable category id when a bar segment is selected. */
+  onSelectCategory?: (id: string) => void
 }) {
   const config = useMemo(
     () =>
@@ -262,8 +268,11 @@ export function GroupedDistributionChart({
                 key={entry.id}
                 dataKey={key}
                 fill={`var(--color-${key})`}
-                radius={index === series.length - 1 ? [0, 3, 3, 0] : [0, 0, 0, 0]}
+                radius={!stacked || index === series.length - 1 ? [0, 3, 3, 0] : [0, 0, 0, 0]}
+                stackId={stacked ? "stack" : undefined}
                 isAnimationActive={false}
+                onClick={onSelectCategory ? (entry: { id?: string }) => entry.id && onSelectCategory(entry.id) : undefined}
+                className={onSelectCategory ? "cursor-pointer" : undefined}
               />
             )
           })}

@@ -74,7 +74,7 @@ export function CredentialToolbar({
   return (
     <Toolbar>
       <h2 className="mr-1 truncate text-sm font-semibold">{title}</h2>
-      <div className="relative min-w-48 flex-1 sm:max-w-64">
+      <div className="relative min-w-0 flex-1 basis-48 sm:max-w-64">
         <Search
           className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
           aria-hidden="true"

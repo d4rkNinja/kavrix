@@ -814,6 +814,7 @@ export function RunEnvironmentSheet({
           <AgentInstructionsDialog
             open={agentOpen}
             onOpenChange={setAgentOpen}
+            onRegenerate={() => void service.listRunConfigurations?.(project).then(setConfigurations).catch(() => undefined)}
             input={{
               projectName: project,
               environmentName: agentEnvironment.name,

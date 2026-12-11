@@ -93,21 +93,25 @@ def validate_manifest(errors: list[str]) -> None:
     if not isinstance(package, dict) or package.get("name") != "kavrix":
         errors.append("Cargo.toml must define exactly one package named 'kavrix'")
     bins = data.get("bin", [])
-    # The single console executable is `kavrix` at src/main.rs. One narrow
-    # exemption exists: `kavrix-desktop` at src/desktop-main.rs, a
-    # GUI-subsystem launcher over the same lib (it embeds no business logic;
-    # it calls the shared composition root so the window opens without a
-    # console host). No other [[bin]] targets are permitted.
-    allowed_bins = {"kavrix": "src/main.rs", "kavrix-desktop": "src/desktop-main.rs"}
-    if not isinstance(bins, list) or len(bins) != len(allowed_bins):
-        errors.append("Cargo.toml must define exactly the approved [[bin]] targets")
+    # ADR 0010 approves exactly two effective executable targets over the same
+    # engine. `kavrix` is Cargo's automatic package binary at src/main.rs; it is
+    # intentionally not repeated in [[bin]] because Tauri treats an explicit
+    # package-named bin as a desktop artifact candidate even when default-run
+    # selects the windowed executable. The only explicit target is the narrow
+    # GUI-subsystem launcher at src/desktop-main.rs. No other executables are
+    # permitted.
+    if package.get("default-run") != "kavrix-desktop":
+        errors.append("Cargo.toml must set default-run to 'kavrix-desktop' for Tauri binary selection")
+    if not (ROOT / "src/main.rs").is_file():
+        errors.append("the automatic console executable source src/main.rs is missing")
+    allowed_explicit_bins = {"kavrix-desktop": "src/desktop-main.rs"}
+    if not isinstance(bins, list) or len(bins) != len(allowed_explicit_bins):
+        errors.append("Cargo.toml must define exactly the approved explicit [[bin]] target")
     else:
         for binary in bins:
             name = binary.get("name")
-            if name not in allowed_bins or binary.get("path") != allowed_bins[name]:
+            if name not in allowed_explicit_bins or binary.get("path") != allowed_explicit_bins[name]:
                 errors.append(f"unapproved executable target: {name!r} at {binary.get('path')!r}")
-        if "kavrix" not in {binary.get("name") for binary in bins}:
-            errors.append("the primary executable must be 'kavrix' at src/main.rs")
 
     if (ROOT / "crates").exists():
         errors.append("crates/ must not exist in the single-package modular monolith")

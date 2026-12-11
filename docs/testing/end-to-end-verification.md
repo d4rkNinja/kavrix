@@ -84,3 +84,119 @@ module is reachable solely through `preview.html`.
 CLI-internal lifecycle (init→credential→project→env→reference→execute→usage)
 is **Implemented and verified** on Windows per the live run above, and on
 Unix by the `#[cfg(unix)]` black-box scenarios (not executed on this host).
+
+## 2026-12-10 Projects sidebar/dashboard follow-up evidence
+
+Freshly executed on the same Windows host after the Projects dashboard/sidebar
+changes:
+
+- `npm --prefix desktop/frontend run typecheck` — clean.
+- `npm --prefix desktop/frontend run lint` — exit 0; warnings remain dominated
+  by pre-existing shadcn restyle advisories in `UsageScreen.tsx` and sidebar
+  primitive composition sites. No lint errors.
+- Full frontend Vitest suite — 539 passed, 0 failed across 60 files.
+- `npm --prefix desktop/frontend run build` — production build succeeded.
+- `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, and
+  `cargo clippy --locked --all-targets -- -D warnings` — clean.
+- `cargo test --locked` — 437 lib tests passed plus 17 CLI black-box and
+  2 organization parity tests; 1 MongoDB live test remains ignored pending
+  a real server.
+- `cargo build --locked --release` — succeeded.
+- Python documentation/module/anti-slop gates — blocked on this host because
+  both the `python3` launcher and the configured Python 3.13 executable are
+  unavailable; this is recorded as an environment failure, not a pass.
+- `cargo audit` and `cargo deny` — blocked because neither cargo subcommand
+  is installed; recorded as an environment failure, not a pass.
+- Browser dev-preview inspection of the Projects mode — sidebar hierarchy,
+  expanded environments, collapsed rail, dashboard sections, filters, and
+  management footer rendered without overlap in the inspected dark layout.
+
+The added sidebar behavior covered by component tests includes lazy expansion,
+search reveal/clear, external selection synchronization, context-menu action
+emission, keyboard traversal, and vault-scoped expansion persistence. Live native Tauri-window visual inspection (as opposed to the dev-preview browser inspection above), live cross-interface navigation, and native mouse back/forward verification remain unverified for the same environment
+reasons recorded above; the back/forward implementation is shell-state logic
+and is not claimed as platform-verified.
+
+## 2026-12-10 input-selection system audit evidence
+
+Fresh evidence for the shared picker/input-selection work:
+
+- `npm --prefix desktop/frontend run typecheck` — clean.
+- `npm --prefix desktop/frontend run lint` — exit 0 with no lint errors;
+  pre-existing warning volume remains.
+- Targeted picker/dialog tests — 36 passed across `pickers.test.tsx`,
+  `ProjectDialog.test.tsx`, and `TagEditorDialog.test.tsx`; `PathInput` tests
+  passed separately.
+- `npm --prefix desktop/frontend run build` — production build succeeded.
+- `cargo check --locked --all-targets` and
+  `cargo clippy --locked --all-targets -- -D warnings` — clean.
+- `cargo test --locked` — 437 library tests, 17 CLI black-box tests, and 2
+  organization parity tests passed; 1 MongoDB live test remains ignored.
+- `cargo build --locked --release` — succeeded after the picker IPC change.
+- Full frontend Vitest suite — 543 passed, 0 failed across 61 files.
+- Mechanical production audit found no remaining `<Input>` usage whose
+  surrounding field is an entity color or icon identifier and no native
+  `date`/`datetime-local`/`time`/`color` input in production features outside
+  the shared pickers. The full audit inventory is recorded in
+  `docs/engineering/input-selection-audit.md`.
+
+The first full frontend Vitest run completed 541/543 tests with two onboarding
+flow tests timing out under the full parallel suite; rerunning that file alone
+passed all 20 tests, and the subsequent full suite passed all 543 tests across
+61 files. Native file/dialog behavior itself remains unverified because jsdom
+and the audit shell cannot drive the platform picker; Rust transport shape,
+component behavior, and production-build integration are verified instead.
+
+## 2026-12-11 final Windows dual-entry-point and updater evidence
+
+Fresh evidence for the unsigned test installer built after the final updater,
+About, opener-capability, installer-hook, and dependency fixes:
+
+- `cargo fmt --all -- --check`, `cargo check --locked --all-targets`, and
+  `cargo clippy --locked --all-targets -- -D warnings` passed.
+- `cargo test --locked` passed 444 library tests (1 ignored), 18 CLI
+  black-box tests, and 2 organization parity tests.
+- `npm --prefix desktop/frontend ci` passed with 0 reported vulnerabilities;
+  typecheck passed; the full frontend suite passed 64 files/561 tests; the
+  production build passed with the existing large-chunk warning; lint exited 0
+  with non-failing warnings.
+- `cargo audit --file Cargo.lock` exited 0 after the `serde`/`serde_json`
+  security update; allowed transitive warnings remain documented in the
+  validation register. `cargo deny --locked check all` exited 0 for
+  advisories, bans, licenses, and sources.
+- Module-boundary, documentation-consistency, anti-slop, release-workflow YAML,
+  and production-bundle mock-marker checks passed.
+- The final unsigned NSIS artifact is recorded with hashes in
+  `docs/engineering/validation-evidence.md`. It installs both synchronized
+  binaries, creates shortcuts to `kavrix-desktop.exe` without arguments,
+  refuses installation while the installed CLI is running without killing it,
+  retries successfully after the CLI closes, preserves encrypted onboarding
+  artifacts byte-for-byte across a same-version reinstall, and removes the
+  payload, shortcuts, and registry entry on silent uninstall.
+- The installed console `kavrix.exe` completed isolated non-interactive CLI
+  onboarding and authenticated verification with zero stderr bytes. Help and
+  frame documentation for non-GUI onboarding were verified on the installed
+  artifact.
+- The installed windowed `kavrix-desktop.exe` was exercised through Windows UI
+  Automation against the real production WebView2 window using isolated
+  repository-local home/config/data directories. The unlock screen accepted
+  the synthetic passphrase, the workspace opened, Application menu → About
+  rendered version/update/maintainer/license information, Copy System
+  Information produced sanitized clipboard content, and Application menu →
+  Updates rendered the preferences plus the honest unsigned-updater message.
+  stdout/stderr remained empty.
+- CDP was not used in the final production smoke. Release builds disable
+  WebView2 devtools, so a remote-debugging endpoint is correctly absent from
+  the production artifact. Direct renderer-to-plugin opener denial for a
+  disallowed URL therefore remains static ACL/source plus raw IPC probe
+  evidence rather than production-window runtime evidence in this snapshot.
+- A plaintext canary scan after both CLI onboarding and the desktop UIA
+  workflow found neither synthetic passphrase in generated files under the
+  isolated run root, including WebView2 profile data.
+
+Remaining limits are unchanged and important: this artifact is unsigned,
+updater signing is intentionally unconfigured locally, no signed end-to-end
+update or tag-run release workflow was executed, no Linux/macOS runtime
+evidence exists for this build, no interactive Windows PTY onboarding evidence
+exists, no live MongoDB test was rerun, external browser completion was not
+tested, and complete production-webview business workflows remain untested.

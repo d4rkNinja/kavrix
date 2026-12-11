@@ -34,6 +34,9 @@ import type {
   ProjectConfigSummary,
   ProjectFinding,
   ProjectUsageRow,
+  EnvironmentConfigRow,
+  ExecutableUsageRow,
+  ProjectHeatmaps,
   ProjectsDashboard,
   ProjectsOverview,
   RetentionSummary,
@@ -414,6 +417,7 @@ function projectsOverview(value: unknown, operation: string): ProjectsOverview {
     linkedCredentials: count(v.linkedCredentials, operation),
     recordedAgentIdentities: count(v.recordedAgentIdentities, operation),
     unattributedExecutions: count(v.unattributedExecutions, operation),
+    successRate: v.successRate == null ? null : fraction(v.successRate, operation),
   }
 }
 
@@ -449,8 +453,10 @@ function projectConfigSummary(value: unknown, operation: string): ProjectConfigS
     icon: optText(v.icon, operation, 256),
     environments: count(v.environments, operation),
     configuredVariables: count(v.configuredVariables, operation),
+    directValues: count(v.directValues, operation),
     credentialReferences: count(v.credentialReferences, operation),
     unresolvedReferences: count(v.unresolvedReferences, operation),
+    resolvedReferences: count(v.resolvedReferences, operation),
     linkedCredentials: count(v.linkedCredentials, operation),
     recordedExecutions: count(v.recordedExecutions, operation),
     lastRecordedAt: optTimestamp(v.lastRecordedAt, operation),
@@ -511,6 +517,9 @@ function environmentUsageRow(value: unknown, operation: string): EnvironmentUsag
     environmentId: text(v.environmentId, operation, 256),
     environmentName: text(v.environmentName, operation, 256),
     executions: count(v.executions, operation),
+    successful: count(v.successful, operation),
+    failed: count(v.failed, operation),
+    denied: count(v.denied, operation),
     configuredVariables: count(v.configuredVariables, operation),
     credentialReferences: count(v.credentialReferences, operation),
     missing: bool(v.missing, operation),
@@ -524,8 +533,10 @@ function agentUsageRow(value: unknown, operation: string): AgentUsageRow {
     label: text(v.label, operation, 256),
     source: text(v.source, operation, 32),
     executions: count(v.executions, operation),
+    successful: count(v.successful, operation),
     deliveries: count(v.deliveries, operation),
     denied: count(v.denied, operation),
+    references: count(v.references, operation),
     lastRecordedAt: optTimestamp(v.lastRecordedAt, operation),
   }
 }
@@ -599,7 +610,9 @@ function projectFinding(value: unknown, operation: string): ProjectFinding {
     projectId: text(v.projectId, operation, 256),
     projectName: text(v.projectName, operation, 256),
     kind: text(v.kind, operation, 64),
+    severity: text(v.severity, operation, 16),
     detail: text(v.detail, operation, 1_024),
+    action: text(v.action, operation, 1_024),
   }
 }
 
@@ -611,6 +624,8 @@ function executionRow(value: unknown, operation: string): ExecutionRow {
     projectName: text(v.projectName, operation, 256),
     status: text(v.status, operation, 64),
     requestedAt: timestamp(v.requestedAt, operation),
+    startedAt: optTimestamp(v.startedAt, operation),
+    completedAt: optTimestamp(v.completedAt, operation),
     durationMs: optCount(v.durationMs, operation),
     agentId: optText(v.agentId, operation, 256),
     environmentNames: textArray(v.environmentNames, operation, 8),
@@ -625,6 +640,44 @@ function outcomeCount(value: unknown, operation: string): OutcomeCount {
     label: text(v.label, operation, 64),
     count: count(v.count, operation),
     active: bool(v.active, operation),
+  }
+}
+
+
+function environmentConfigRow(value: unknown, operation: string): EnvironmentConfigRow {
+  const v = rec(value, operation)
+  return {
+    id: text(v.id, operation, 1_024),
+    projectId: text(v.projectId, operation, 256),
+    projectName: text(v.projectName, operation, 256),
+    environmentId: text(v.environmentId, operation, 256),
+    environmentName: text(v.environmentName, operation, 256),
+    configuredVariables: count(v.configuredVariables, operation),
+    directValues: count(v.directValues, operation),
+    credentialReferences: count(v.credentialReferences, operation),
+    unresolvedReferences: count(v.unresolvedReferences, operation),
+    resolvedReferences: count(v.resolvedReferences, operation),
+  }
+}
+
+function executableUsageRow(value: unknown, operation: string): ExecutableUsageRow {
+  const v = rec(value, operation)
+  return {
+    executable: text(v.executable, operation, 4096),
+    executions: count(v.executions, operation),
+    successful: count(v.successful, operation),
+    denied: count(v.denied, operation),
+    references: count(v.references, operation),
+    lastRecordedAt: optTimestamp(v.lastRecordedAt, operation),
+  }
+}
+
+function projectHeatmaps(value: unknown, operation: string): ProjectHeatmaps {
+  const v = rec(value, operation)
+  return {
+    executions: heatmap(v.executions, operation),
+    injections: heatmap(v.injections, operation),
+    denials: heatmap(v.denials, operation),
   }
 }
 
@@ -661,6 +714,12 @@ export function parseProjectsDashboard(value: unknown): ProjectsDashboard {
     policyDenials: array(v.policyDenials, operation, 64).map((entry) =>
       policyDenialGroup(entry, operation),
     ),
+    environmentInventory: array(v.environmentInventory, operation, 10_000).map((entry) =>
+      environmentConfigRow(entry, operation),
+    ),
+    executables: array(v.executables, operation, 24).map((entry) => executableUsageRow(entry, operation)),
+    heatmaps: projectHeatmaps(v.heatmaps, operation),
+    findingDistribution: categories(v.findingDistribution, operation, 64),
   }
 }
 
@@ -673,6 +732,7 @@ function requestArgs(request: DashboardRequest): Rec {
   if (request.projectId) args.projectId = request.projectId
   if (request.environmentId) args.environmentId = request.environmentId
   if (request.agentId) args.agentId = request.agentId
+  if (request.outcome) args.outcome = request.outcome
   if (request.forecastMetric) args.forecastMetric = request.forecastMetric
   if (request.forecastThreshold !== undefined) args.forecastThreshold = request.forecastThreshold
   return args

@@ -22,7 +22,7 @@ export function CredentialActivityTable({ rows }: { rows: CredentialActivityRow[
     return <EmptyAnalytics title="No recent activity" description="No credential activity was recorded in this period." />
   }
   return (
-    <Table>
+    <Table wide>
       <TableHeader>
         <TableRow>
           <TableHead>Time</TableHead>
@@ -67,7 +67,7 @@ export function ExecutionTable({
     return <EmptyAnalytics title="No executions" description="No managed execution was recorded in this period." />
   }
   return (
-    <Table>
+    <Table wide>
       <TableHeader>
         <TableRow>
           <TableHead>Requested</TableHead>

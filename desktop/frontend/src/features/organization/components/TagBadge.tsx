@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import type { TagDetails } from "../contracts"
+import { safeCssColor } from "@/components/pickers"
 import { tagBadgeForeground } from "../tag-color"
 
 /** Managed-tag badge whose entire surface uses the authoritative tag color. */
@@ -17,15 +18,16 @@ export function TagBadge({
   className?: string
   children?: ReactNode
 }) {
+  const surfaceColor = safeCssColor(tag.color)
   return (
     <Badge
-      variant={tag.color ? "tag" : selected ? "default" : "outline"}
+      variant={surfaceColor ? "tag" : selected ? "default" : "outline"}
       className={cn(selected ? "ring-2 ring-ring" : null, className)}
       style={
-        tag.color
+        surfaceColor
           ? ({
-              "--tag-badge-bg": tag.color,
-              "--tag-badge-fg": tagBadgeForeground(tag.color),
+              "--tag-badge-bg": surfaceColor,
+              "--tag-badge-fg": tagBadgeForeground(surfaceColor),
             } as CSSProperties)
           : undefined
       }

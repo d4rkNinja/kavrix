@@ -37,6 +37,7 @@ pub struct DesktopProjectState {
 
 impl DesktopProjectState {
     #[must_use]
+    #[allow(clippy::too_many_arguments)] // Composition wiring passes each service explicitly once.
     pub(crate) fn new(
         credential: Arc<CredentialService>,
         projects: Arc<ProjectService>,
@@ -1238,9 +1239,14 @@ pub(crate) async fn execution_run(
 ) -> Result<Value, IpcError> {
     let managed = execution_request(&state, request, true)?;
     let service = state.execution.clone();
-    let activity = state.activity.clone();
+    let active_execution = state.activity.track().map_err(|_| {
+        super::tauri::ipc_error_named(
+            "conflict",
+            "an update installation is in progress; the execution was not started",
+        )
+    })?;
     tauri::async_runtime::spawn_blocking(move || {
-        let _active_execution = activity.track();
+        let _active_execution = active_execution;
         let result=service.run_managed(managed).map_err(credential_error)?;
         Ok(json!({"executionId":result.execution_id,"status":result.status,"exitCode":result.exit_code,"stdout":result.stdout.as_ref().map(|v|crate::shared::text::sanitize_control_text(&String::from_utf8_lossy(v.as_slice()))),"stderr":result.stderr.as_ref().map(|v|crate::shared::text::sanitize_control_text(&String::from_utf8_lossy(v.as_slice()))),"timedOut":result.timed_out,"outputLimit":result.output_limit,"durationMs":result.duration_ms}))
     }).await.map_err(|_|internal("execution task failed"))?

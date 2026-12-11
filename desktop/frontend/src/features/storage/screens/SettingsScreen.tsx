@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   Database,
   Download,
@@ -39,6 +39,10 @@ type Props = {
   service: StorageService
   onProfileChanged: () => void
   onVaultChanged: (vaultId?: string) => void
+  settingsTabRequest?: {
+    tab: "database" | "updates" | "about"
+    nonce: number
+  } | null
 }
 
 type SettingsTab = "database" | "profiles" | "vaults" | "appearance" | "updates" | "about"
@@ -62,9 +66,13 @@ const SETTINGS_SECTIONS: Array<{
  * storage/profile/vault management comes from the Rust storage services and
  * appearance is local preference state that never touches vault data.
  */
-export function SettingsScreen({ service, onProfileChanged, onVaultChanged }: Props) {
+export function SettingsScreen({ service, onProfileChanged, onVaultChanged, settingsTabRequest }: Props) {
   const data = useSettingsData(service)
   const [tab, setTab] = useState<SettingsTab>("database")
+
+  useEffect(() => {
+    if (settingsTabRequest) setTab(settingsTabRequest.tab)
+  }, [settingsTabRequest])
   const [createVaultOpen, setCreateVaultOpen] = useState(false)
   const [renameTarget, setRenameTarget] = useState<VaultMetadata | null>(null)
   const [switchProfileTarget, setSwitchProfileTarget] = useState<ProfileSummary | null>(null)

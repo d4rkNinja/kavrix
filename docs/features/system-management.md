@@ -36,6 +36,54 @@ Implemented in `desktop/frontend/src/features/appearance/`:
 Deferred: TUI preference parity, user-defined themes, and OS high-contrast
 mode beyond the existing system theme and reduced-motion signals.
 
+## Desktop application updates and About (KAV-SYS-005/006)
+
+Implemented for the Tauri desktop shell:
+
+- the official `tauri-plugin-updater` performs semantic-version comparison,
+  signed artifact verification, platform artifact selection, download, and
+  install handoff; Kavrix does not implement package cryptography itself;
+- typed IPC exposes status, manual check, download, install, and restart
+  operations. Duplicate concurrent operations, duplicate downloads of the
+  same checked artifact, missing checks, and stale artifact mismatches fail
+  with typed errors. Downgrades are disabled and HTTPS endpoints are required;
+- desktop-launched managed executions are tracked in process. Update install
+  is refused while one is active, and after a successful non-Windows install
+  new executions remain blocked until the required restart. Windows uses the
+  official passive-NSIS handoff, which closes the process and reopens the
+  installed application rather than resolving a post-install IPC promise;
+- update preferences are local non-secret interface state: automatic checks
+  default on, automatic download defaults off, and post-update release notes
+  default on. Automatic startup/periodic checks run in the background without
+  blocking onboarding, unlock, or workspace initialization. The interface
+  exposes last-check state and a manual check;
+- the update dialog shows current/available versions, release date/size when
+  present, release notes, real download/verification progress, typed failure
+  state, active-execution blocking, changelog link, and platform-appropriate
+  install/restart actions. The one-time What's New dialog is keyed by the
+  acknowledged installed version;
+- Settings → About shows the Kavrix mark, product description, version,
+  release channel, build profile, platform, update state, verified public
+  maintainer information, MIT/license acknowledgement, resource links, and a
+  sanitized Copy System Information action. The copy contains no credentials,
+  environment values, vault paths, or user-local filesystem paths;
+- external links use the official opener plugin with an exact-URL production
+  scope rather than shell execution or unrestricted navigation;
+- the release workflow is tag-driven and validates that the tag, Cargo
+  package, Tauri metadata, and frontend package versions match before building
+  signed Linux, macOS, and Windows updater artifacts in GitHub Actions. It
+  requires a matching `CHANGELOG.md` section and publishes those notes to the
+  GitHub release/updater manifest. Signing keys remain only in CI secrets.
+
+Verification boundary: updater state/concurrency unit tests, frontend tests,
+workflow syntax validation, unsigned Windows packaging, production-webview
+About/open-link smoke evidence, and installer lifecycle evidence exist for the
+current Windows host. A real signed end-to-end update between two published
+releases, invalid-signature/interrupted-download matrix validation, macOS and
+Linux runtime packaging, migration failure recovery, and an actual tag run of
+the release workflow remain unverified. Local unsigned builds intentionally
+report that signed updater support is not configured.
+
 ## Proposed improvements
 
 - Native distribution/update design replacing npm assumptions.

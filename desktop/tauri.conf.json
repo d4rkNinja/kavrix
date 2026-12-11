@@ -3,7 +3,6 @@
   "productName": "Kavrix",
   "version": "0.1.0",
   "identifier": "app.kavrix.desktop",
-  "mainBinaryName": "kavrix",
   "build": {
     "frontendDist": "frontend/dist",
     "devUrl": "http://localhost:1420",

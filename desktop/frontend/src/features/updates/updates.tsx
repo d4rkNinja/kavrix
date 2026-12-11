@@ -12,6 +12,7 @@ import { invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { ArrowUpRight, CheckCircle2, Copy, Download, RefreshCw, RotateCw, ShieldCheck } from "lucide-react"
 
+import { KavrixMark } from "@/components/kavrix-mark"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -51,6 +52,7 @@ export type UpdaterStatus = {
   downloadedBytes: number
   totalBytes: number | null
   activeExecutions: number
+  installerRestartBehavior: "automatic" | "manual"
   restartRequired: boolean
 }
 
@@ -68,7 +70,6 @@ export type UpdatePreferences = {
   showReleaseNotes: boolean
   dismissedVersion: string | null
   acknowledgedWhatsNewVersion: string | null
-  installedVersionSeen: string | null
   pendingWhatsNew: { version: string; notes: string | null; date: string | null } | null
 }
 
@@ -79,7 +80,6 @@ const DEFAULT_PREFERENCES: UpdatePreferences = {
   showReleaseNotes: true,
   dismissedVersion: null,
   acknowledgedWhatsNewVersion: null,
-  installedVersionSeen: null,
   pendingWhatsNew: null,
 }
 
@@ -94,7 +94,6 @@ export function loadUpdatePreferences(): UpdatePreferences {
       showReleaseNotes: typeof parsed.showReleaseNotes === "boolean" ? parsed.showReleaseNotes : true,
       dismissedVersion: typeof parsed.dismissedVersion === "string" ? parsed.dismissedVersion : null,
       acknowledgedWhatsNewVersion: typeof parsed.acknowledgedWhatsNewVersion === "string" ? parsed.acknowledgedWhatsNewVersion : null,
-      installedVersionSeen: typeof parsed.installedVersionSeen === "string" ? parsed.installedVersionSeen : null,
       pendingWhatsNew:
         parsed.pendingWhatsNew && typeof parsed.pendingWhatsNew.version === "string"
           ? {
@@ -140,8 +139,8 @@ function formatBytes(value: number | null | undefined): string {
   return `${size >= 10 ? size.toFixed(0) : size.toFixed(1)} ${unit}`
 }
 
-function formatDate(value: string | null): string {
-  if (!value) return "Not checked yet"
+function formatDate(value: string | null, emptyLabel = "Not checked yet"): string {
+  if (!value) return emptyLabel
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
@@ -267,24 +266,23 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       ) {
         setWhatsNewOpen(true)
       }
-      if (preferences.installedVersionSeen !== next.currentVersion) {
-        updatePreferences({ installedVersionSeen: next.currentVersion })
-      }
     }).catch((statusError) => setError(errorMessage(statusError)))
-    // Startup and periodic checks intentionally run after unlock because this
-    // provider is only mounted inside the authenticated workspace.
-    if (preferences.automaticallyCheck) {
-      const startup = window.setTimeout(() => void check(false), 2500)
-      const interval = window.setInterval(() => void check(false), 6 * 60 * 60 * 1000)
-      return () => {
-        window.clearTimeout(startup)
-        window.clearInterval(interval)
-      }
-    }
-    return undefined
-    // The initial check must not re-arm every time preferences are edited.
+    // Initial status and What’s New reconciliation run once at application start.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    // Startup and periodic checks run in the background without blocking
+    // onboarding, unlock, or workspace initialization. Changing the persisted
+    // preference immediately starts or stops future checks.
+    if (!preferences.automaticallyCheck) return undefined
+    const startup = window.setTimeout(() => void check(false), 2500)
+    const interval = window.setInterval(() => void check(false), 6 * 60 * 60 * 1000)
+    return () => {
+      window.clearTimeout(startup)
+      window.clearInterval(interval)
+    }
+  }, [check, preferences.automaticallyCheck])
 
   useEffect(() => {
     if (!isTauri()) return undefined
@@ -316,6 +314,8 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   const downloadedBytes = progress?.downloadedBytes ?? status?.downloadedBytes ?? 0
   const percent = totalBytes ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : null
   const busy = status?.phase === "checking" || status?.phase === "downloading" || status?.phase === "installing"
+  const automaticInstallerRestart = status?.installerRestartBehavior === "automatic"
+  const manualRestartRequired = status?.restartRequired === true && !automaticInstallerRestart
 
   return (
     <UpdatesContext.Provider value={value}>
@@ -323,7 +323,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       <Dialog open={updateOpen} onOpenChange={setUpdateOpen}>
         <DialogContent size="lg" framed>
           <DialogHeader>
-            <DialogTitle>{status?.restartRequired ? "Restart Kavrix" : "Update available"}</DialogTitle>
+            <DialogTitle>{manualRestartRequired ? "Restart Kavrix" : "Update available"}</DialogTitle>
             <DialogDescription>
               Signed updates are verified by Kavrix before installation.
             </DialogDescription>
@@ -333,9 +333,14 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div><div className="text-muted-foreground">Current</div><div className="font-medium">{status?.currentVersion}</div></div>
                 <div><div className="text-muted-foreground">Available</div><div className="font-medium">{update.version}</div></div>
-                <div><div className="text-muted-foreground">Release date</div><div>{formatDate(update.date)}</div></div>
+                <div><div className="text-muted-foreground">Release date</div><div>{formatDate(update.date, "Unavailable")}</div></div>
                 <div><div className="text-muted-foreground">Download size</div><div>{formatBytes(update.downloadSize ?? totalBytes)}</div></div>
               </div>
+              {automaticInstallerRestart && !status?.restartRequired ? (
+                <div className="rounded-md bg-muted p-3 text-sm">
+                  Kavrix will close when installation starts and reopen automatically when the verified installer finishes.
+                </div>
+              ) : null}
               {busy || status?.downloaded ? (
                 <div className="space-y-2">
                   <Progress value={percent ?? 0}>
@@ -361,8 +366,8 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
             <Button type="button" variant="outline" render={<a href="https://github.com/d4rkNinja/kavrix/releases" target="_blank" rel="noreferrer" />}>
               Full changelog <ArrowUpRight aria-hidden="true" />
             </Button>
-            {status?.restartRequired ? (
-              <Button type="button" onClick={() => void restart()} disabled={(status.activeExecutions ?? 0) > 0}>
+            {manualRestartRequired ? (
+              <Button type="button" onClick={() => void restart()} disabled={(status?.activeExecutions ?? 0) > 0}>
                 <RotateCw aria-hidden="true" /> Restart Kavrix
               </Button>
             ) : (
@@ -463,7 +468,7 @@ export function AboutKavrixScreen() {
   return (
     <div className="space-y-6">
       <section className="flex items-start gap-4">
-        <div className="flex size-12 items-center justify-center rounded-xl bg-primary text-lg font-semibold text-primary-foreground">K</div>
+        <div className="flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground"><KavrixMark className="size-6" /></div>
         <div className="min-w-0 flex-1">
           <h3 className="text-base font-semibold">Kavrix</h3>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">A local-first secrets firewall and credential management system designed for developers, applications, and AI agents.</p>
@@ -475,7 +480,7 @@ export function AboutKavrixScreen() {
         <div><div className="text-muted-foreground">Release channel</div><div>{status?.releaseChannel ?? "unknown"}</div></div>
         <div><div className="text-muted-foreground">Update status</div><div>{status?.update ? `Version ${status.update.version} available` : status?.configured ? "No update available" : "Updater not configured"}</div></div>
         <div className="flex flex-wrap gap-2 @min-[44rem]:col-span-2">
-          <Button type="button" variant="outline" size="sm" disabled={!status?.configured || status.phase === "checking"} onClick={() => void check(true)}><RefreshCw aria-hidden="true" /> Check for updates</Button>
+          <Button type="button" variant="outline" size="sm" disabled={!status?.configured || status?.phase === "checking"} onClick={() => void check(true)}><RefreshCw aria-hidden="true" /> Check for updates</Button>
           {status?.update ? <Button type="button" size="sm" onClick={openUpdateDialog}><Download aria-hidden="true" /> View update</Button> : null}
           <Button type="button" variant="outline" size="sm" onClick={() => void copySystemInformation()}><Copy aria-hidden="true" /> {copied ? "Copied" : "Copy system information"}</Button>
         </div>
@@ -489,9 +494,14 @@ export function AboutKavrixScreen() {
       </section>
       <section className="space-y-2 text-sm">
         <h4 className="font-medium">Developer</h4>
-        <p className="text-muted-foreground">Developed and maintained by d4rkNinja and the Kavrix contributors. Personal biographical details are intentionally limited to verified public project identity.</p>
+        <p className="text-muted-foreground">
+          Developed and maintained by <a className="text-foreground underline underline-offset-2" href="https://github.com/d4rkNinja" target="_blank" rel="noreferrer">d4rkNinja</a> and the Kavrix contributors.
+        </p>
+        <p className="text-muted-foreground">
+          Public maintainer bio: building security-first AI dev tools.
+        </p>
         <h4 className="pt-2 font-medium">License and acknowledgements</h4>
-        <p className="text-muted-foreground">Kavrix uses Rust, Tauri, React, and third-party open-source components listed in the repository lockfiles and license notices. Review the repository for authoritative license and dependency information.</p>
+        <p className="text-muted-foreground">Kavrix is distributed under the MIT license. It is built with Rust, Tauri, React, Ratatui, Base UI, shadcn/ui, Lucide, and other open-source components. Complete dependency inventories are recorded in Cargo.lock and desktop/frontend/package-lock.json; review those lockfiles and the upstream projects for authoritative license texts.</p>
       </section>
     </div>
   )

@@ -8,7 +8,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 import {
   catalogEntry,
@@ -109,6 +108,8 @@ export function IconPicker({
     focusCell(target)
   }
 
+  const activeFlatIndex = flatEntries.findIndex((icon) => icon.id === value)
+
   function renderCell(icon: IconCatalogEntry, flatIndex: number) {
     const Glyph = icon.component
     const active = value === icon.id
@@ -126,6 +127,7 @@ export function IconPicker({
         ref={(element) => {
           gridRefs.current[flatIndex] = element
         }}
+        tabIndex={active || (activeFlatIndex < 0 && flatIndex === 0) ? 0 : -1}
         onClick={() => pick(icon.id)}
         onKeyDown={(event) => onCellKeyDown(event, flatIndex)}
         className={cn(
@@ -225,7 +227,7 @@ export function IconPicker({
                 No icons match “{query.trim()}”.
               </p>
             ) : (
-              <ScrollArea className="max-h-64 pr-1">
+              <div className="max-h-64 overflow-x-clip overflow-y-auto pr-1 [scrollbar-gutter:stable]">
                 <div className="grid gap-3">
                   {groups.map((group) => (
                     <div key={group.category} className="grid gap-1.5">
@@ -241,7 +243,7 @@ export function IconPicker({
                     </div>
                   ))}
                 </div>
-              </ScrollArea>
+              </div>
             )}
           </div>
         </div>

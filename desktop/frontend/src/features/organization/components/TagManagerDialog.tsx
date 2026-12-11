@@ -19,6 +19,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
+  DialogScroll,
   DialogTitle,
 } from "@/components/ui/dialog"
 import {
@@ -30,7 +31,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import type { OrganizationService, TagDetails } from "../contracts"
 import { TagBadge } from "./TagBadge"
 import { TagEditorDialog } from "./TagEditorDialog"
@@ -163,7 +163,7 @@ export function TagManagerDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
-        <DialogContent size="lg" className="dialog-frame">
+        <DialogContent size="lg" framed>
           <DialogHeader>
             <DialogTitle>Manage tags</DialogTitle>
             <DialogDescription>
@@ -195,9 +195,8 @@ export function TagManagerDialog({
               <Plus /> Create tag
             </Button>
           </div>
-          <div className="dialog-scroll">
-            <ScrollArea className="max-h-96">
-              <div className="grid gap-1 pr-2">
+          <DialogScroll>
+              <div className="grid gap-1">
                 {!loaded ? (
                   <p className="py-3 text-center text-sm text-muted-foreground" role="status">
                     Loading tags…
@@ -262,8 +261,7 @@ export function TagManagerDialog({
                   ))
                 )}
               </div>
-            </ScrollArea>
-          </div>
+          </DialogScroll>
         </DialogContent>
       </Dialog>
 

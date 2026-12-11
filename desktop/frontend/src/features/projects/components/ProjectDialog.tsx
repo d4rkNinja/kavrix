@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { EntityAppearanceEditor } from "@/components/pickers"
+import { IconColorPicker } from "@/components/pickers"
 import type { EnvironmentSummary, ProjectSummary, ProjectsService } from "../service"
 
 export type ProjectDialogRequest =
@@ -259,7 +259,7 @@ export function ProjectDialog({
                     onChange={(event) => setDescription(event.target.value)}
                   />
                 </div>
-                <EntityAppearanceEditor
+                <IconColorPicker
                   icon={icon}
                   color={color}
                   entityName={name}

@@ -12,10 +12,11 @@ import {
 } from "lucide-react"
 
 import { PageBody } from "@/components/layout/page"
-import { MetricSummary } from "@/components/layout/metric-summary"
+import { MetricSummary, type Metric } from "@/components/layout/metric-summary"
 import { formatTimestamp } from "@/lib/format"
 import { executionStatusVariant, recordedOutcomeVariant } from "@/lib/execution-status"
 import { sanitizeDisplayText } from "@/features/onboarding/contracts/validation"
+import { useVisibleRefresh } from "@/hooks/use-visible-refresh"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -94,7 +95,7 @@ type ExplorerView = "executions" | "running" | "events" | "credentials" | "agent
 type ExecSortKey = "requestedAt" | "projectName" | "executable" | "status" | "durationMs"
 type SortDir = "asc" | "desc"
 type ChartMetric = "executions" | "deliveries" | "activity" | "durationMs"
-type OptionalColumn = "started" | "runConfiguration" | "agent" | "source"
+type OptionalColumn = "started" | "runConfiguration" | "agent" | "source" | "injections"
 export type ActivityExportFormat = "csv" | "json" | "markdown"
 
 const CHART_METRICS: Array<{ id: ChartMetric; label: string }> = [
@@ -104,11 +105,13 @@ const CHART_METRICS: Array<{ id: ChartMetric; label: string }> = [
   { id: "durationMs", label: "Duration" },
 ]
 
+const ENGINE_EVENT_TYPES = ["execution-requested", "process-started", "process-exited"]
+
 const EXPLORER_VIEWS: Array<{ id: ExplorerView; label: string }> = [
   { id: "executions", label: "Executions" },
-  { id: "running", label: "Running processes" },
-  { id: "events", label: "Events" },
-  { id: "credentials", label: "Credential access" },
+  { id: "running", label: "Unfinished records" },
+  { id: "events", label: "All activity" },
+  { id: "credentials", label: "Secret injections" },
   { id: "agents", label: "Agents" },
   { id: "policy", label: "Policy" },
 ]
@@ -128,7 +131,7 @@ export function buildActivityExport(
 ): { fileName: string; mimeType: string; contents: string } {
   const date = meta.exportedAt.slice(0, 10)
   const coverageNote =
-    "Recorded managed executions only. Denied attempts stopped before a record was written, " +
+    "Recorded managed executions only. Denied attempts rejected before a durable execution context exists, " +
     "credential reveal/copy, and other unrecorded operations do not appear. Absence of a row " +
     "is not proof that nothing happened." +
     (meta.retentionNote ? ` ${meta.retentionNote}` : "")
@@ -146,6 +149,10 @@ export function buildActivityExport(
     exitCode: execution.exitCode ?? "",
     failureClassification: execution.failureClassification ?? "",
     runConfigurationId: execution.runConfigurationId ?? "",
+    runConfigurationName: execution.runConfigurationName ?? "",
+    authorizedVariables: execution.authorizedVariableCount ?? "",
+    deliveredVariables: execution.deliveredVariableCount ?? "",
+    credentialReferences: execution.credentialReferenceCount ?? "",
     conflictStrategy: execution.conflictStrategy ?? "",
     overriddenVariables: execution.overriddenVariableCount ?? "",
     agentId: execution.agentId ?? "",
@@ -239,8 +246,8 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
  * Every number comes from the Rust usage/analytics services over recorded
  * managed executions and their credential references. Kavrix records those
  * executions (with timeline events); it does not record credential reveal or
- * copy, and denials stopped before a record was written are not persisted —
- * so counts derived from records are lower bounds, unfinished records are
+ * copy, and denials rejected before a durable execution context exists are not persisted —
+ * so counts derived from records remain lower bounds, unfinished records are
  * never presented as live processes, and empty views state their coverage
  * gap instead of charting invented zeros.
  */
@@ -278,7 +285,7 @@ export function UsageScreen({
 }) {
   const range = useDashboardRange("7d")
   const request = range.request
-  const [refreshNonce, setRefreshNonce] = useState(0)
+  const [refreshNonce, requestRefresh] = useVisibleRefresh()
 
   const [stats, setStats] = useState<UsageStats | null>(null)
   const [statsError, setStatsError] = useState<string | null>(null)
@@ -291,8 +298,14 @@ export function UsageScreen({
   const [credentialFilter, setCredentialFilter] = useState(initialCredentialId ?? "")
   const [runConfigFilter, setRunConfigFilter] = useState("")
   const [agentFilter, setAgentFilter] = useState("")
+  const [executableFilter, setExecutableFilter] = useState("")
+  const [durationFilter, setDurationFilter] = useState("")
+  const [eventTypeFilter, setEventTypeFilter] = useState("")
+  const [runConfigurations, setRunConfigurations] = useState<Array<{ id: string; name: string }>>([])
+  const [metricsExpanded, setMetricsExpanded] = useState(false)
+  const [analyticsExpanded, setAnalyticsExpanded] = useState(true)
   const [visibleColumns, setVisibleColumns] = useState<ReadonlySet<OptionalColumn>>(
-    new Set(["started", "runConfiguration", "agent", "source"]),
+    new Set(["started", "runConfiguration", "agent", "source", "injections"]),
   )
   const [executions, setExecutions] = useState<UsageExecution[]>([])
   const [execLoading, setExecLoading] = useState(true)
@@ -324,13 +337,13 @@ export function UsageScreen({
     dashboardService && dashboardQuery
       ? () => dashboardService.projectsDashboard(dashboardQuery)
       : null,
-    [dashboardService, vaultId, request?.since, request?.until, request?.bucket, projectId, environmentId],
+    [dashboardService, vaultId, request?.since, request?.until, request?.bucket, projectId, environmentId, refreshNonce],
   )
   const credentialsResource = useAnalyticsResource(
     dashboardService && dashboardQuery
       ? () => dashboardService.credentialsDashboard(dashboardQuery)
       : null,
-    [dashboardService, vaultId, request?.since, request?.until, request?.bucket, projectId, environmentId],
+    [dashboardService, vaultId, request?.since, request?.until, request?.bucket, projectId, environmentId, refreshNonce],
   )
   const projectsDashboard = projectsResource.data
   const credentialsDashboard = credentialsResource.data
@@ -338,9 +351,9 @@ export function UsageScreen({
 
   function refreshAll() {
     range.refresh()
-    projectsResource.reload()
-    credentialsResource.reload()
-    setRefreshNonce((value) => value + 1)
+    // refreshNonce is a dependency of every evidence resource below; one
+    // increment performs a single bounded reload per resource.
+    requestRefresh()
   }
 
   // Lifetime statistics (status vocabulary + all-time totals for empty states).
@@ -435,6 +448,7 @@ export function UsageScreen({
           projectId: projectId || undefined,
           environmentId: environmentId || undefined,
           credentialId: credentialFilter || undefined,
+          eventType: eventTypeFilter || undefined,
           since: request?.since,
           until: request?.until,
           limit: EVENTS_PAGE_SIZE,
@@ -454,7 +468,7 @@ export function UsageScreen({
       }
     })()
     return () => { cancelled = true }
-  }, [service, view, projectId, environmentId, credentialFilter, request?.since, request?.until, refreshNonce])
+  }, [service, view, projectId, environmentId, credentialFilter, eventTypeFilter, request?.since, request?.until, refreshNonce])
 
   async function loadMoreEvents() {
     if (!eventsCursor || eventsLoadingMore) return
@@ -482,15 +496,44 @@ export function UsageScreen({
     }
   }
 
+  useEffect(() => {
+    if (!projectId) {
+      setRunConfigurations([])
+      return
+    }
+    const project = projects.find((item) => item.id === projectId)
+    if (!project) return
+    let cancelled = false
+    service
+      .listRunConfigurations?.(project.name)
+      .then((rows) => {
+        if (!cancelled) setRunConfigurations(rows.map((row) => ({ id: row.id, name: row.name })))
+      })
+      .catch(() => {
+        if (!cancelled) setRunConfigurations([])
+      })
+    return () => { cancelled = true }
+  }, [service, projectId, projects, refreshNonce])
+
   // Run-configuration and agent filters read the widened list fields the
   // engine now returns on usage_list rows (ids only; client-side filter
   // over the period-fetched set, exactly like status/search).
+  const runConfigurationLabel = useMemo(() => {
+    const current = new Map(runConfigurations.map((row) => [row.id, row.name]))
+    return (execution: UsageExecution) => {
+      if (!execution.runConfigurationId) return "Ad-hoc"
+      return execution.runConfigurationName ?? current.get(execution.runConfigurationId) ?? shortId(execution.runConfigurationId)
+    }
+  }, [runConfigurations])
   const runConfigurationOptions = useMemo(
     () =>
       [...new Set(executions.map((execution) => execution.runConfigurationId).filter(Boolean) as string[])]
         .sort()
-        .map((id) => ({ value: id, label: shortId(id) })),
-    [executions],
+        .map((id) => {
+          const row = executions.find((execution) => execution.runConfigurationId === id)
+          return { value: id, label: row ? runConfigurationLabel(row) : shortId(id) }
+        }),
+    [executions, runConfigurationLabel],
   )
   const agentOptions = useMemo(() => {
     const ids = new Set<string>()
@@ -501,19 +544,33 @@ export function UsageScreen({
       .map((id) => ({ value: id, label: projectsDashboard?.agents.find((a) => a.agentId === id)?.label ?? shortId(id) }))
   }, [executions, projectsDashboard])
 
+  const executableOptions = useMemo(
+    () => [...new Set(executions.map((execution) => execution.executable))].sort().map((value) => ({ value, label: value })),
+    [executions],
+  )
+
   const filteredExecutions = useMemo(() => {
     const needle = search.trim().toLowerCase()
     return executions.filter((execution) => {
       if (status && execution.status !== status) return false
       if (runConfigFilter && execution.runConfigurationId !== runConfigFilter) return false
       if (agentFilter && execution.agentId !== agentFilter) return false
+      if (executableFilter && execution.executable !== executableFilter) return false
+      if (durationFilter) {
+        const duration = execution.durationMs
+        if (duration === undefined) return false
+        if (durationFilter === "under-1s" && duration >= 1_000) return false
+        if (durationFilter === "1-10s" && (duration < 1_000 || duration >= 10_000)) return false
+        if (durationFilter === "10-60s" && (duration < 10_000 || duration >= 60_000)) return false
+        if (durationFilter === "over-60s" && duration < 60_000) return false
+      }
       if (!needle) return true
       return [execution.executable, execution.projectName, ...execution.environmentNames]
         .join(" ")
         .toLowerCase()
         .includes(needle)
     })
-  }, [executions, status, search, runConfigFilter, agentFilter])
+  }, [executions, status, search, runConfigFilter, agentFilter, executableFilter, durationFilter])
 
   const sortedExecutions = useMemo(() => {
     const direction = sortDir === "asc" ? 1 : -1
@@ -573,7 +630,7 @@ export function UsageScreen({
   )
 
   const explorerFiltersActive = Boolean(
-    status || search.trim() || credentialFilter || runConfigFilter || agentFilter,
+    status || search.trim() || credentialFilter || runConfigFilter || agentFilter || executableFilter || durationFilter || eventTypeFilter,
   )
   const globalFiltersActive = Boolean(projectId || environmentId)
   const anyFiltersActive = explorerFiltersActive || globalFiltersActive
@@ -584,6 +641,9 @@ export function UsageScreen({
     setCredentialFilter("")
     setRunConfigFilter("")
     setAgentFilter("")
+    setExecutableFilter("")
+    setDurationFilter("")
+    setEventTypeFilter("")
   }
   function clearAllFilters() {
     clearExplorerFilters()
@@ -776,7 +836,7 @@ export function UsageScreen({
           value={chartMetric}
           onValueChange={(value) => setChartMetric(value as ChartMetric)}
         >
-          <SelectTrigger size="sm" className="w-36" aria-label="Activity chart metric">
+          <SelectTrigger size="sm" className="w-36 max-w-full min-w-0" aria-label="Activity chart metric">
             <SelectValue>{chartMetricLabel}</SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -824,7 +884,7 @@ export function UsageScreen({
       footer={
         <p>
           Denied counts only executions recorded with a denied status; attempts stopped before a
-          record was written are not persisted, so denied is a lower bound and its absence is not
+          durable execution context exists are not persisted, so denied is a lower bound and its absence is not
           evidence that nothing was denied.
         </p>
       }
@@ -967,7 +1027,7 @@ export function UsageScreen({
             value={usageScope}
             onValueChange={(value) => setUsageScope(value as "projects" | "environments")}
           >
-            <SelectTrigger size="sm" className="w-40" aria-label="Activity grouping">
+            <SelectTrigger size="sm" className="w-40 max-w-full min-w-0" aria-label="Activity grouping">
               <SelectValue>{usageScope === "projects" ? "By project" : "By environment"}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -1128,7 +1188,7 @@ export function UsageScreen({
               />
             ) : null}
             {runConfigFilter ? (
-              <FilterChip label={`Run config: ${shortId(runConfigFilter)}`} onRemove={() => setRunConfigFilter("")} />
+              <FilterChip label={`Run config: ${runConfigurationOptions.find((option) => option.value === runConfigFilter)?.label ?? shortId(runConfigFilter)}`} onRemove={() => setRunConfigFilter("")} />
             ) : null}
             {agentFilter ? (
               <FilterChip
@@ -1136,6 +1196,9 @@ export function UsageScreen({
                 onRemove={() => setAgentFilter("")}
               />
             ) : null}
+            {executableFilter ? <FilterChip label={`Executable: ${executableFilter}`} onRemove={() => setExecutableFilter("")} /> : null}
+            {durationFilter ? <FilterChip label={`Duration: ${durationFilter}`} onRemove={() => setDurationFilter("")} /> : null}
+            {eventTypeFilter ? <FilterChip label={`Event: ${eventTypeFilter}`} onRemove={() => setEventTypeFilter("")} /> : null}
             {status ? <FilterChip label={`Status: ${status}`} onRemove={() => setStatus("")} /> : null}
             {credentialFilter ? (
               <FilterChip
@@ -1193,20 +1256,20 @@ export function UsageScreen({
               </div>
             ) : null}
             <p className="max-w-md text-center text-xs text-muted-foreground">
-              Credential reveal and copy are not recorded. Denied attempts stopped before a record
-              was written are not persisted either, so recorded denials are a lower bound.
+              Credential reveal and copy are not recorded. Denied attempts rejected before a
+              durable execution context exists are not persisted either, so recorded denials are a lower bound.
             </p>
           </Empty>
         ) : (
           <>
             {dashboardsLoading && !projectsDashboard && !credentialsDashboard ? (
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-busy="true">
+              <div className="grid grid-cols-2 gap-2 @sm:grid-cols-4" aria-busy="true">
                 {Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-16 w-full" />)}
               </div>
             ) : (
               <MetricSummary
                 columns={6}
-                metrics={[
+                metrics={([
                   {
                     id: "executions",
                     label: "Executions",
@@ -1292,9 +1355,20 @@ export function UsageScreen({
                     compact: true,
                     tone: metricsUnavailable ? "attention" : "default",
                   },
-                ]}
+                ] as Metric[]).filter((metric) =>
+                  metricsExpanded
+                    ? true
+                    : !["references", "active-projects", "agent-identities", "median-duration", "last-activity"].includes(metric.id),
+                )}
               />
             )}
+            {!dashboardsLoading || projectsDashboard || credentialsDashboard ? (
+              <div className="flex justify-end">
+                <Button type="button" variant="ghost" size="sm" aria-expanded={metricsExpanded} onClick={() => setMetricsExpanded((current) => !current)}>
+                  {metricsExpanded ? "Fewer metrics" : "More metrics"}
+                </Button>
+              </div>
+            ) : null}
 
             {findings.length > 0 ? (
               <section aria-label="Needs attention" className="grid gap-2 rounded-surface border p-3">
@@ -1321,7 +1395,18 @@ export function UsageScreen({
               </section>
             ) : null}
 
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-medium">Runtime analytics</h2>
+                <p className="text-xs text-muted-foreground">Compact evidence charts; collapse them to keep execution records dominant.</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" aria-expanded={analyticsExpanded} onClick={() => setAnalyticsExpanded((current) => !current)}>
+                {analyticsExpanded ? "Hide charts" : "Show charts"}
+              </Button>
+            </div>
+
+            {analyticsExpanded ? (
+            <div className="grid gap-4 @min-[62rem]:grid-cols-2">
               {mode === "credentials" ? (
                 <>
                   {credentialChart}
@@ -1342,6 +1427,7 @@ export function UsageScreen({
                 </>
               )}
             </div>
+            ) : null}
 
             <ChartFrame
               title="Activity explorer"
@@ -1378,7 +1464,7 @@ export function UsageScreen({
                         value={status || "all"}
                         onValueChange={(value) => setStatus(!value || value === "all" ? "" : value)}
                       >
-                        <SelectTrigger size="sm" className="w-44" aria-label="Filter by status">
+                        <SelectTrigger size="sm" className="w-44 max-w-full min-w-0" aria-label="Filter by status">
                           <SelectValue>{status || "Any status"}</SelectValue>
                         </SelectTrigger>
                         <SelectContent>
@@ -1388,6 +1474,33 @@ export function UsageScreen({
                               {option}
                             </SelectItem>
                           ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={executableFilter || "all"}
+                        onValueChange={(value) => setExecutableFilter(!value || value === "all" ? "" : value)}
+                        disabled={executableOptions.length === 0}
+                      >
+                        <SelectTrigger size="sm" className="w-40 max-w-full min-w-0" aria-label="Filter by executable">
+                          <SelectValue>{executableFilter || "Any executable"}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">Any executable</SelectItem>
+                          {executableOptions.map((option) => (
+                            <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select value={durationFilter || "all"} onValueChange={(value) => setDurationFilter(!value || value === "all" ? "" : value)}>
+                        <SelectTrigger size="sm" className="w-36 max-w-full min-w-0" aria-label="Filter by duration">
+                          <SelectValue>{durationFilter || "Any duration"}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">Any duration</SelectItem>
+                          <SelectItem value="under-1s">Under 1s</SelectItem>
+                          <SelectItem value="1-10s">1–10s</SelectItem>
+                          <SelectItem value="10-60s">10–60s</SelectItem>
+                          <SelectItem value="over-60s">Over 60s</SelectItem>
                         </SelectContent>
                       </Select>
                       <div className="relative w-56 max-w-full">
@@ -1403,6 +1516,21 @@ export function UsageScreen({
                     </>
                   ) : null}
                   {view === "events" ? (
+                    <>
+                    <Select
+                      value={eventTypeFilter || "all"}
+                      onValueChange={(value) => setEventTypeFilter(!value || value === "all" ? "" : value)}
+                    >
+                      <SelectTrigger size="sm" className="w-48 max-w-full min-w-0" aria-label="Filter events by type">
+                        <SelectValue>{eventTypeFilter || "All event types"}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All event types</SelectItem>
+                        {ENGINE_EVENT_TYPES.map((eventType) => (
+                          <SelectItem key={eventType} value={eventType}>{eventType}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <Select
                       value={credentialFilter || "all"}
                       onValueChange={(value) =>
@@ -1410,7 +1538,7 @@ export function UsageScreen({
                       }
                       disabled={credentialOptions.length === 0}
                     >
-                      <SelectTrigger size="sm" className="w-44" aria-label="Filter events by credential">
+                      <SelectTrigger size="sm" className="w-44 max-w-full min-w-0" aria-label="Filter events by credential">
                         <SelectValue>
                           {credentialFilter
                             ? (credentialOptions.find((option) => option.value === credentialFilter)?.label ??
@@ -1427,6 +1555,7 @@ export function UsageScreen({
                         ))}
                       </SelectContent>
                     </Select>
+                    </>
                   ) : null}
                   {view === "executions" ? (
                     <DropdownMenu>
@@ -1455,6 +1584,12 @@ export function UsageScreen({
                           onCheckedChange={() => toggleColumn("agent")}
                         >
                           Agent
+                        </DropdownMenuCheckboxItem>
+                        <DropdownMenuCheckboxItem
+                          checked={visibleColumns.has("injections")}
+                          onCheckedChange={() => toggleColumn("injections")}
+                        >
+                          Injections
                         </DropdownMenuCheckboxItem>
                         <DropdownMenuCheckboxItem
                           checked={visibleColumns.has("source")}
@@ -1516,7 +1651,7 @@ export function UsageScreen({
                     </Empty>
                   ) : (
                     <div className="grid gap-2">
-                      <Table>
+                      <Table wide stickyHeader>
                         <TableHeader>
                           <TableRow>
                             <TableHead>ID</TableHead>
@@ -1583,6 +1718,7 @@ export function UsageScreen({
                               <TableHead>Run configuration</TableHead>
                             ) : null}
                             {visibleColumns.has("agent") ? <TableHead>Agent</TableHead> : null}
+                            {visibleColumns.has("injections") ? <TableHead className="text-right">Injections</TableHead> : null}
                             {visibleColumns.has("source") ? <TableHead>Source</TableHead> : null}
                             <TableHead className="text-right">Exit</TableHead>
                           </TableRow>
@@ -1598,12 +1734,19 @@ export function UsageScreen({
                                   {shortId(execution.id)}
                                 </span>
                               </TableCell>
-                              <TableCell className="font-technical text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                                {formatTimestamp(execution.requestedAt)}
+                              <TableCell className="max-w-40 font-technical text-xs text-muted-foreground tabular-nums">
+                                <span className="block truncate" title={formatTimestamp(execution.requestedAt)}>
+                                  {formatTimestamp(execution.requestedAt)}
+                                </span>
                               </TableCell>
                               {visibleColumns.has("started") ? (
-                                <TableCell className="font-technical text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                                  {execution.startedAt ? formatTimestamp(execution.startedAt) : "—"}
+                                <TableCell className="max-w-40 font-technical text-xs text-muted-foreground tabular-nums">
+                                  <span
+                                    className="block truncate"
+                                    title={execution.startedAt ? formatTimestamp(execution.startedAt) : undefined}
+                                  >
+                                    {execution.startedAt ? formatTimestamp(execution.startedAt) : "—"}
+                                  </span>
                                 </TableCell>
                               ) : null}
                               <TableCell>
@@ -1648,7 +1791,7 @@ export function UsageScreen({
                                       className="font-mono text-xs text-muted-foreground"
                                       title={execution.runConfigurationId}
                                     >
-                                      {shortId(execution.runConfigurationId)}
+                                      {runConfigurationLabel(execution)}
                                     </span>
                                   ) : (
                                     <span className="text-xs text-muted-foreground">Ad-hoc</span>
@@ -1658,6 +1801,11 @@ export function UsageScreen({
                               {visibleColumns.has("agent") ? (
                                 <TableCell className="text-xs text-muted-foreground">
                                   {execution.agentId ?? "—"}
+                                </TableCell>
+                              ) : null}
+                              {visibleColumns.has("injections") ? (
+                                <TableCell className="text-right text-xs tabular-nums" title={`${execution.authorizedVariableCount ?? 0} authorized, ${execution.credentialReferenceCount ?? 0} credential references`}>
+                                  {execution.deliveredVariableCount ?? "—"}
                                 </TableCell>
                               ) : null}
                               {visibleColumns.has("source") ? (
@@ -1773,8 +1921,10 @@ export function UsageScreen({
                                   </Button>
                                 </div>
                               </TableCell>
-                              <TableCell className="font-technical text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                                {formatTimestamp(row.startedAt ?? row.requestedAt)}
+                              <TableCell className="max-w-40 font-technical text-xs text-muted-foreground tabular-nums">
+                                <span className="block truncate" title={formatTimestamp(row.startedAt ?? row.requestedAt)}>
+                                  {formatTimestamp(row.startedAt ?? row.requestedAt)}
+                                </span>
                               </TableCell>
                               <TableCell className="text-right text-xs tabular-nums">
                                 {formatDuration(row.ageMs)}
@@ -1825,8 +1975,13 @@ export function UsageScreen({
                                         </Button>
                                       </div>
                                     </TableCell>
-                                    <TableCell className="font-technical text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                                      {formatTimestamp(execution.startedAt ?? execution.requestedAt)}
+                                    <TableCell className="max-w-40 font-technical text-xs text-muted-foreground tabular-nums">
+                                      <span
+                                        className="block truncate"
+                                        title={formatTimestamp(execution.startedAt ?? execution.requestedAt)}
+                                      >
+                                        {formatTimestamp(execution.startedAt ?? execution.requestedAt)}
+                                      </span>
                                     </TableCell>
                                     <TableCell className="text-right text-xs tabular-nums">—</TableCell>
                                     <TableCell>
@@ -1910,11 +2065,15 @@ export function UsageScreen({
                         <TableBody>
                           {events.map((event) => (
                             <TableRow key={event.id}>
-                              <TableCell className="font-technical text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                                {formatTimestamp(event.timestamp)}
+                              <TableCell className="max-w-40 font-technical text-xs text-muted-foreground tabular-nums">
+                                <span className="block truncate" title={formatTimestamp(event.timestamp)}>
+                                  {formatTimestamp(event.timestamp)}
+                                </span>
                               </TableCell>
-                              <TableCell className="font-medium whitespace-nowrap">
-                                {event.eventType}
+                              <TableCell className="max-w-48 font-medium">
+                                <span className="block truncate" title={event.eventType}>
+                                  {event.eventType}
+                                </span>
                               </TableCell>
                               <TableCell>
                                 <Badge variant={recordedOutcomeVariant(event.status)}>
@@ -1996,7 +2155,7 @@ export function UsageScreen({
                       description="Managed executions record the credential references they used. Reveal and copy operations are not recorded, so they cannot appear here."
                     />
                   ) : (
-                    <Table>
+                    <Table wide>
                       <TableHeader>
                         <TableRow>
                           <TableHead>Time</TableHead>
@@ -2009,8 +2168,10 @@ export function UsageScreen({
                       <TableBody>
                         {credentialAccessRows.map((row, index) => (
                           <TableRow key={`${row.timestamp}-${row.credentialId ?? "none"}-${index}`}>
-                            <TableCell className="font-technical text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                              {formatTimestamp(row.timestamp)}
+                            <TableCell className="max-w-40 font-technical text-xs text-muted-foreground tabular-nums">
+                              <span className="block truncate" title={formatTimestamp(row.timestamp)}>
+                                {formatTimestamp(row.timestamp)}
+                              </span>
                             </TableCell>
                             <TableCell>
                               {row.credentialName ??
@@ -2092,9 +2253,9 @@ export function UsageScreen({
                     <p className="max-w-prose text-xs text-muted-foreground">
                       Authorization is enforced inside the engine before a credential is revealed or
                       injected. Executions that reach a recorded denied outcome are counted in the
-                      Denied metric and the outcomes charts; attempts stopped before a record was
-                      written are not persisted, so those counts are a lower bound. Per-decision
-                      policy traces are not stored on execution records.
+                      Denied metric and the outcomes charts; attempts rejected before a durable
+                      execution context exists are not persisted, so those counts are a lower bound.
+                      Per-decision policy traces are not stored on execution records.
                     </p>
                     {projectsDashboard && projectsDashboard.policyDenials.length > 0 ? (
                       <Table>
@@ -2116,7 +2277,7 @@ export function UsageScreen({
                     ) : (
                       <EmptyAnalytics
                         title="No recorded policy denials in this period"
-                        description="Recorded denied executions would be listed here. Attempts stopped before a record was written are not persisted anywhere, so an empty list is not proof that nothing was denied."
+                        description="Recorded denied executions would be listed here. Attempts rejected before a durable execution context exists are not persisted, so an empty list is not proof that nothing was denied."
                       />
                     )}
                   </div>

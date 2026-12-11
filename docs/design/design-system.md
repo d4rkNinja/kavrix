@@ -89,45 +89,63 @@ stay consistent.
   treatment, and real tablist semantics. It is the only top-level
   Credentials/Projects control.
 
-## Application shell (floating sidebar)
+## Application shell (integrated sidebar, floating workspace)
 
 The unlocked workspace is one shared shell; no page defines its own outer
-wrapper, gutter, or header chrome. `SidebarProvider` + `Sidebar
-variant="floating"` own the geometry:
+wrapper, gutter, or header chrome. The window is one continuous outer
+background (`bg-background`) under the custom titlebar; the sidebar is
+integrated flush into that background (no card, border, radius, or outer
+padding) and only the main workspace floats as a single surface.
+`SidebarProvider` + `Sidebar variant="flush"` own the sidebar geometry;
+the workspace panel in `App.tsx` owns the float:
 
 | Token | Value | Owner |
 | --- | --- | --- |
-| `--shell-gap` | 12px | Outer inset: sidebar to window left/top/bottom edges |
-| `--shell-gutter` | 8px | Gap between sidebar panel and workspace |
-| `--shell-sidebar-radius` | 12px | Floating panel corner radius |
+| `--shell-gap` | 12px | Gap between the integrated sidebar and the floating workspace; also the workspace's top/bottom inset |
+| `--shell-gutter` | 12px | Right-edge inset of the floating workspace |
+| `--shell-workspace-radius` | 12px | Floating workspace corner radius |
+| `--shadow-workspace` | subtle 8-24px blur | Floating workspace elevation (the one shell shadow) |
 | `--shell-nav-height` | 36px | Navigation row height (all densities) |
 | `--density-control` | 36px (comfortable) | Standard control height; the single density truth that shell and controls share |
 | `--shell-titlebar-height` | 36px | Custom window title bar height |
-| `--shell-sidebar-width` | 256px | Expanded floating sidebar width |
-| `--shell-sidebar-width-icon` | 64px | Collapsed rail width |
+| `--sidebar-width` | 16rem default, drag-resizable 13-26rem | Expanded integrated sidebar width (inline style from persisted drag state) |
+| `--sidebar-width-icon` | 64px | Collapsed rail width |
 
-- Expanded width: 16rem (256px panel; the track reserves panel + 12px outer
-  gap + 8px gutter = 276px). Collapsed: `--sidebar-width-icon` 4rem (64px
-  panel), track reserves 84px. Panel depth comes from the one-step surface
-  difference in `--sidebar`, never a shadow.
-- The sidebar is one floating surface with a 1px `ring-sidebar-border`
-  hairline. Depth comes from the surface step, never a shadow or glow.
+- Expanded width: the sidebar track is exactly `--sidebar-width` (16rem
+  default); the workspace floats 12px from it and keeps 12px from the
+  right, top, and bottom window edges. Collapsed rail: 64px. The
+  workspace separates by surface (`bg-card` on `bg-background`, `--sidebar`
+  equals `--background` so the sidebar field is continuous) plus a
+  restrained shadow and hairline ring — never a muddy gray panel.
 - Internal composition, top to bottom: product identity (Kavrix mark +
   wordmark + collapse control), workspace controls (vault selector, then
-  mode tabs), scrolling navigation (mode-specific groups + Management),
-  footer (Lock vault). Only the central region scrolls. The sidebar owns
-  the wordmark; the titlebar carries the mark alone (locked/onboarding
-  states have no sidebar), so identity never renders twice.
+  mode tabs — both flat rows, no bordered boxes), scrolling navigation
+  (mode-specific groups + Management), footer (Management actions, then
+  Lock vault). Only the central explorer region scrolls; the footer stays
+  anchored. The sidebar owns the wordmark; the titlebar carries the mark
+  alone (locked/onboarding states have no sidebar), so identity never
+  renders twice.
 - Collapsed: labels hide (`sr-only`), tooltips carry the names, vault and
   mode controls render centered icon-only, and a shield glyph plus the
   trigger's title/aria-label ("unlocked") mark the vault button — state is
   never carried by color alone. Every destination stays reachable.
-- The selected navigation row carries a 2x2 Dot Matrix mark in the accent —
-  the shell's single signature detail. It is decorative (`aria-hidden`);
-  the row already announces `aria-current="page"`.
+- Exactly one route is selected at a time: when a Management destination
+  (Storage, Security, Appearance, Settings) is open, the workspace-mode
+  navigation carries no selected state (`routeSuppressed`), and vice
+  versa. Folder/tag rows keep their filter highlight only; filter state
+  is not route state.
+- The selected navigation row carries a 2x2 Dot Matrix mark in the accent
+  plus a `bg-sidebar-accent` fill — the shell's single signature detail.
+  The mark is decorative (`aria-hidden`); the row already announces
+  `aria-current="page"`.
 - The collapse preference persists in vault-independent localStorage under
-  `kavrix.sidebar.v1` and is read before first paint (no cookie — unreadable
-  in the Tauri origin). Toggling keeps `Ctrl/Cmd+B`.
+  `kavrix.sidebar.v1` and the drag width under `kavrix.sidebar-width.v1`,
+  both read before first paint (no cookie — unreadable in the Tauri
+  origin). Toggling keeps `Ctrl/Cmd+B`.
+- Below 768px the docked sidebar hands off to the mobile sheet
+  (`useIsMobile` and the `min-[48rem]` display gates move together); the
+  Tauri minimum window is 760x600, so 760-767px windows run in sheet mode
+  with a full-width workspace.
 - The workspace header is a breadcrumb location label plus the command
   palette button; each page owns its single `h1` inside `PageHeader`.
   Onboarding, unlock, and error layouts stay separate but share tokens.

@@ -1,16 +1,23 @@
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 
-function Empty({ className, ...props }: React.ComponentProps<"div">) {
+function Empty({ className, children, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="empty"
       className={cn(
-        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance",
+        "flex w-full min-h-0 min-w-0 flex-1 flex-col items-center overflow-x-clip rounded-xl border-dashed px-4 py-6 text-center text-balance",
         className
       )}
       {...props}
-    />
+    >
+      {/* Safe centering: auto margins center the block when space allows
+          and top-align (never spill upward over siblings) when it does
+          not, unlike justify-center which overflows both ends. */}
+      <div className="m-auto flex w-full min-w-0 flex-col items-center gap-4">
+        {children}
+      </div>
+    </div>
   )
 }
 

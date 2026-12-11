@@ -111,10 +111,10 @@ async function reachReview(
   await completeRecoveryStep(user)
 }
 
-describe("onboarding flow", () => {
-  // Full multi-step user-event flow; 20s is a load ceiling under parallel
-  // workers, not a relaxed assertion.
-  it("prevents future-step bypass, preserves backward state, supports stepper keys, and invalidates dependents", { timeout: 20_000 }, async () => {
+// Full multi-step user-event flows; 20s is a load ceiling under parallel
+// workers, not a relaxed assertion.
+describe("onboarding flow", { timeout: 20_000 }, () => {
+  it("prevents future-step bypass, preserves backward state, supports stepper keys, and invalidates dependents", async () => {
     const service = createMockOnboardingService()
     const { user } = renderOnboarding(service)
 

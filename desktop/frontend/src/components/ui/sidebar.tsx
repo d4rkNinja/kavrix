@@ -188,7 +188,7 @@ function Sidebar({
   ...props
 }: React.ComponentProps<"div"> & {
   side?: "left" | "right"
-  variant?: "sidebar" | "floating" | "inset"
+  variant?: "sidebar" | "inset" | "flush"
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
@@ -236,14 +236,14 @@ function Sidebar({
 
   return (
     <div
-      className="group peer hidden text-sidebar-foreground md:block"
+      className="group peer hidden text-sidebar-foreground min-[48rem]:block"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
       data-variant={variant}
       data-side={side}
       data-slot="sidebar"
     >
-      {/* This is what handles the sidebar gap on desktop. In the floating
+      {/* This is what handles the sidebar gap on desktop. In the inset
           variant the reserved track is the panel width plus the shell's
           outer and inner gutters, so expanding or collapsing animates one
           track width and the workspace follows without a jump. */}
@@ -253,10 +253,12 @@ function Sidebar({
           "relative w-(--sidebar-width) bg-transparent transition-[width] duration-(--motion-layout) ease-(--ease-standard)",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
-          // Floating/inset: the track reserves panel + outer gap + gutter,
+          // Inset: the track reserves panel + outer gap + gutter,
           // exactly matching the container width below, so the panel never
-          // overhangs into the workspace gutter.
-          variant === "floating" || variant === "inset"
+          // overhangs into the workspace gutter. Flush: the track is flush
+          // with the sidebar itself -- the sidebar inherits the continuous
+          // outer background and carries no panel spacing of its own.
+          variant === "inset"
             ? "w-[calc(var(--sidebar-width)+var(--shell-gap)+var(--shell-gutter))] group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+var(--shell-gap)+var(--shell-gutter))]"
             : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)"
         )}
@@ -265,15 +267,18 @@ function Sidebar({
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
-          "absolute inset-y-0 z-10 hidden h-full w-(--sidebar-width) transition-[left,right,width] duration-(--motion-layout) ease-(--ease-standard) data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
-          // Floating variant: the panel sits inside the window with the
+          "absolute inset-y-0 z-10 hidden h-full w-(--sidebar-width) transition-[left,right,width] duration-(--motion-layout) ease-(--ease-standard) data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] min-[48rem]:flex",
+          // Inset variant: the panel sits inside the window with the
           // shell's 12/8px gaps. Container width is panel + gaps so
           // --sidebar-width means the panel itself (256px expanded, 64px
           // rail). Depth comes from the surface step and the hairline,
-          // never a shadow.
-          variant === "floating" || variant === "inset"
+          // never a shadow. Flush keeps the plain track width and adds no
+          // padding or edge: the sidebar is part of the outer field.
+          variant === "inset"
             ? "w-[calc(var(--sidebar-width)+var(--shell-gap)+var(--shell-gutter))] p-(--shell-gap) pr-(--shell-gutter) group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+var(--shell-gap)+var(--shell-gutter))]"
-            : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
+            : variant === "flush"
+              ? "group-data-[collapsible=icon]:w-(--sidebar-width-icon)"
+              : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
           className
         )}
         {...props}
@@ -281,7 +286,7 @@ function Sidebar({
         <div
           data-sidebar="sidebar"
           data-slot="sidebar-inner"
-          className="flex size-full min-h-0 flex-col overflow-hidden bg-sidebar group-data-[variant=floating]:rounded-(--shell-sidebar-radius) group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
+          className="flex size-full min-h-0 flex-col overflow-hidden bg-sidebar group-data-[variant=inset]:rounded-(--shell-sidebar-radius) group-data-[variant=inset]:ring-1 group-data-[variant=inset]:ring-sidebar-border group-data-[variant=flush]:bg-transparent"
         >
           {children}
         </div>
@@ -352,7 +357,7 @@ function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
     <main
       data-slot="sidebar-inset"
       className={cn(
-        "relative flex w-full flex-1 flex-col bg-background md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2",
+        "relative flex w-full flex-1 flex-col bg-background min-[48rem]:peer-data-[variant=inset]:m-2 min-[48rem]:peer-data-[variant=inset]:ml-0 min-[48rem]:peer-data-[variant=inset]:rounded-xl min-[48rem]:peer-data-[variant=inset]:shadow-sm min-[48rem]:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2",
         className
       )}
       {...props}
@@ -416,7 +421,7 @@ function SidebarContent({ className, ...props }: React.ComponentProps<"div">) {
       data-slot="sidebar-content"
       data-sidebar="content"
       className={cn(
-        "no-scrollbar flex min-h-0 flex-1 flex-col gap-0 overflow-auto group-data-[collapsible=icon]:overflow-hidden",
+        "no-scrollbar flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-x-clip overflow-y-auto group-data-[collapsible=icon]:overflow-hidden",
         className
       )}
       {...props}
@@ -445,7 +450,7 @@ function SidebarGroupLabel({
     props: mergeProps<"div">(
       {
         className: cn(
-          "flex h-6 shrink-0 items-center rounded-md px-3 text-xs font-medium text-sidebar-foreground/70 ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-(--motion-normal) ease-(--ease-standard) group-data-[collapsible=icon]:-mt-6 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
+          "flex h-6 shrink-0 items-center rounded-md px-3 text-micro font-medium tracking-wide text-sidebar-foreground/60 uppercase ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-(--motion-normal) ease-(--ease-standard) group-data-[collapsible=icon]:-mt-6 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
           className
         ),
       },
@@ -520,7 +525,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button group/menu-button relative flex w-full items-center gap-2.5 overflow-hidden rounded-md px-3 py-0 text-left text-sm ring-sidebar-ring outline-hidden transition-[background-color,color] duration-(--motion-instant) motion-reduce:transition-none group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-(--shell-nav-height)! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! hover:bg-hover hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-hover active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-hover data-open:hover:text-sidebar-accent-foreground data-active:bg-hover data-active:text-sidebar-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
+  "peer/menu-button group/menu-button relative flex w-full min-w-0 items-center gap-2.5 overflow-hidden rounded-md px-3 py-0 text-left text-control ring-sidebar-ring outline-hidden transition-[background-color,color] duration-(--motion-instant) motion-reduce:transition-none group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-(--shell-nav-height)! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0! hover:bg-hover hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-offset-0 focus-visible:ring-sidebar-ring active:bg-hover active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-hover data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-active:font-medium [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:min-w-0 [&>span:last-child]:truncate [&>span:last-child]:flex-1 [&>span:last-child]:text-left",
   {
     variants: {
       variant: {
@@ -529,9 +534,9 @@ const sidebarMenuButtonVariants = cva(
           "bg-background ring-1 ring-sidebar-border hover:bg-hover hover:text-sidebar-accent-foreground hover:ring-sidebar-accent",
       },
       size: {
-        default: "h-(--shell-nav-height) text-sm",
+        default: "h-(--shell-nav-height) text-control",
         sm: "h-7 text-xs",
-        lg: "h-9 text-sm group-data-[collapsible=icon]:p-0!",
+        lg: "h-9 text-control group-data-[collapsible=icon]:p-0!",
       },
     },
     defaultVariants: {
@@ -564,6 +569,7 @@ function SidebarActiveMark() {
 function SidebarMenuButton({
   render,
   isActive = false,
+  activeMark = true,
   variant = "default",
   size = "default",
   tooltip,
@@ -572,13 +578,15 @@ function SidebarMenuButton({
 }: useRender.ComponentProps<"button"> &
   React.ComponentProps<"button"> & {
     isActive?: boolean
+    /** Set false for tree rows whose leading disclosure already occupies the active-mark edge. */
+    activeMark?: boolean
     tooltip?: string | React.ComponentProps<typeof TooltipContent>
   } & VariantProps<typeof sidebarMenuButtonVariants>) {
   const { isMobile, state } = useSidebar()
   // The active mark is injected as the first child so every call site gets
   // the signature without repeating it; it is decorative (aria-hidden) and
   // carries no state the row does not already announce.
-  const markedChildren = isActive ? (
+  const markedChildren = isActive && activeMark ? (
     <>
       <SidebarActiveMark />
       {props.children}

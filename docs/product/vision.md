@@ -44,4 +44,4 @@ The pinned legacy implementation is the Node.js/TypeScript `kavrix@0.3.4` CLI at
 
 ### Rust target generation
 
-The target is one Rust Cargo package and one user-facing executable. The current branch contains a Phase 1 command/service foundation plus an implemented but unverified KAV-ONB-001 onboarding workflow. It is a development preview and must not be described as production-ready or a compatible replacement.
+The target is one Rust Cargo package and one shared application engine. ADR 0010 approves exactly two thin entry-point executables over that engine: the `kavrix` console CLI/TUI and the `kavrix-desktop` windowed desktop shell. The current branch contains a Phase 1 command/service foundation plus an implemented but unverified KAV-ONB-001 onboarding workflow. It is a development preview and must not be described as production-ready or a compatible replacement.

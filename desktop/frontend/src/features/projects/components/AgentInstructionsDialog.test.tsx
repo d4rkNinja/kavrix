@@ -38,8 +38,8 @@ describe("AgentInstructionsDialog", () => {
     const preview = screen.getByLabelText("Agent instructions preview")
     expect(preview.textContent).toContain('"Karnsha API"')
     expect(preview.textContent).toContain('"production"')
-    expect(preview.textContent).toContain("## Security rules")
-    expect(preview.textContent).toContain("kavrix run --project 'Karnsha API' --environment production --confirm -- <executable> [args...]")
+    expect(preview.textContent).toContain("Security rules")
+    expect(preview.textContent).toContain("kavrix run --project 'Karnsha API' --environment production -- <executable> [args...]")
   })
 
   it("writes nothing to the clipboard on render, format switch, or toggle", async () => {
@@ -67,7 +67,7 @@ describe("AgentInstructionsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy execution command" }))
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
     expect(writeText.mock.calls[0][0]).toBe(
-      "kavrix run --project 'Karnsha API' --environment production --confirm -- <executable> [args...]",
+      "kavrix run --project 'Karnsha API' --environment production -- <executable> [args...]",
     )
   })
 
@@ -102,7 +102,7 @@ describe("AgentInstructionsDialog", () => {
       renderDialog()
       fireEvent.click(screen.getByRole("button", { name: "CLAUDE.md" }))
       await waitFor(() =>
-        expect(screen.getByLabelText("Agent instructions preview").textContent).toContain("# Kavrix environment:"),
+        expect(screen.getByLabelText("Agent instructions preview").textContent).toContain("Kavrix environment:"),
       )
       fireEvent.click(screen.getByRole("button", { name: "Download CLAUDE.md" }))
       expect(created).toEqual(["CLAUDE.md"])
@@ -130,11 +130,11 @@ describe("AgentInstructionsDialog", () => {
     })
     const preview = () => screen.getByLabelText("Agent instructions preview").textContent ?? ""
     expect(preview()).toContain('Project working directory segment: "apps/api"')
-    expect(preview()).toContain("--run-config 'Dev server' --confirm")
+    expect(preview()).toContain("--run-config 'Dev server'")
 
     fireEvent.click(screen.getByRole("switch", { name: "Include working directory" }))
     await waitFor(() => expect(preview()).not.toContain("working directory segment"))
-    expect(preview()).toContain("--run-config 'Dev server' --confirm")
+    expect(preview()).toContain("--run-config 'Dev server'")
 
     fireEvent.click(screen.getByRole("switch", { name: "Include run configurations" }))
     await waitFor(() => expect(preview()).not.toContain("--run-config"))
@@ -152,6 +152,16 @@ describe("AgentInstructionsDialog", () => {
       "aria-disabled",
       "true",
     )
+  })
+
+  it("invokes the real regenerate callback without copying anything", async () => {
+    const onRegenerate = vi.fn()
+    render(
+      <AgentInstructionsDialog open onOpenChange={() => {}} input={INPUT} onRegenerate={onRegenerate} />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }))
+    expect(onRegenerate).toHaveBeenCalledOnce()
+    expect(writeText).not.toHaveBeenCalled()
   })
 
   it("regenerates when the target configuration changes", async () => {

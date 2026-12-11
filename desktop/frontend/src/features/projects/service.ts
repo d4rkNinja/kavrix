@@ -85,8 +85,13 @@ export interface UsageExecution {
   agentId?: string
   requestSource?: string
   runConfigurationId?: string
+  /** Display-name snapshot when the executing engine recorded one. */
+  runConfigurationName?: string
   conflictStrategy?: ExecutionConflictStrategy
   overriddenVariableCount?: number
+  authorizedVariableCount?: number
+  deliveredVariableCount?: number
+  credentialReferenceCount?: number
 }
 
 export type SafeMetadataValue =
@@ -179,6 +184,8 @@ export interface ImportPreviewVariable {
   action: string
   conflict: boolean
   sensitive: boolean
+  /** Metadata only: true when the parsed value is explicitly empty. */
+  empty: boolean
 }
 
 export interface ImportPreview {
@@ -260,6 +267,7 @@ export interface ExecutionFilters {
   projectId?: string
   environmentId?: string
   agentId?: string
+  eventType?: string
   since?: string
   until?: string
   limit?: number
@@ -602,8 +610,12 @@ function execution(value: unknown, operation: string): UsageExecution {
     agentId: optText(v.agentId, operation, 128),
     requestSource: optText(v.requestSource, operation, 128),
     runConfigurationId: optText(v.runConfigurationId, operation, 128),
+    runConfigurationName: optText(v.runConfigurationName, operation, 128),
     conflictStrategy: executionConflictStrategy(v.conflictStrategy, operation),
     overriddenVariableCount: optNum(v.overriddenVariableCount, operation),
+    authorizedVariableCount: optNum(v.authorizedVariableCount, operation),
+    deliveredVariableCount: optNum(v.deliveredVariableCount, operation),
+    credentialReferenceCount: optNum(v.credentialReferenceCount, operation),
   }
 }
 
@@ -852,6 +864,7 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
       credentialId: filters.credentialId,
       executionId: filters.executionId,
       agentId: filters.agentId,
+      eventType: filters.eventType,
       since: filters.since,
       until: filters.until,
       cursor: filters.cursor,
@@ -967,6 +980,7 @@ export function createTauriProjectsService(transport: ProjectsTransport = {}): P
               action: text(row.action, operation, 64),
               conflict: bool(row.conflict, operation),
               sensitive: bool(row.sensitive, operation),
+              empty: bool(row.empty, operation),
             }
           }),
           total: num(v.total, operation),

@@ -113,6 +113,10 @@ pub(crate) struct ExecutionRecord {
     /// Additive in schema v5; older payloads default to `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_configuration_id: Option<String>,
+    /// Display-name snapshot of that run configuration at execution time.
+    /// Additive execution-record metadata; older records retain only the stable id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_configuration_name: Option<String>,
     /// Secret definitions overridden by later environments under the
     /// `lastWins` conflict strategy. Additive in schema v5.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
@@ -162,6 +166,10 @@ impl ExecutionRecord {
                 .run_configuration_id
                 .as_deref()
                 .is_none_or(is_legacy_opaque_id)
+            && self
+                .run_configuration_name
+                .as_deref()
+                .is_none_or(|value| valid_display_name(value, 128))
             && self.overridden_variable_count <= 8_000
             && self
                 .conflict_strategy

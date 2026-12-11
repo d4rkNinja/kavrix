@@ -145,7 +145,7 @@ export function DashboardRangeFilter({
       <div className="grid gap-1">
         <span className="text-xs text-muted-foreground">Period</span>
         <Select value={preset} onValueChange={(value) => onPresetChange(value as RangePreset)}>
-          <SelectTrigger size="sm" className="w-40" aria-label="Dashboard period">
+          <SelectTrigger size="sm" className="w-40 max-w-full min-w-0" aria-label="Dashboard period">
             <CalendarRange className="size-3.5 text-muted-foreground" aria-hidden="true" />
             <SelectValue>{RANGE_PRESETS.find((item) => item.id === preset)?.label ?? "Period"}</SelectValue>
           </SelectTrigger>
@@ -169,7 +169,7 @@ export function DashboardRangeFilter({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="w-56 justify-start font-normal"
+                    className="w-56 max-w-full min-w-0 justify-start font-normal"
                     aria-label="Choose custom date range"
                   />
                 }
@@ -177,10 +177,14 @@ export function DashboardRangeFilter({
                 <CalendarRange className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 <span className="truncate">{rangeLabel(draft)}</span>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-auto p-1">
+              <PopoverContent align="start" className="w-auto max-w-[calc(100vw-2rem)] p-1">
                 <Calendar
                   mode="range"
-                  numberOfMonths={2}
+                  // Two months only where the viewport can hold them; at the
+                  // smallest supported windows one month avoids the popover
+                  // colliding across the workspace. Matching the window is
+                  // deliberate here: popovers position against the viewport.
+                  numberOfMonths={typeof window !== "undefined" && window.innerWidth >= 760 ? 2 : 1}
                   selected={{
                     from: parseLocalDate(draft.since),
                     to: parseLocalDate(draft.until),
@@ -239,7 +243,7 @@ export function DashboardFilterSelect({
     <div className="grid gap-1">
       <span className="text-xs text-muted-foreground">{label}</span>
       <Select value={value || "all"} onValueChange={(next) => onChange(!next || next === "all" ? "" : next)}>
-        <SelectTrigger size="sm" className="w-44" aria-label={label} disabled={disabled}>
+        <SelectTrigger size="sm" className="w-44 max-w-full min-w-0" aria-label={label} disabled={disabled}>
           <SelectValue>
             {value ? (options.find((option) => option.value === value)?.label ?? allLabel) : allLabel}
           </SelectValue>

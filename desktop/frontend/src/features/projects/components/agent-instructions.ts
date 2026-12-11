@@ -194,7 +194,7 @@ export function agentExecutionCommand(input: {
   projectName: string
   environmentName: string
 }): string {
-  return `kavrix run --project ${displayArgument(input.projectName)} --environment ${displayArgument(input.environmentName)} --confirm -- <executable> [args...]`
+  return `kavrix run --project ${displayArgument(input.projectName)} --environment ${displayArgument(input.environmentName)} -- <executable> [args...]`
 }
 
 function configurationLines(context: PromptContext): string[] {
@@ -237,7 +237,7 @@ function availabilityCommands(context: PromptContext): string[] {
 
 function executionCommands(context: PromptContext): string[] {
   return [
-    `kavrix run --project ${context.projectArg} --environment ${context.environmentArg} --confirm -- <executable> [args...]`,
+    `kavrix run --project ${context.projectArg} --environment ${context.environmentArg} -- <executable> [args...]`,
     `kavrix run --project ${context.projectArg} --environment ${context.environmentArg} --dry-run -- <executable> [args...]`,
     `kavrix env validate ${context.projectArg} ${context.environmentArg} --strict --json`,
   ]
@@ -247,7 +247,7 @@ const INSPECTION_COMMANDS = [
   "kavrix project list --json",
   "kavrix env compare <project> <left-environment> <right-environment> --json",
   "kavrix usage list --executions --project-id <id> --environment-id <id> --limit 20 --json",
-  "kavrix usage show --help",
+  "kavrix usage show <execution-id> --json",
 ]
 
 const EXECUTION_RULES = [
@@ -255,7 +255,7 @@ const EXECUTION_RULES = [
   "Do not extract, print, copy, or re-derive secret values merely to execute a command. Execution is the only sanctioned path to the values.",
   "Run one command at a time under Kavrix. Do not chain shell operators; `kavrix run` executes an exact argv array without a shell.",
   "Use `-- <executable> [args...]` exactly: everything after `--` is the child command. Never put secret values in its arguments, in argv, or in any command you type.",
-  "If a run is denied or asks for confirmation, stop and report the reason to the user. Never retry with weaker flags, never add `--confirm` preemptively to silence a policy, and never try to bypass a denial.",
+  "If a run is denied or asks for confirmation, stop and report the reason to the user. The standard commands intentionally omit `--confirm`; never add it yourself merely to silence a policy. Only the user may decide to confirm a reveal, and then the user should run or explicitly approve that confirmation. Never retry with weaker flags or bypass a denial.",
   "Replace the placeholder executable and arguments with the real command the task needs (for example a dev server, test runner, or migration). Keep the Kavrix prefix unchanged.",
 ]
 
@@ -305,7 +305,7 @@ function workingDirectorySectionLines(context: PromptContext, fenced: boolean): 
       `kavrix run-config list ${context.projectArg} --json`,
       ...context.runConfigurations.map(
         (item) =>
-          `kavrix run --project ${context.projectArg} --run-config ${displayArgument(item.name)} --confirm`,
+          `kavrix run --project ${context.projectArg} --run-config ${displayArgument(item.name)}`,
       ),
       ...context.runConfigurations.map(
         (item) =>

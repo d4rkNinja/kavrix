@@ -6,6 +6,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogScroll,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -72,7 +73,7 @@ export function ValidationReportDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" className="dialog-frame">
+      <DialogContent size="xl" framed>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShieldCheck className="size-4" /> Environment validation
@@ -81,7 +82,7 @@ export function ValidationReportDialog({
             Server-side reference, name and policy validation. No variable value is read.
           </DialogDescription>
         </DialogHeader>
-        <div className="dialog-scroll">
+        <DialogScroll >
         {report ? (
           <div className="grid gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -127,7 +128,7 @@ export function ValidationReportDialog({
             {busy ? "Validating…" : "No validation has been run for this environment yet."}
           </p>
         )}
-        </div>
+        </DialogScroll>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             Close

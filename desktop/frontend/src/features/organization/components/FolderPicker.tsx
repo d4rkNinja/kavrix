@@ -262,7 +262,7 @@ export function FolderPicker({
             role="listbox"
             aria-label="Folders"
             tabIndex={-1}
-            className="max-h-64 overflow-y-auto"
+            className="max-h-64 overflow-x-clip overflow-y-auto"
             onKeyDown={handleListKeyDown}
           >
             {visible.map((row, index) => (

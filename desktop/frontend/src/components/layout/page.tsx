@@ -53,7 +53,7 @@ export function PageHeader({
     return (
       <header
         className={cn(
-          "flex shrink-0 flex-wrap items-start gap-3 border-b px-(--spacing-page-x) py-3 lg:px-(--spacing-page-x-lg)",
+          "flex shrink-0 flex-wrap items-start gap-3 border-b px-(--spacing-page-x) py-3",
           className,
         )}
       >
@@ -64,7 +64,7 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        "flex shrink-0 flex-col gap-2 border-b px-(--spacing-page-x) py-3 lg:px-(--spacing-page-x-lg)",
+        "flex shrink-0 flex-col gap-2 border-b px-(--spacing-page-x) py-3",
         className,
       )}
     >
@@ -83,7 +83,7 @@ export function PageHeader({
             ) : null}
           </div>
           {actions || meta ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div className="flex min-w-0 shrink flex-wrap items-center gap-2">
               {meta}
               {actions}
             </div>
@@ -115,7 +115,7 @@ export function PageBody({
     <div
       className={cn(
         "flex min-h-0 flex-1 flex-col gap-4 py-3",
-        flush ? null : "px-(--spacing-page-x) lg:px-(--spacing-page-x-lg)",
+        flush ? null : "px-(--spacing-page-x)",
         className,
       )}
     >

@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogScroll,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -17,6 +18,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Textarea } from "@/components/ui/textarea"
+import { cn } from "@/lib/utils"
 import type { CredentialService } from "@/features/credentials/service"
 import type { OrganizationService } from "@/features/organization/contracts"
 import type { EnvironmentVariable, ProjectsService } from "../service"
@@ -39,6 +41,84 @@ interface DraftRow {
   required: boolean
   sourceKind: "direct" | "reference"
   reference: CredentialReferenceSelection
+}
+
+interface SecretValueEditorProps {
+  id: string
+  value: string
+  visible: boolean
+  disabled?: boolean
+  compact?: boolean
+  placeholder?: string
+  ariaLabel?: string
+  showLabel?: string
+  hideLabel?: string
+  onValueChange: (value: string) => void
+  onVisibleChange: (visible: boolean) => void
+}
+
+/**
+ * Multiline write-only secret entry. While masked, the textarea text and
+ * selection are visually transparent and an inert masked indicator is shown;
+ * line breaks can still be pasted or typed. The value exists only as newly
+ * entered form state — existing values are never loaded into this control.
+ */
+function SecretValueEditor({
+  id,
+  value,
+  visible,
+  disabled,
+  compact = false,
+  placeholder,
+  ariaLabel,
+  showLabel = "Show value",
+  hideLabel = "Hide value",
+  onValueChange,
+  onVisibleChange,
+}: SecretValueEditorProps) {
+  const hidden = !visible && value.length > 0
+  const lineCount = value.length === 0 ? 1 : value.split(String.fromCharCode(10)).length
+  const rows = compact ? 1 : Math.min(5, Math.max(2, lineCount))
+  return (
+    <div className="relative">
+      <Textarea
+        id={id}
+        aria-label={ariaLabel}
+        rows={rows}
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onValueChange(event.target.value)}
+        placeholder={placeholder}
+        className={cn(
+          "min-h-9 resize-y pr-9 font-mono text-xs",
+          compact && "min-h-8 resize-none",
+          hidden && "text-transparent selection:bg-transparent selection:text-transparent",
+        )}
+      />
+      {hidden ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-2 left-3 max-w-[calc(100%-2.75rem)] truncate font-mono text-xs text-muted-foreground"
+        >
+          ••••••••{lineCount > 1 ? ` · ${lineCount} lines` : ""}
+        </span>
+      ) : null}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        className="absolute top-1.5 right-1"
+        aria-label={visible ? hideLabel : showLabel}
+        aria-pressed={visible}
+        disabled={disabled}
+        onClick={() => onVisibleChange(!visible)}
+      >
+        {visible ? <EyeOff /> : <Eye />}
+      </Button>
+    </div>
+  )
 }
 
 const NAME_FORMAT_ERROR =
@@ -73,6 +153,7 @@ export function VariableEditorDialog({
   organizationService,
   existingNames,
   onOpenChange,
+  onOpenImport,
   onSaved,
 }: {
   open: boolean
@@ -84,6 +165,8 @@ export function VariableEditorDialog({
   organizationService?: OrganizationService
   /** Names already in this environment (for duplicate hints on create). */
   existingNames?: string[]
+  /** Open the authoritative .env import flow when that creation method is chosen. */
+  onOpenImport?: () => void
   onOpenChange: (open: boolean) => void
   onSaved: () => void
 }) {
@@ -417,14 +500,19 @@ export function VariableEditorDialog({
     <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : requestClose())}>
       <DialogContent
         size={!editing && mode === "multiple" ? "2xl" : "lg"}
-        className="dialog-frame"
+        framed
       >
         <DialogHeader>
           <DialogTitle>
             {editing ? `Edit ${editing.name}` : "Add environment variable"}
           </DialogTitle>
           <DialogDescription>
-            {project} / {environment}. Values are write-only and never rendered back.
+            <span className="mb-1 flex min-w-0 items-center gap-1 text-xs" aria-label="Project and environment context">
+              <span className="truncate font-medium text-foreground">{project}</span>
+              <span aria-hidden="true">/</span>
+              <span className="truncate">{environment}</span>
+            </span>
+            Values are write-only and never rendered back.
             {!editing && mode === "multiple"
               ? " Rows are saved together in one atomic batch — if one fails, none are added."
               : ""}
@@ -435,7 +523,13 @@ export function VariableEditorDialog({
             value={[mode]}
             onValueChange={(value) => {
               const next = value[0]
-              if (next === "single" || next === "multiple") setMode(next)
+              if (next === "single" || next === "multiple") {
+                setMode(next)
+              } else if (next === "import" && onOpenImport) {
+                clearSecrets()
+                onOpenChange(false)
+                onOpenImport()
+              }
             }}
             variant="outline"
             className="w-full"
@@ -443,10 +537,11 @@ export function VariableEditorDialog({
           >
             <ToggleGroupItem value="single" className="flex-1">Single variable</ToggleGroupItem>
             <ToggleGroupItem value="multiple" className="flex-1">Multiple variables</ToggleGroupItem>
+            <ToggleGroupItem value="import" className="flex-1" disabled={!onOpenImport}>Paste or import .env</ToggleGroupItem>
           </ToggleGroup>
         ) : null}
         {editing || mode === "single" ? (
-          <div className="dialog-scroll grid gap-4">
+          <DialogScroll className="grid gap-4">
             <div className="grid gap-1.5">
               <Label htmlFor="variable-name">Name</Label>
               <Input
@@ -486,32 +581,17 @@ export function VariableEditorDialog({
                 <Label htmlFor="variable-value">
                   {editing ? "New direct value (leave blank to keep the current value)" : "Direct value"}
                 </Label>
-                <div className="relative">
-                  <Input
-                    id="variable-value"
-                    type={valueVisible ? "text" : "password"}
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={directValue}
-                    onChange={(event) => {
-                      setDirectValue(event.target.value)
-                      if (event.target.value.length > 0) setClearValue(false)
-                    }}
-                    placeholder={editing ? "Unchanged" : "Value"}
-                    className="pr-9"
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className="absolute top-1/2 right-1 -translate-y-1/2"
-                    aria-label={valueVisible ? "Hide value" : "Show value"}
-                    aria-pressed={valueVisible}
-                    onClick={() => setValueVisible((current) => !current)}
-                  >
-                    {valueVisible ? <EyeOff /> : <Eye />}
-                  </Button>
-                </div>
+                <SecretValueEditor
+                  id="variable-value"
+                  value={directValue}
+                  visible={valueVisible}
+                  onVisibleChange={setValueVisible}
+                  onValueChange={(next) => {
+                    setDirectValue(next)
+                    if (next.length > 0) setClearValue(false)
+                  }}
+                  placeholder={editing ? "Unchanged" : "Value"}
+                />
                 {editing && editing.sourceKind !== "credentialReference" ? (
                   <label className="flex items-center gap-2 text-xs text-muted-foreground">
                     <Checkbox
@@ -526,7 +606,8 @@ export function VariableEditorDialog({
                 ) : null}
                 <p className="flex items-center gap-1 text-xs text-muted-foreground">
                   <LockKeyhole className="size-3" aria-hidden="true" />
-                  The value is encrypted in the vault and never returned to this window.
+                  The value is encrypted in the vault and never returned to this window. Multiline
+                  values are supported; show the newly typed value to review exact line breaks.
                 </p>
               </div>
             ) : (
@@ -559,9 +640,9 @@ export function VariableEditorDialog({
             </div>
             {discardAlert}
             {errorAlert}
-          </div>
+          </DialogScroll>
         ) : (
-          <div className="dialog-scroll grid gap-4">
+          <DialogScroll className="grid gap-4">
             {rows.map((row, index) => (
               <div key={row.id} className="grid gap-2 border-t pt-3 first:border-t-0 first:pt-0">
                 <div className="flex items-center gap-2">
@@ -618,37 +699,23 @@ export function VariableEditorDialog({
                     />
                   </div>
                   {row.sourceKind === "direct" ? (
-                    <div className="relative">
+                    <div>
                       <Label htmlFor={`variable-row-${row.id}-value`} className="sr-only">
                         Variable {index + 1} value
                       </Label>
-                      <Input
+                      <SecretValueEditor
                         id={`variable-row-${row.id}-value`}
-                        aria-label={`Variable ${index + 1} value`}
-                        type={row.visible ? "text" : "password"}
-                        autoComplete="off"
-                        spellCheck={false}
+                        ariaLabel={`Variable ${index + 1} value`}
+                        showLabel={`Show variable ${index + 1} value`}
+                        hideLabel={`Hide variable ${index + 1} value`}
+                        compact
                         value={row.value}
+                        visible={row.visible}
                         disabled={busy}
-                        onChange={(event) => patchRow(index, { value: event.target.value })}
+                        onVisibleChange={(visible) => patchRow(index, { visible })}
+                        onValueChange={(next) => patchRow(index, { value: next })}
                         placeholder="Value"
-                        className="pr-9"
                       />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        className="absolute top-1/2 right-1 -translate-y-1/2"
-                        aria-label={
-                          row.visible
-                            ? `Hide variable ${index + 1} value`
-                            : `Show variable ${index + 1} value`
-                        }
-                        aria-pressed={row.visible}
-                        onClick={() => patchRow(index, { visible: !row.visible })}
-                      >
-                        {row.visible ? <EyeOff /> : <Eye />}
-                      </Button>
                     </div>
                   ) : (
                     <CredentialReferencePicker
@@ -731,7 +798,7 @@ export function VariableEditorDialog({
             </div>
             {discardAlert}
             {errorAlert}
-          </div>
+          </DialogScroll>
         )}
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={requestClose}>

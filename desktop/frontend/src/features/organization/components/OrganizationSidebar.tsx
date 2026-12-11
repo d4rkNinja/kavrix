@@ -41,9 +41,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { EntityAppearanceEditor, EntityIcon } from "@/components/pickers"
+import { IconColorPicker, EntityIcon, safeCssColor } from "@/components/pickers"
 import { cn } from "@/lib/utils"
 import type { CredentialSummary } from "@/features/credentials/contracts"
 import { FolderMoveDialog } from "./FolderMoveDialog"
@@ -101,6 +100,7 @@ export function OrganizationSidebar({
   selection,
   selectedCredential,
   section,
+  routeSuppressed = false,
   onSectionChange,
   onSelect,
   highlightFolderId,
@@ -112,6 +112,10 @@ export function OrganizationSidebar({
   selection: OrganizationSelection
   selectedCredential?: CredentialSummary | null
   section: CredentialSection
+  /** True while a management screen (Usage/Security/Settings) owns the
+   * route: the shell has one authoritative active location, so workspace
+   * destinations render unselected instead of double-selecting. */
+  routeSuppressed?: boolean
   onSectionChange(section: CredentialSection): void
   onSelect(selection: OrganizationSelection): void
   /** Associated folder of the selected credential (e.g. from its breadcrumb):
@@ -493,16 +497,16 @@ export function OrganizationSidebar({
       >
         <span className="mb-1 block px-2 text-xs font-medium text-muted-foreground group-data-[collapsible=icon]:hidden">Workspace</span>
         <div className="grid gap-0.5 group-data-[collapsible=icon]:[&_button]:justify-center group-data-[collapsible=icon]:[&_span]:sr-only [&_[data-slot=button]]:h-(--shell-nav-height)">
-          <Button type="button" variant={section === "dashboard" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Dashboard" onClick={() => onSectionChange("dashboard")}>
+          <Button type="button" variant={!routeSuppressed && section === "dashboard" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" aria-current={!routeSuppressed && section === "dashboard" ? "page" : undefined} title="Dashboard" onClick={() => onSectionChange("dashboard")}>
             <LayoutDashboard className="size-4" aria-hidden="true" /> <span className="truncate">Dashboard</span>
           </Button>
-          <Button type="button" variant={selection.kind === "all" && section === "credentials" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="All Credentials" onClick={() => { onSectionChange("credentials"); onSelect({ kind: "all" }) }}>
+          <Button type="button" variant={!routeSuppressed && selection.kind === "all" && section === "credentials" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" aria-current={!routeSuppressed && selection.kind === "all" && section === "credentials" ? "page" : undefined} title="All Credentials" onClick={() => { onSectionChange("credentials"); onSelect({ kind: "all" }) }}>
             <KeyRound className="size-4" aria-hidden="true" /> <span className="truncate">All Credentials</span>
           </Button>
-          <Button type="button" variant={selection.kind === "unfiled" && section === "credentials" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Unfiled" onClick={() => { onSectionChange("credentials"); onSelect({ kind: "unfiled" }) }}>
+          <Button type="button" variant={!routeSuppressed && selection.kind === "unfiled" && section === "credentials" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" aria-current={!routeSuppressed && selection.kind === "unfiled" && section === "credentials" ? "page" : undefined} title="Unfiled" onClick={() => { onSectionChange("credentials"); onSelect({ kind: "unfiled" }) }}>
             <Inbox className="size-4" aria-hidden="true" /> <span className="truncate">Unfiled</span>
           </Button>
-          <Button type="button" variant={section === "notes" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" title="Secure Notes" onClick={() => onSectionChange("notes")}>
+          <Button type="button" variant={!routeSuppressed && section === "notes" ? "secondary" : "ghost"} size="default" className="h-(--shell-nav-height) justify-start gap-2.5" aria-current={!routeSuppressed && section === "notes" ? "page" : undefined} title="Secure Notes" onClick={() => onSectionChange("notes")}>
             <NotebookText className="size-4" aria-hidden="true" /> <span className="truncate">Secure Notes</span>
           </Button>
         </div>
@@ -514,8 +518,10 @@ export function OrganizationSidebar({
           </Alert>
         </div>
       ) : null}
-      <ScrollArea className="min-h-0 flex-1 group-data-[collapsible=icon]:hidden">
-        <div className="p-1">
+      {/* No nested scroller: SidebarContent owns the single vertical scroll
+          for the whole sidebar; this region just flows inside it. */}
+      <div className="min-h-0 flex-1 group-data-[collapsible=icon]:hidden">
+        <div className="p-1 pb-3">
           <div className="flex items-center justify-between px-1 py-1">
             <span className="text-xs font-medium text-muted-foreground">Folders</span>
             <Tooltip>
@@ -581,7 +587,7 @@ export function OrganizationSidebar({
                             <ContextMenuItem key={color || "none"} disabled={busy} onClick={() => void changeTagColor(tag, color)}>
                               <span
                                 className="size-3 rounded-full border bg-(--tag-color)"
-                                style={{ "--tag-color": color || "transparent" } as CSSProperties}
+                                style={{ "--tag-color": safeCssColor(color) ?? "transparent" } as CSSProperties}
                               />
                               {tagColorLabel(color || undefined)}
                               {active ? <Check className="ml-auto size-3.5" aria-hidden="true" /> : null}
@@ -604,7 +610,7 @@ export function OrganizationSidebar({
             {tags.length === 0 ? <p className="px-1 text-xs text-muted-foreground">No tags yet.</p> : null}
           </div>
         </div>
-      </ScrollArea>
+      </div>
 
       <TagEditorDialog
         request={tagEditor}
@@ -658,7 +664,7 @@ export function OrganizationSidebar({
                 </Select>
               </div>
             ) : null}
-            <EntityAppearanceEditor
+            <IconColorPicker
               icon={folderIcon}
               color={folderColor}
               entityName={name}

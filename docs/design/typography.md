@@ -31,7 +31,7 @@ and squares the radius scale.
 
 Token mapping: `--text-page-title` (24px/32px - kept at 24px so the page
 title stays clearly above the section role; see the page hierarchy in
-`design-system.md`), `--text-section-title` (18px/26px),
+`design-system.md`), `--text-section-title` (17px/25px),
 `--text-panel-title` (15px/22px), `--text-control` (13px/20px - labels,
 toggles, field titles, and dense chips; buttons and inputs render at body
 size, `text-sm` 14px, so text never underfills a 36px control),

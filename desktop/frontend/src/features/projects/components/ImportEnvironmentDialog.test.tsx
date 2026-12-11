@@ -13,9 +13,9 @@ const preview: ImportPreview = {
   existingCount: 1,
   conflictCount: 1,
   variables: [
-    { name: "DATABASE_URL", action: "conflict", conflict: true, sensitive: true },
-    { name: "NEW_SETTING", action: "add", conflict: false, sensitive: true },
-    { name: "EXTRA_FLAG", action: "add", conflict: false, sensitive: true },
+    { name: "DATABASE_URL", action: "conflict", conflict: true, sensitive: true, empty: false },
+    { name: "NEW_SETTING", action: "add", conflict: false, sensitive: true, empty: false },
+    { name: "EXTRA_FLAG", action: "add", conflict: false, sensitive: true, empty: true },
   ],
 }
 
@@ -129,7 +129,8 @@ describe("ImportEnvironmentDialog selective import", () => {
     const dialog = await screen.findByRole("dialog", { name: /Import \.env into dev/ })
     await openReview(user, dialog)
     // Values stay masked: the row shows a lock + bullets, never the text.
-    expect(within(dialog).getAllByText("••••••••")).toHaveLength(3)
+    expect(within(dialog).getAllByText("••••••••")).toHaveLength(2)
+    expect(within(dialog).getByText("Empty value")).toBeInTheDocument()
     expect(within(dialog).queryByText(/NEW_SETTING=x/)).not.toBeInTheDocument()
     expect(within(dialog).queryByText("Replace")).not.toBeInTheDocument()
   })
@@ -221,5 +222,18 @@ describe("ImportEnvironmentDialog selective import", () => {
 
     expect(await within(dialog).findByText(/\.env\.local · 14 B/)).toBeInTheDocument()
     expect(within(dialog).getByLabelText(".env content")).toHaveValue("NEW_SETTING=x\n")
+  })
+
+  it("shows empty imported values as metadata without exposing content", async () => {
+    const user = userEvent.setup()
+    renderImport(makeService())
+    const dialog = await screen.findByRole("dialog", { name: /Import \.env into dev/ })
+    await user.type(within(dialog).getByLabelText(".env content"), "EXTRA_FLAG=")
+    await user.click(within(dialog).getByRole("button", { name: "Preview" }))
+    expect(
+      await within(dialog).findByText((_, element) => element?.textContent === "1 empty"),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText("Empty value")).toBeInTheDocument()
+    expect(within(dialog).queryByText("secret")).not.toBeInTheDocument()
   })
 })

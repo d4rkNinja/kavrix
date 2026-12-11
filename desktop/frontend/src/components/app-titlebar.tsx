@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
-import { Copy, Minus, Moon, Square, Sun, X } from "lucide-react"
+import { Copy, Info, Menu, Minus, Moon, Square, Sun, X } from "lucide-react"
 
 import { KavrixMark } from "@/components/kavrix-mark"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   Tooltip,
   TooltipContent,
@@ -12,6 +18,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useColorTheme } from "@/features/appearance/hooks/use-color-theme"
+import { NotificationsButton } from "@/features/notifications/NotificationsButton"
+import { requestSettingsNavigation } from "@/features/settings-navigation"
 import { cn } from "@/lib/utils"
 
 const CONTROL_CLASS =
@@ -80,7 +88,7 @@ export function AppTitleBar({ className }: { className?: string }) {
       data-tauri-drag-region
       onDoubleClick={() => act("toggle")}
       className={cn(
-        "flex h-(--shell-titlebar-height) shrink-0 items-center gap-2 border-b bg-background pl-3 select-none",
+        "flex h-(--shell-titlebar-height) shrink-0 items-center gap-2 bg-background pl-3 select-none",
         className,
       )}
     >
@@ -91,6 +99,33 @@ export function AppTitleBar({ className }: { className?: string }) {
         <KavrixMark className="size-4 text-foreground" />
       </div>
       <div data-tauri-drag-region className="h-full flex-1" />
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Application menu"
+              onDoubleClick={(event) => event.stopPropagation()}
+            />
+          }
+        >
+          <Menu aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuItem onClick={() => requestSettingsNavigation("about")}>
+            <Info aria-hidden="true" /> About Kavrix
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => requestSettingsNavigation("updates")}>
+            Updates
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => requestSettingsNavigation("database")}>
+            Settings
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <NotificationsButton />
       <TooltipProvider delay={150}>
         <Tooltip>
           <TooltipTrigger

@@ -7,6 +7,7 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogScroll,
   DialogTitle,
 } from "@/components/ui/dialog"
 import {
@@ -61,7 +62,7 @@ export function DashboardCustomizeDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-x-clip overflow-y-auto sm:max-w-lg">
+      <DialogContent size="md" framed>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
@@ -70,7 +71,7 @@ export function DashboardCustomizeDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-3">
+        <DialogScroll className="grid gap-3">
           <div className="flex items-center justify-between gap-3">
             <label htmlFor="dashboard-default-range" className="text-sm font-medium">
               Default range
@@ -81,7 +82,7 @@ export function DashboardCustomizeDialog({
                 onChange({ ...layout, defaultRange: value as RangePreset })
               }
             >
-              <SelectTrigger id="dashboard-default-range" size="sm" className="w-40">
+              <SelectTrigger id="dashboard-default-range" size="sm" className="w-40 max-w-full min-w-0">
                 <SelectValue>{RANGE_LABELS[layout.defaultRange]}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -106,7 +107,7 @@ export function DashboardCustomizeDialog({
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{widget.title}</p>
-                    <p className="truncate text-xs text-muted-foreground">{widget.telemetryHint}</p>
+                    <p className="text-xs text-muted-foreground">{widget.telemetryHint}</p>
                   </div>
                   <Button
                     type="button"
@@ -146,7 +147,7 @@ export function DashboardCustomizeDialog({
               )
             })}
           </ul>
-        </div>
+        </DialogScroll>
 
         <DialogFooter>
           <Button

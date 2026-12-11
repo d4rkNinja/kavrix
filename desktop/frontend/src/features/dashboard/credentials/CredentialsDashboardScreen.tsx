@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/table"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { HealthMatrix, SegmentedActivityChart, type HealthCell } from "@/components/matrix/matrix"
+import { useVisibleRefresh } from "@/hooks/use-visible-refresh"
 import type { DashboardRequest, SeriesBucket } from "../contracts"
 import type { DashboardService } from "../service"
 import {
@@ -168,9 +169,10 @@ export function CredentialsDashboardScreen({
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [hiddenSeries, setHiddenSeries] = useState<ReadonlySet<string>>(new Set())
   const request = range.request
+  const [refreshNonce, requestRefresh] = useVisibleRefresh()
   const resource = useAnalyticsResource(
     request ? () => service.credentialsDashboard({ ...request, vaultId }) : null,
-    [service, vaultId, request?.since, request?.until, request?.bucket],
+    [service, vaultId, request?.since, request?.until, request?.bucket, refreshNonce],
   )
   const dashboard = resource.data
   const visibleWidgets = new Set(layout.order.filter((id) => !layout.hidden.includes(id)))
@@ -225,7 +227,7 @@ export function CredentialsDashboardScreen({
 
   function refresh() {
     range.refresh()
-    resource.reload()
+    requestRefresh()
   }
 
   const requestLabel = (value: DashboardRequest | undefined) =>
@@ -301,17 +303,17 @@ export function CredentialsDashboardScreen({
         return (
           <ChartFrame
             key={widgetId}
-            className={showOperationDistribution ? "lg:col-span-2" : "lg:col-span-3"}
+            className={showOperationDistribution ? "@min-[62rem]:col-span-2" : "@min-[62rem]:col-span-3"}
             title="Access activity"
             description={`${metricLabel} per ${dashboard.range.bucket} bucket. ${formatCount(metricTotal)} recorded in this period. Switch to stacked view for injections, reveals, copies, and denials together.`}
             actions={
               <>
                 <ChartInfo
                   label="Access activity"
-                  content="Scope: selected period. Units are recorded operations per bucket. Injections count credential references delivered to managed executions; reveals and copies count authenticated disclosure events recorded from now on (earlier periods have no such events and read zero). Denied counts recorded denied executions only; authorization denials before a run starts are not persisted today."
+                  content="Scope: selected period. Units are recorded operations per bucket. Injections count credential references delivered to managed executions; reveals and copies count authenticated disclosure events recorded from now on (earlier periods have no such events and read zero). Denied counts recorded denied executions only; denials rejected before a durable execution context exists cannot be attributed."
                 />
                 <Select value={metric} onValueChange={(value) => setMetric(value as ActivityMetric)}>
-                  <SelectTrigger size="sm" className="w-36" aria-label="Activity metric">
+                  <SelectTrigger size="sm" className="w-36 max-w-full min-w-0" aria-label="Activity metric">
                     <SelectValue>
                       {ACTIVITY_METRICS.find((entry) => entry.id === metric)?.label}
                     </SelectValue>
@@ -411,7 +413,7 @@ export function CredentialsDashboardScreen({
         return (
           <ChartFrame
             key={widgetId}
-            className="lg:col-span-2"
+            className="@min-[62rem]:col-span-2"
             title="Health and attention"
             description="Grouped by what needs action, what to review, and what is only informational. Secret values are never read into this list, and no risk score is synthesized."
             footer={
@@ -471,7 +473,7 @@ export function CredentialsDashboardScreen({
                 description="No recorded execution referenced a credential in this period."
               />
             ) : (
-              <Table>
+              <Table wide>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Credential</TableHead>
@@ -665,7 +667,7 @@ export function CredentialsDashboardScreen({
         return (
           <ChartFrame
             key={widgetId}
-            className="lg:col-span-2"
+            className="@min-[62rem]:col-span-2"
             title="Recent activity"
             description="Latest recorded credential operations and executions in this period, newest first."
             actions={
@@ -823,7 +825,7 @@ export function CredentialsDashboardScreen({
               columns={6}
             />
 
-            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
+            <div className="grid min-w-0 gap-3 @min-[62rem]:grid-cols-3">
               {layout.order
                 .filter((widgetId) => visibleWidgets.has(widgetId))
                 .map((widgetId) => renderWidget(widgetId))}

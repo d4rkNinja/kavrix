@@ -1563,6 +1563,7 @@ fn run(
         .manage(super::updater::DesktopUpdaterState::default())
         .manage(execution_activity)
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(desktop_invoke_handler())
         .on_window_event(|_window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {

@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use zeroize::Zeroizing;
 
-use crate::modules::activity::model::{ExecutionRecord, UsageEventRecord};
+use crate::modules::activity::model::{
+    ExecutionCredentialReference, ExecutionRecord, UsageEventRecord,
+};
 use crate::modules::credential::domain::{CredentialError, ReauthenticationPolicy, RevealPolicy};
 use crate::modules::credential::legacy::{
     LegacyFieldDefinition, LegacyGroup, LegacyItem, LegacyStoredFieldValue, StructuredVaultPayload,
@@ -171,6 +173,8 @@ pub(crate) struct DotenvImportVariablePreview {
     pub action: String,
     pub conflict: bool,
     pub sensitive: bool,
+    /// Metadata only: whether the parsed value is empty. The value itself is never previewed.
+    pub empty: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -346,6 +350,23 @@ fn find_credential_field<'a>(
     &'a LegacyStoredFieldValue,
 )> {
     find_credential_field_in(&payload.items, &payload.groups, credential_id, field_key)
+}
+
+fn credential_reveal_error(
+    definition: &LegacyFieldDefinition,
+    confirmed: bool,
+) -> Result<Option<CredentialError>, CredentialError> {
+    let reveal =
+        RevealPolicy::from_wire(&definition.reveal_policy).ok_or(CredentialError::Malformed)?;
+    let reauth = ReauthenticationPolicy::from_wire(&definition.reauthentication_policy)
+        .ok_or(CredentialError::Malformed)?;
+    if reveal == RevealPolicy::Never || reauth == ReauthenticationPolicy::Always {
+        return Ok(Some(CredentialError::AuthorizationDenied));
+    }
+    if reveal == RevealPolicy::Confirm && !confirmed {
+        return Ok(Some(CredentialError::ConfirmationRequired));
+    }
+    Ok(None)
 }
 
 fn find_credential_field_in<'a>(
@@ -1367,6 +1388,7 @@ impl EnvironmentService {
                         },
                         conflict,
                         sensitive: true,
+                        empty: parsed.get(name).is_some_and(String::is_empty),
                     }
                 })
                 .collect();
@@ -1541,6 +1563,74 @@ impl EnvironmentService {
         })
     }
 
+    /// Secret-free credential-reference evidence for a resolution that stopped
+    /// at an authorization boundary. This mirrors the merge and reveal-policy
+    /// order of `resolve_authorized` without decrypting any value. References
+    /// after the first blocking credential are intentionally absent because the
+    /// real resolver never reached them.
+    pub(crate) fn credential_references_until_authorization_boundary(
+        &self,
+        vault_id: Option<&str>,
+        project_reference: &str,
+        environment_references: &[String],
+        confirmed: bool,
+        conflict_strategy: ExecutionConflictStrategy,
+    ) -> Result<Vec<ExecutionCredentialReference>, EnvironmentError> {
+        if environment_references.is_empty() || environment_references.len() > 8 {
+            return Err(invalid("one to eight environments may be merged"));
+        }
+        self.credential().read_payload(vault_id, |payload| {
+            let project = &payload.projects[project_index(payload, project_reference)?];
+            let mut output = BTreeMap::<String, Option<ExecutionCredentialReference>>::new();
+            'environments: for environment_reference in environment_references {
+                let environment =
+                    &project.environments[Self::index_in_project(project, environment_reference)?];
+                for variable in &environment.variables {
+                    let lower = variable.name.to_ascii_lowercase();
+                    if output.contains_key(&lower)
+                        && conflict_strategy == ExecutionConflictStrategy::Reject
+                    {
+                        return Err(CredentialError::Conflict);
+                    }
+                    let reference = match &variable.source {
+                        EnvironmentValueSourceRecord::Direct { .. } => None,
+                        EnvironmentValueSourceRecord::CredentialReference {
+                            credential_id,
+                            field_key,
+                        } => {
+                            let (item, definition, _) = find_credential_field(
+                                payload,
+                                credential_id.as_str(),
+                                field_key.as_str(),
+                            )
+                            .ok_or(CredentialError::NotFound)?;
+                            let reference = ExecutionCredentialReference {
+                                credential_id: credential_id.clone(),
+                                credential_revision: item.revision,
+                                field_key: field_key.clone(),
+                            };
+                            if credential_reveal_error(definition, confirmed)?.is_some() {
+                                output.insert(lower, Some(reference));
+                                break 'environments;
+                            }
+                            Some(reference)
+                        }
+                    };
+                    output.insert(lower, reference);
+                }
+            }
+            let mut references = output.into_values().flatten().collect::<Vec<_>>();
+            references.sort_by(|a, b| {
+                a.credential_id
+                    .cmp(&b.credential_id)
+                    .then(a.field_key.cmp(&b.field_key))
+            });
+            references
+                .dedup_by(|a, b| a.credential_id == b.credential_id && a.field_key == b.field_key);
+            Ok(references)
+        })
+    }
+
     #[allow(clippy::too_many_arguments)] // Explicit resolution inputs stay one-per-field for auditability.
     pub(crate) fn resolve_authorized(
         &self,
@@ -1572,43 +1662,33 @@ impl EnvironmentService {
                             }
                         }
                     }
-                    let (value, credential_id, credential_revision, field_key) =
-                        match &variable.source {
-                            EnvironmentValueSourceRecord::Direct { value } => {
-                                (Zeroizing::new(value.clone()), None, None, None)
+                    let (value, credential_id, credential_revision, field_key) = match &variable
+                        .source
+                    {
+                        EnvironmentValueSourceRecord::Direct { value } => {
+                            (Zeroizing::new(value.clone()), None, None, None)
+                        }
+                        EnvironmentValueSourceRecord::CredentialReference {
+                            credential_id,
+                            field_key,
+                        } => {
+                            let (item, definition, stored) = find_credential_field(
+                                payload,
+                                credential_id.as_str(),
+                                field_key.as_str(),
+                            )
+                            .ok_or(CredentialError::NotFound)?;
+                            if let Some(error) = credential_reveal_error(definition, confirmed)? {
+                                return Err(error);
                             }
-                            EnvironmentValueSourceRecord::CredentialReference {
-                                credential_id,
-                                field_key,
-                            } => {
-                                let (item, definition, stored) = find_credential_field(
-                                    payload,
-                                    credential_id.as_str(),
-                                    field_key.as_str(),
-                                )
-                                .ok_or(CredentialError::NotFound)?;
-                                let reveal = RevealPolicy::from_wire(&definition.reveal_policy)
-                                    .ok_or(CredentialError::Malformed)?;
-                                let reauth = ReauthenticationPolicy::from_wire(
-                                    &definition.reauthentication_policy,
-                                )
-                                .ok_or(CredentialError::Malformed)?;
-                                if reveal == RevealPolicy::Never
-                                    || reauth == ReauthenticationPolicy::Always
-                                {
-                                    return Err(CredentialError::AuthorizationDenied);
-                                }
-                                if reveal == RevealPolicy::Confirm && !confirmed {
-                                    return Err(CredentialError::ConfirmationRequired);
-                                }
-                                (
-                                    secret_value_as_string(definition, stored)?,
-                                    Some(credential_id.clone()),
-                                    Some(item.revision),
-                                    Some(field_key.clone()),
-                                )
-                            }
-                        };
+                            (
+                                secret_value_as_string(definition, stored)?,
+                                Some(credential_id.clone()),
+                                Some(item.revision),
+                                Some(field_key.clone()),
+                            )
+                        }
+                    };
                     // LastWins: the later definition replaces the earlier one
                     // wholesale (value, source, and owning environment).
                     output.insert(

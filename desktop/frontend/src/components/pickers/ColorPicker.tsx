@@ -14,6 +14,7 @@ import {
   colorOptions,
   isHexColor,
   normalizeHexColor,
+  safeCssColor,
 } from "./color-palette"
 
 /**
@@ -115,6 +116,7 @@ export function ColorPicker({
           ref={(element) => {
             swatchRefs.current[0] = element
           }}
+          tabIndex={value === "" ? 0 : -1}
           onClick={() => onChange("")}
           onKeyDown={(event) => onSwatchKeyDown(event, 0)}
           className={cn(
@@ -142,6 +144,7 @@ export function ColorPicker({
               ref={(element) => {
                 swatchRefs.current[index + 1] = element
               }}
+              tabIndex={active ? 0 : -1}
               onClick={() => onChange(color)}
               onKeyDown={(event) => onSwatchKeyDown(event, index + 1)}
               className={cn(
@@ -151,7 +154,7 @@ export function ColorPicker({
             >
               <span
                 className="size-3.5 rounded-full border bg-(--swatch-color)"
-                style={{ "--swatch-color": color } as CSSProperties}
+                style={{ "--swatch-color": safeCssColor(color) ?? "transparent" } as CSSProperties}
               />
               {active ? <Check className="sr-only" aria-hidden="true" /> : null}
             </Button>
@@ -177,7 +180,15 @@ export function ColorPicker({
       </div>
 
       <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-        <CollapsibleTrigger variant="inline" disabled={disabled}>
+        <CollapsibleTrigger
+          variant="inline"
+          disabled={disabled}
+          onClick={() => {
+            if (!advancedOpen && isHexColor(value)) {
+              setCustomHex(normalizeHexColor(value) ?? "")
+            }
+          }}
+        >
           <ChevronDown
             className={cn("size-3.5 transition-transform", advancedOpen && "rotate-180")}
             aria-hidden="true"

@@ -20,6 +20,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogScroll,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -440,7 +441,7 @@ function AddCustomFieldDialog({
           }
         }}
       >
-        <DialogContent size="xl" className="dialog-frame">
+        <DialogContent size="xl" framed>
           <DialogHeader>
             <DialogTitle>Add fields</DialogTitle>
             <DialogDescription>
@@ -449,7 +450,7 @@ function AddCustomFieldDialog({
               remains authoritative.
             </DialogDescription>
           </DialogHeader>
-          <div className="dialog-scroll">
+          <DialogScroll >
           <div className="grid gap-3">
           <CredentialFieldRepeater
             fields={fields}
@@ -462,7 +463,7 @@ function AddCustomFieldDialog({
             </Alert>
           ) : null}
           </div>
-          </div>
+          </DialogScroll>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={closeDialog}>
               Cancel

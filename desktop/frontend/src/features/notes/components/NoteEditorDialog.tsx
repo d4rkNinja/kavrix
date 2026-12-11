@@ -64,7 +64,11 @@ export function NoteEditorDialog({
           if (!next) requestClose()
         }}
       >
-        <DialogContent className="flex max-h-[92dvh] w-[min(1100px,96vw)] max-w-none flex-col overflow-hidden">
+        <DialogContent
+          size="full"
+          framed
+          className="w-[min(1100px,calc(100vw-2rem))]"
+        >
           <DialogHeader>
             <DialogTitle>{existing ? "Edit note" : "New note"}</DialogTitle>
             <DialogDescription>

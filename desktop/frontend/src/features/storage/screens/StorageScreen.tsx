@@ -5,6 +5,10 @@ type Props = {
   service: StorageService
   onProfileChanged: () => void
   onVaultChanged: (vaultId?: string) => void
+  settingsTabRequest?: {
+    tab: "database" | "updates" | "about"
+    nonce: number
+  } | null
 }
 
 /**

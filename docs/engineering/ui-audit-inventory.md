@@ -65,7 +65,7 @@ history.
 | Screen / component | Source | Problem | Correction | Verification |
 | --- | --- | --- | --- | --- |
 | Usage | `features/projects/screens/UsageScreen.tsx` | Sorting a table header reordered only the ten rows already on the page, and the table rendered its own pager inside a second external pager | The table receives the whole filtered set, sorts and pages it once, and the external pager was removed | `UsageScreen.test.tsx` (8 tests, including full-set sorting over 12 rows); typecheck |
-| Shared data table | `components/ui/advanced-data-table.tsx` | A filter or page-size change could leave the current page past the end and render an empty page | The page is clamped for slicing and for the rendered pager | frontend suite |
+| Shared data table | `components/ui/advanced-data-table.tsx` | A filter or page-size change could leave the current page past the end and render an empty page; viewport-keyed breakpoints and a second table system | **Deleted** (2026 floating-shell pass): the component had zero feature imports and duplicated the `Table`/`DataTable` primitives, which now own fill-vs-wide scrolling | frontend suite; typecheck |
 | Project navigation | `features/workspace/ProjectNavigation.tsx` | Bypassed the sidebar primitives, hid all projects when collapsed, repeated count/star decoration, and used `aria-current="true"` | Rebuilt on `SidebarGroup`/`SidebarMenuButton` with tooltips and `aria-current="page"`; counts and star removed | typecheck |
 | Project details | `features/projects/screens/ProjectsScreen.tsx` | Raw project, vault, and default-environment ids were the primary content | Operator-facing facts first; ids moved behind a "Technical details" disclosure, default environment shown by name | typecheck |
 | Credential reference picker | `features/projects/components/CredentialReferencePicker.tsx` | Silently searched only the first 100 credentials | The truncation is disclosed with the returned and total counts | typecheck |
@@ -142,8 +142,8 @@ controls. Consolidation decisions (code truth wins over stale docs):
 
 Known remaining items (unchanged by this pass, tracked for a follow-up):
 duplicate Kavrix wordmark (titlebar + sidebar), saturated tag-pill brightness
-(`network 1`), dashboard symmetric card grid, Projects empty-state voids, and
-the rogue `advanced-data-table` (focus rings added; full rebuild deferred).
+(`network 1`), dashboard symmetric card grid, Projects empty-state voids.
+(The rogue `advanced-data-table` was deleted in the floating-shell pass.)
 
 ## Floating-shell + Unslop pass (2026-12-09)
 
@@ -154,7 +154,7 @@ collapsed. The Tauri window itself was not launched; see limitations.
 
 | Area | Problem found | Change | Verification |
 | --- | --- | --- | --- |
-| Shell (`App.tsx`, `sidebar.tsx`) | Conventional edge-to-edge sidebar; collapse preference in `document.cookie` (unreadable in the Tauri origin, so never actually persisted) | `variant="floating"` one-surface panel: 12px outer inset, 16px workspace gutter, 12px radius, hairline ring, no shadow; preference in vault-independent localStorage (`kavrix.sidebar.v1`), read before first paint | Preview screenshots expanded/collapsed; frontend suite (314 tests) |
+| Shell (`App.tsx`, `sidebar.tsx`) | Floating-card sidebar on a separate gray panel; collapse preference in `document.cookie` (unreadable in the Tauri origin, so never actually persisted) | Integrated flush sidebar on the continuous outer background with one floating workspace surface (12px gap/insets, 12px radius, `--shadow-workspace`); preference in vault-independent localStorage (`kavrix.sidebar.v1`, drag width `kavrix.sidebar-width.v1`), read before first paint | Preview screenshots expanded/collapsed; frontend suite |
 | Shell header | No product identity row; vault plane occupied the top slot and vanished in the icon rail | Kavrix mark + wordmark + collapse control row; vault selector and mode tabs below as full controls that render centered icon-only when collapsed | Screenshots expanded/collapsed (vault dot marks unlocked state) |
 | Navigation rows | `data-active:font-medium` bold-shift; no signature | 34px rows at the `--shell-nav-height` token in all densities, 10px icon gap, hover/active surface steps, focus ring; 2x2 Dot Matrix accent mark on the active row only | Screenshots both modes; `mode-switcher.test.tsx` |
 | Workspace header | Full-bleed bordered bar duplicating page chrome | Quiet breadcrumb strip (location context, not a second `h1`) over the floating shell background | Screenshots |

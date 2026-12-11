@@ -8,14 +8,17 @@ repository = "https://github.com/d4rkNinja/kavrix"
 authors = ["Kavrix contributors"]
 publish = false
 description = "Local-first secrets firewall for developers, applications, and AI agents."
+# Tauri uses Cargo's default-run metadata to identify the main binary in this
+# multi-binary package. Explicit CLI invocations remain `cargo run --bin kavrix`.
+default-run = "kavrix-desktop"
 
 [lib]
 name = "kavrix"
 path = "src/lib.rs"
 
-[[bin]]
-name = "kavrix"
-path = "src/main.rs"
+# The package binary `kavrix` is auto-discovered from src/main.rs. It is not
+# repeated here because Tauri treats an explicit package-named bin as a main
+# desktop artifact candidate even when default-run selects the windowed binary.
 
 # GUI-subsystem entry point for the desktop app: same engine, no console
 # window. `kavrix desktop` inside this binary is the only sensible route,
@@ -47,8 +50,8 @@ clap = { version = "=4.6.9", default-features = false, features = [
     "error-context",
     "suggestions",
 ] }
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
 thiserror = "=2.0.21"
 zeroize = "=1.9.2"
 libc = "=0.2.191"
@@ -56,6 +59,7 @@ unicode-normalization = "=0.1.26"
 ratatui = "=0.29.0"
 arboard = { version = "=3.4.1", default-features = false }
 unicode-segmentation = "=1.12.0"
+tauri-plugin-opener = "=2.7.3"
 
 [target.'cfg(unix)'.dependencies.rustix]
 version = "=1.1.6"

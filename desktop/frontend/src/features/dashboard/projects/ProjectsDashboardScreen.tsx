@@ -26,7 +26,9 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { EntityIcon } from "@/components/pickers"
 import { executionStatusVariant } from "@/lib/execution-status"
+import { useVisibleRefresh } from "@/hooks/use-visible-refresh"
 import type { ProjectSummary } from "@/features/projects/service"
 import type { DashboardRequest, ForecastMetric } from "../contracts"
 import type { DashboardService } from "../service"
@@ -48,7 +50,6 @@ import {
   OUTCOME_COLORS,
   PROJECTS_LAYOUT_KEY,
   SEMANTIC_COLORS,
-  StackedOutcomeChart,
   TimeSeriesChart,
   formatCount,
   formatDuration,
@@ -88,12 +89,17 @@ const PROJECT_WIDGETS: DashboardWidgetDef[] = [
   { widgetId: "environment-usage", title: "Environment usage", description: "By environment", telemetryHint: "Actual environment names from records" },
   { widgetId: "injection", title: "Secret injection", description: "References and deliveries", telemetryHint: "Reference counts, never values" },
   { widgetId: "configuration", title: "Configuration coverage", description: "Direct values vs references", telemetryHint: "Current project configuration" },
+  { widgetId: "project-table", title: "Project overview", description: "Inventory and findings", telemetryHint: "Current project inventory plus period execution counts" },
   { widgetId: "agents", title: "Agent activity", description: "By recorded identity", telemetryHint: "Unattributed executions stay separate" },
   { widgetId: "duration", title: "Duration", description: "How long runs took", telemetryHint: "Recorded durations; unfinished excluded" },
   { widgetId: "policy", title: "Policy enforcement", description: "Recorded denials", telemetryHint: "Denied execution records only" },
   { widgetId: "failure-classes", title: "Denial and failure reasons", description: "Sanitized codes", telemetryHint: "Engine failure classifications" },
   { widgetId: "dependencies", title: "Credential dependencies", description: "Project to credential", telemetryHint: "Current bindings plus recorded executions" },
-  { widgetId: "calendar", title: "Execution calendar", description: "Daily activity", telemetryHint: "Executions per UTC day" },
+  { widgetId: "calendar", title: "Activity calendar", description: "Daily activity", telemetryHint: "Executions, injections, or denials per UTC day" },
+  { widgetId: "variables", title: "Environment variables", description: "Configuration size", telemetryHint: "Current entries, distinct from credential references" },
+  { widgetId: "findings", title: "Configuration findings", description: "By finding kind", telemetryHint: "Recorded findings, never risk scores" },
+  { widgetId: "executables", title: "Executable usage", description: "Ranked runtimes", telemetryHint: "Sanitized executable identities only" },
+  { widgetId: "timeline", title: "Execution timeline", description: "Recent records", telemetryHint: "Recorded start/completion; unfinished not live" },
   { widgetId: "forecast", title: "Usage forecast", description: "Projection", telemetryHint: "Service-gated; dashed is projected" },
   { widgetId: "monitor", title: "Execution monitor", description: "Unfinished records", telemetryHint: "Stale means old, not confirmed live" },
   { widgetId: "attention", title: "Project attention", description: "Findings", telemetryHint: "Recorded configuration and execution findings" },
@@ -101,6 +107,68 @@ const PROJECT_WIDGETS: DashboardWidgetDef[] = [
 ]
 
 const DEFAULT_PROJECT_WIDGET_ORDER = PROJECT_WIDGETS.map((widget) => widget.widgetId)
+
+/** Deep-dive widgets remain available through customization without making
+ * the first dashboard render an unreadable wall of every possible chart. */
+const DEFAULT_HIDDEN_PROJECT_WIDGETS = [
+  "success-rate",
+  "duration",
+  "policy",
+  "failure-classes",
+  "dependencies",
+  "calendar",
+  "variables",
+  "findings",
+  "executables",
+  "timeline",
+  "forecast",
+]
+
+const PROJECT_SECTIONS: Array<{
+  id: string
+  title: string
+  description: string
+  widgets: string[]
+}> = [
+  {
+    id: "overview",
+    title: "Overview",
+    description: "Current inventory, unfinished records, findings, and recent operational signals.",
+    widgets: ["project-table", "monitor", "attention", "calendar"],
+  },
+  {
+    id: "execution",
+    title: "Execution analytics",
+    description: "Selected-period execution volume, outcomes, duration, and recent records.",
+    widgets: ["execution-activity", "outcomes", "success-rate", "project-ranking", "duration", "timeline", "recent", "forecast"],
+  },
+  {
+    id: "environments",
+    title: "Environment analytics",
+    description: "Current configuration coverage and environment usage.",
+    widgets: ["environment-usage", "injection", "configuration", "variables", "findings"],
+  },
+  {
+    id: "dependencies",
+    title: "Credential dependencies",
+    description: "Which projects depend on which vault credentials.",
+    widgets: ["dependencies"],
+  },
+  {
+    id: "agents",
+    title: "Agent activity",
+    description: "Recorded agent identities and executable usage.",
+    widgets: ["agents", "executables"],
+  },
+  {
+    id: "policy",
+    title: "Policy enforcement",
+    description: "Recorded denials and sanitized failure classifications.",
+    widgets: ["policy", "failure-classes"],
+  },
+]
+
+type ProjectTableSort = "name" | "environments" | "variables" | "executions" | "findings" | "last"
 
 const OUTCOME_SERIES = [
   { id: "completed", label: "Completed", color: OUTCOME_COLORS.completed },
@@ -146,6 +214,7 @@ export function ProjectsDashboardScreen({
   const { layout, update: updateLayout, reset: resetLayout } = useDashboardLayout(
     PROJECTS_LAYOUT_KEY,
     DEFAULT_PROJECT_WIDGET_ORDER,
+    DEFAULT_HIDDEN_PROJECT_WIDGETS,
   )
   const range = useDashboardRange(layout.defaultRange)
   const [customizeOpen, setCustomizeOpen] = useState(false)
@@ -153,6 +222,8 @@ export function ProjectsDashboardScreen({
   const [projectId, setProjectId] = useState("")
   const [environmentId, setEnvironmentId] = useState("")
   const [agentId, setAgentId] = useState("")
+  const [outcome, setOutcome] = useState("")
+  const [calendarMetric, setCalendarMetric] = useState<"executions" | "injections" | "denials">("executions")
   const [forecastMetric, setForecastMetric] = useState<ForecastMetric>("executions")
   const [threshold, setThreshold] = useState<number | undefined>(() => readThreshold())
   const [thresholdDraft, setThresholdDraft] = useState(() => (readThreshold() ? String(readThreshold()) : ""))
@@ -165,10 +236,12 @@ export function ProjectsDashboardScreen({
         projectId: projectId || undefined,
         environmentId: environmentId || undefined,
         agentId: agentId || undefined,
+        outcome: outcome || undefined,
         forecastMetric,
         forecastThreshold: threshold,
       }
     : null
+  const [refreshNonce, requestRefresh] = useVisibleRefresh()
   const resource = useAnalyticsResource(
     query ? () => service.projectsDashboard(query) : null,
     [
@@ -180,8 +253,10 @@ export function ProjectsDashboardScreen({
       projectId,
       environmentId,
       agentId,
+      outcome,
       forecastMetric,
       threshold,
+      refreshNonce,
     ],
   )
   const dashboard = resource.data
@@ -195,13 +270,13 @@ export function ProjectsDashboardScreen({
       })) ?? [],
     [dashboard],
   )
-  const showOutcomes = (dashboard?.outcomes.filter((outcome) => outcome.count > 0).length ?? 0) > 1
+  const nonZeroOutcomes = dashboard?.outcomes.filter((outcome) => outcome.count > 0) ?? []
   const showDuration = (dashboard?.duration.recorded ?? 0) >= 2
   const showDurationDistribution = (dashboard?.duration.buckets.filter((row) => row.count > 0).length ?? 0) > 1
 
   const environmentOptions = useMemo(
     () =>
-      (dashboard?.environments ?? [])
+      (dashboard?.environmentInventory ?? [])
         .filter((row) => !projectId || row.projectId === projectId)
         .map((row) => ({ value: row.environmentId, label: `${row.projectName} / ${row.environmentName}` })),
     [dashboard, projectId],
@@ -215,9 +290,9 @@ export function ProjectsDashboardScreen({
   )
 
   const visibleWidgets = new Set(layout.order.filter((id) => !layout.hidden.includes(id)))
-  const successRate = dashboard && dashboard.overview.finishedExecutions > 0
-    ? Math.round((dashboard.overview.successfulExecutions / dashboard.overview.finishedExecutions) * 100)
-    : null
+  const successRate = dashboard?.overview.successRate == null
+    ? null
+    : Math.round(dashboard.overview.successRate * 100)
   const outcomePoints = useMemo(
     () =>
       dashboard?.outcomeSeries.buckets.map((bucket) => ({
@@ -258,6 +333,68 @@ export function ProjectsDashboardScreen({
     [dashboard],
   )
   const [dependencyQuery, setDependencyQuery] = useState("")
+  const [projectTableQuery, setProjectTableQuery] = useState("")
+  const [projectTableSort, setProjectTableSort] = useState<ProjectTableSort>("name")
+
+  const environmentGroupedSeries = useMemo(
+    () => [
+      {
+        id: "executions",
+        label: "Executions",
+        color: SEMANTIC_COLORS.recorded,
+        values: Object.fromEntries((dashboard?.environments ?? []).map((row) => [row.id, row.executions])),
+      },
+      {
+        id: "successful",
+        label: "Successful",
+        color: SEMANTIC_COLORS.secondary,
+        values: Object.fromEntries((dashboard?.environments ?? []).map((row) => [row.id, row.successful])),
+      },
+      {
+        id: "failed",
+        label: "Not successful",
+        color: SEMANTIC_COLORS.denied,
+        values: Object.fromEntries((dashboard?.environments ?? []).map((row) => [row.id, row.failed])),
+      },
+    ],
+    [dashboard],
+  )
+  const sortedProjectRows = useMemo(() => {
+    const needle = projectTableQuery.trim().toLowerCase()
+    const rows = (dashboard?.configurations ?? []).filter(
+      (row) => needle === "" || row.name.toLowerCase().includes(needle),
+    )
+    return rows.slice().sort((left, right) => {
+      if (projectTableSort === "name") return left.name.localeCompare(right.name)
+      if (projectTableSort === "environments") return right.environments - left.environments || left.name.localeCompare(right.name)
+      if (projectTableSort === "variables") return right.configuredVariables - left.configuredVariables || left.name.localeCompare(right.name)
+      if (projectTableSort === "executions") return right.recordedExecutions - left.recordedExecutions || left.name.localeCompare(right.name)
+      if (projectTableSort === "findings") return right.findings - left.findings || left.name.localeCompare(right.name)
+      return Date.parse(right.lastRecordedAt ?? "") - Date.parse(left.lastRecordedAt ?? "") || left.name.localeCompare(right.name)
+    })
+  }, [dashboard, projectTableQuery, projectTableSort])
+  const timelineRows = useMemo(() => {
+    const entries = (dashboard?.recent ?? []).slice(0, 12).flatMap((row) => {
+      const startMs = Date.parse(row.startedAt ?? row.requestedAt)
+      if (!Number.isFinite(startMs)) return []
+      const completedMs = row.completedAt ? Date.parse(row.completedAt) : null
+      const endMs = completedMs != null && Number.isFinite(completedMs)
+        ? completedMs
+        : row.durationMs != null
+          ? startMs + row.durationMs
+          : startMs
+      return [{ row, startMs, endMs, unfinished: row.completedAt == null }]
+    })
+    if (entries.length === 0) return []
+    const min = Math.min(...entries.map((entry) => entry.startMs))
+    const max = Math.max(...entries.map((entry) => Math.max(entry.startMs, entry.endMs)))
+    const span = Math.max(1, max - min)
+    return entries.map((entry) => {
+      const left = ((entry.startMs - min) / span) * 100
+      const width = Math.max(2, Math.min(100 - left, ((entry.endMs - entry.startMs) / span) * 100))
+      return { ...entry, left, width }
+    })
+  }, [dashboard])
 
   function toggleOutcome(id: string) {
     setHiddenOutcomes((current) => {
@@ -270,7 +407,7 @@ export function ProjectsDashboardScreen({
 
   function refresh() {
     range.refresh()
-    resource.reload()
+    requestRefresh()
   }
 
   function applyThreshold() {
@@ -292,7 +429,7 @@ export function ProjectsDashboardScreen({
         return (
           <ChartFrame
             key={widgetId}
-            className="lg:col-span-2"
+            className="@min-[62rem]:col-span-2"
             title="Execution activity"
             description="Managed executions per bucket, stacked by recorded outcome. Active and unknown records are never counted as finished."
             actions={
@@ -348,15 +485,37 @@ export function ProjectsDashboardScreen({
           </ChartFrame>
         )
       case "outcomes":
-        return showOutcomes ? (
+        return (
           <ChartFrame
             key={widgetId}
             title="Execution outcomes"
-            description="Recorded terminal states in this period; active work is separate."
+            description="Distribution of recorded execution outcomes in this period. Active and unknown records remain separate from finished outcomes."
+            actions={
+              <ChartInfo
+                label="Execution outcomes"
+                content="Scope: selected period. Each execution contributes one engine-classified outcome. Completed means exit code zero with no failure classification; completed non-zero exits are classified as failed. The success-rate denominator is finished executions only."
+              />
+            }
           >
-            <StackedOutcomeChart outcomes={dashboard.outcomes} />
+            {nonZeroOutcomes.length === 0 ? (
+              <EmptyAnalytics title="No outcomes recorded" description="No managed execution was recorded in this period." />
+            ) : nonZeroOutcomes.length === 1 ? (
+              <div className="flex items-baseline justify-between gap-3 border-b pb-2" role="img" aria-label={`${nonZeroOutcomes[0].label}: ${nonZeroOutcomes[0].count} recorded executions`}>
+                <span className="text-sm">{nonZeroOutcomes[0].label}</span>
+                <span className="font-mono text-sm tabular-nums">{nonZeroOutcomes[0].count}</span>
+              </div>
+            ) : (
+              <DonutChart
+                rows={nonZeroOutcomes}
+                colors={OUTCOME_COLORS}
+                centerLabel="executions"
+                centerLabelSingular="execution"
+                ariaLabel="Distribution of execution outcomes in the selected period"
+              />
+            )}
           </ChartFrame>
-        ) : null
+        )
+
       case "success-rate":
         return (
           <ChartFrame
@@ -403,6 +562,12 @@ export function ProjectsDashboardScreen({
                 categories={dashboard.projects.map((row) => ({ id: row.projectId, label: row.name }))}
                 series={projectGroupedSeries}
                 ariaLabel="Executions and denied executions per project"
+                onSelectCategory={(id) => {
+                  const row = dashboard.projects.find((candidate) => candidate.projectId === id)
+                  if (!row) return
+                  if (onOpenProject) onOpenProject(row.name)
+                  else setProjectId(id)
+                }}
               />
             )}
           </ChartFrame>
@@ -412,16 +577,25 @@ export function ProjectsDashboardScreen({
           <ChartFrame
             key={widgetId}
             title="Environment usage"
-            description="Executions per configured environment, using recorded environment names."
+            description="Recorded executions per actual configured environment, with successful and unsuccessful finished outcomes. Removed environments keep their recorded identity."
+            actions={
+              <ChartInfo
+                label="Environment usage"
+                content="Scope: selected period. Counts come from execution records that reference each stable environment identity. Successful means exit code zero with no failure classification; unsuccessful finished includes non-zero exits and failed terminal records. Denials are visible in Policy enforcement."
+              />
+            }
           >
             {environmentDistribution.length === 0 ? (
               <EmptyAnalytics title="No environment activity" description="No execution referenced an environment in this period." />
             ) : (
               <>
-                <DistributionChart
-                  rows={environmentDistribution}
-                  ariaLabel="Executions per environment"
-                  emptyDescription="No environment recorded an execution in this period."
+                <GroupedDistributionChart
+                  categories={dashboard.environments.map((row) => ({
+                    id: row.id,
+                    label: `${row.projectName} / ${row.environmentName}${row.missing ? " (removed)" : ""}`,
+                  }))}
+                  series={environmentGroupedSeries}
+                  ariaLabel="Recorded executions per environment"
                 />
                 {dashboard.environments.some((row) => row.missing) ? (
                   <p className="pt-2 text-xs text-muted-foreground">
@@ -432,6 +606,7 @@ export function ProjectsDashboardScreen({
             )}
           </ChartFrame>
         )
+
       case "injection":
         return (
           <ChartFrame
@@ -470,59 +645,122 @@ export function ProjectsDashboardScreen({
         return (
           <ChartFrame
             key={widgetId}
-            className="lg:col-span-3"
+            className="@min-[62rem]:col-span-2"
             title="Configuration coverage"
-            description="Current project configuration: stored encrypted values versus credential references. Completeness describes configuration, not a cryptographic guarantee. Open a project to change it."
+            description="Current environment entries by storage source: encrypted direct values, resolved credential references, and unresolved references. Completeness is not a cryptographic guarantee."
+            actions={
+              <ChartInfo
+                label="Configuration coverage"
+                content="Scope: current project configuration, not the selected activity period. Direct values, resolved references, and unresolved references are mutually exclusive entry categories. No variable names or values appear in this chart."
+              />
+            }
           >
-            {dashboard.configurations.length === 0 ? (
-              <EmptyAnalytics title="No projects configured" description="Create a project and configure an environment to see coverage here." />
+            {dashboard.environmentInventory.length === 0 ? (
+              <EmptyAnalytics title="No environments configured" description="Create an environment and add encrypted values or credential references to see coverage here." />
             ) : (
-              <Table>
+              <GroupedDistributionChart
+                stacked
+                categories={dashboard.environmentInventory.map((row) => ({
+                  id: row.id,
+                  label: `${row.projectName} / ${row.environmentName}`,
+                }))}
+                series={[
+                  {
+                    id: "direct",
+                    label: "Encrypted direct values",
+                    color: SEMANTIC_COLORS.recorded,
+                    values: Object.fromEntries(dashboard.environmentInventory.map((row) => [row.id, row.directValues])),
+                  },
+                  {
+                    id: "resolved",
+                    label: "Resolved references",
+                    color: SEMANTIC_COLORS.secondary,
+                    values: Object.fromEntries(dashboard.environmentInventory.map((row) => [row.id, row.resolvedReferences])),
+                  },
+                  {
+                    id: "unresolved",
+                    label: "Unresolved references",
+                    color: SEMANTIC_COLORS.denied,
+                    values: Object.fromEntries(dashboard.environmentInventory.map((row) => [row.id, row.unresolvedReferences])),
+                  },
+                ]}
+                ariaLabel="Environment entries by configuration source"
+              />
+            )}
+          </ChartFrame>
+        )
+      case "project-table":
+        return (
+          <ChartFrame
+            key={widgetId}
+            className="@min-[62rem]:col-span-3"
+            title="Project overview"
+            description="Current project inventory with selected-period execution counts and recorded findings. Values never include environment or secret material."
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="search"
+                  value={projectTableQuery}
+                  onChange={(event) => setProjectTableQuery(event.target.value)}
+                  placeholder="Filter projects"
+                  aria-label="Filter project overview"
+                  className="h-7 w-40 text-xs"
+                />
+                <Select value={projectTableSort} onValueChange={(value) => setProjectTableSort(value as ProjectTableSort)}>
+                  <SelectTrigger size="sm" className="w-36" aria-label="Sort project overview">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="name">Sort by name</SelectItem>
+                    <SelectItem value="environments">Most environments</SelectItem>
+                    <SelectItem value="variables">Most variables</SelectItem>
+                    <SelectItem value="executions">Most executions</SelectItem>
+                    <SelectItem value="findings">Most findings</SelectItem>
+                    <SelectItem value="last">Latest execution</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            }
+          >
+            {sortedProjectRows.length === 0 ? (
+              <EmptyAnalytics
+                title={dashboard.configurations.length === 0 ? "No projects configured" : "No projects match the filter"}
+                description={dashboard.configurations.length === 0 ? "Create a project and configure an environment to see inventory here." : "Clear the project filter to show every configured project."}
+                action={dashboard.configurations.length > 0 ? <Button type="button" size="sm" variant="outline" onClick={() => setProjectTableQuery("")}>Clear filter</Button> : undefined}
+              />
+            ) : (
+              <Table wide>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Project</TableHead>
                     <TableHead className="text-right">Environments</TableHead>
-                    <TableHead className="text-right">Configured variables</TableHead>
-                    <TableHead className="text-right">Credential references</TableHead>
-                    <TableHead className="text-right">Unresolved</TableHead>
+                    <TableHead className="text-right">Variables</TableHead>
                     <TableHead className="text-right">Linked credentials</TableHead>
-                    <TableHead className="text-right">Recorded executions</TableHead>
+                    <TableHead className="text-right">Executions</TableHead>
+                    <TableHead>Last execution</TableHead>
                     <TableHead className="text-right">Findings</TableHead>
                     <TableHead className="text-right">Open</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {dashboard.configurations.map((row) => (
+                  {sortedProjectRows.map((row) => (
                     <TableRow key={row.projectId}>
-                      <TableCell className="max-w-40 truncate text-xs" title={row.name}>
-                        {row.name}
-                        <span className="block truncate text-xs text-muted-foreground">
-                          {row.lastRecordedAt ? formatTimestamp(row.lastRecordedAt) : "No recorded execution"}
+                      <TableCell className="max-w-44 truncate text-xs" title={row.name}>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <EntityIcon icon={row.icon} className="size-4" />
+                          <span className="min-w-0 truncate">{row.name}</span>
                         </span>
                       </TableCell>
                       <TableCell className="text-right font-mono text-xs tabular-nums">{row.environments}</TableCell>
                       <TableCell className="text-right font-mono text-xs tabular-nums">{row.configuredVariables}</TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">{row.credentialReferences}</TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {row.unresolvedReferences > 0 ? (
-                          <Badge variant="destructive">{row.unresolvedReferences}</Badge>
-                        ) : (
-                          row.unresolvedReferences
-                        )}
-                      </TableCell>
                       <TableCell className="text-right font-mono text-xs tabular-nums">{row.linkedCredentials}</TableCell>
                       <TableCell className="text-right font-mono text-xs tabular-nums">{row.recordedExecutions}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{formatTimestamp(row.lastRecordedAt)}</TableCell>
                       <TableCell className="text-right font-mono text-xs tabular-nums">
                         {row.findings > 0 ? <Badge variant="outline">{row.findings}</Badge> : row.findings}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={!onOpenProject}
-                          onClick={() => onOpenProject?.(row.name)}
-                        >
+                        <Button type="button" variant="ghost" size="sm" disabled={!onOpenProject} onClick={() => onOpenProject?.(row.name)}>
                           Open
                         </Button>
                       </TableCell>
@@ -533,6 +771,7 @@ export function ProjectsDashboardScreen({
             )}
           </ChartFrame>
         )
+
       case "agents":
         return (
           <ChartFrame
@@ -543,7 +782,7 @@ export function ProjectsDashboardScreen({
             {dashboard.agents.length === 0 ? (
               <EmptyAnalytics title="No agent identities" description="No execution recorded an agent identity in this period." />
             ) : (
-              <Table>
+              <Table wide>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Agent</TableHead>
@@ -597,12 +836,12 @@ export function ProjectsDashboardScreen({
           <ChartFrame
             key={widgetId}
             title="Policy enforcement"
-            description="Recorded denied executions by project, environment, and request source. Authorization denials before a run starts are not persisted today, so these counts are a lower bound."
+            description="Recorded denied executions by project, environment, and request source. Denials rejected before a durable execution context exists cannot be attributed, so these counts remain a lower bound."
           >
             {dashboard.policyDenials.length === 0 ? (
               <EmptyAnalytics
                 title="No recorded denials"
-                description="No denied execution was recorded in this period. Allowed and confirmation-required decisions are not persisted, so they cannot be charted honestly yet."
+                description="No denied execution was recorded in this period. Allowed decisions are not persisted, and denials rejected before a durable execution context exists cannot be charted honestly."
               />
             ) : (
               <DistributionChart
@@ -648,7 +887,7 @@ export function ProjectsDashboardScreen({
         return (
           <ChartFrame
             key={widgetId}
-            className="lg:col-span-3"
+            className="@min-[62rem]:col-span-3"
             title="Credential dependencies"
             description="Which credentials each project uses, from current environment bindings and recorded executions. Stable identities; no values."
             actions={
@@ -708,9 +947,80 @@ export function ProjectsDashboardScreen({
             title="Execution calendar"
             description="Executions recorded per UTC day. Days outside retained coverage are not zero-activity claims."
           >
-            <ActivityHeatmap heatmap={dashboard.heatmap} range={dashboard.range} />
+            <div className="grid gap-2">
+              <Select value={calendarMetric} onValueChange={(value) => setCalendarMetric(value as typeof calendarMetric)}>
+                <SelectTrigger size="sm" className="w-32" aria-label="Calendar metric"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="executions">Executions</SelectItem><SelectItem value="injections">Injections</SelectItem><SelectItem value="denials">Denials</SelectItem></SelectContent>
+              </Select>
+              <ActivityHeatmap heatmap={dashboard.heatmaps[calendarMetric]} range={dashboard.range} />
+            </div>
           </ChartFrame>
         )
+      case "variables":
+        return (
+          <ChartFrame key={widgetId} title="Environment variables" description="Current configured entries per environment. Entries are distinct from unique credential references.">
+            {dashboard.environmentInventory.length === 0 ? <EmptyAnalytics title="No environment entries" description="Configure an environment entry to see configuration size here." /> : <DistributionChart rows={dashboard.environmentInventory.map((row) => ({ id: row.id, label: row.projectName + " / " + row.environmentName, count: row.configuredVariables }))} ariaLabel="Configured environment entries per environment" />}
+          </ChartFrame>
+        )
+      case "findings":
+        return (
+          <ChartFrame key={widgetId} title="Configuration findings" description="Current attention findings grouped by engine kind. Counts are recorded findings, not risk scores.">
+            {dashboard.findingDistribution.length === 0 ? <EmptyAnalytics title="No findings recorded" description="No project configuration or execution finding is currently recorded." /> : <DistributionChart rows={dashboard.findingDistribution.map((row) => ({ ...row, label: humanizeEnum(row.id) }))} ariaLabel="Project findings by kind" />}
+          </ChartFrame>
+        )
+      case "executables":
+        return (
+          <ChartFrame key={widgetId} title="Executable usage" description="Executable identities ranked by recorded managed executions. Command arguments are never included.">
+            {dashboard.executables.length === 0 ? <EmptyAnalytics title="No executables recorded" description="Managed executables will be ranked once executions are recorded." /> : <DistributionChart rows={dashboard.executables.map((row) => ({ id: row.executable, label: row.executable, count: row.executions }))} ariaLabel="Managed executions per executable" />}
+          </ChartFrame>
+        )
+      case "timeline":
+        return (
+          <ChartFrame
+            key={widgetId}
+            className="@min-[62rem]:col-span-2"
+            title="Execution timeline"
+            description="Recent recorded start and completion times, positioned on one relative time scale. Unfinished bars describe records only; they do not confirm process liveness."
+            actions={
+              <ChartInfo
+                label="Execution timeline"
+                content="Scope: up to twelve newest executions in the selected period. Bars use recorded start and completion timestamps. When no completion exists, any recorded duration is shown as record metadata and labelled unfinished; liveness is never inferred."
+              />
+            }
+          >
+            {timelineRows.length === 0 ? (
+              <EmptyAnalytics title="No executions recorded" description="Recent executions will appear here once recorded." />
+            ) : (
+              <div className="grid gap-1.5">
+                {timelineRows.map(({ row, left, width, unfinished, startMs, endMs }) => (
+                  <button
+                    key={row.executionId}
+                    type="button"
+                    className="grid min-w-0 grid-cols-[minmax(0,10rem)_minmax(4rem,1fr)_auto] items-center gap-2 rounded-sm px-1 py-1 text-left text-xs transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none"
+                    onClick={() => onOpenExecution(row.executionId)}
+                    title={`${row.projectName}: ${new Date(startMs).toLocaleString()} → ${unfinished ? "unfinished record" : new Date(endMs).toLocaleString()}`}
+                  >
+                    <span className="min-w-0 truncate">
+                      {row.projectName}
+                      <span className="block truncate font-mono text-muted-foreground">{row.executable}</span>
+                    </span>
+                    <span className="relative h-3 overflow-hidden rounded-xs bg-muted/60" aria-hidden="true">
+                      <span
+                        className={unfinished ? "absolute top-0 left-(--timeline-left) h-full w-(--timeline-width) rounded-xs bg-status-warning/80" : "absolute top-0 left-(--timeline-left) h-full w-(--timeline-width) rounded-xs bg-primary/70"}
+                        style={{ "--timeline-left": `${left}%`, "--timeline-width": `${width}%` } as CSSProperties}
+                      />
+                    </span>
+                    <span className="flex items-center gap-1 font-mono tabular-nums text-muted-foreground">
+                      {formatDuration(row.durationMs)}
+                      {unfinished ? <Badge variant="outline">unfinished</Badge> : null}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </ChartFrame>
+        )
+
       case "forecast":
         return dashboard.forecast.enabled ? (
           <ChartFrame
@@ -763,14 +1073,14 @@ export function ProjectsDashboardScreen({
         return (
           <ChartFrame
             key={widgetId}
-            className="lg:col-span-2"
+            className="@min-[62rem]:col-span-2"
             title="Execution monitor"
             description="Unfinished execution records. Stale means the record is old; process liveness is not verified here and is never inferred."
           >
             {dashboard.active.length === 0 ? (
               <EmptyAnalytics title="No unfinished executions" description="No managed execution is currently unfinished." />
             ) : (
-              <Table>
+              <Table wide>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Project</TableHead>
@@ -821,8 +1131,9 @@ export function ProjectsDashboardScreen({
         return (
           <ChartFrame
             key={widgetId}
+            className="@min-[62rem]:col-span-2"
             title="Project attention"
-            description="Conditions derived from recorded metadata, not assumed risk. Each finding links to the project."
+            description="Recorded configuration and execution findings. Severity communicates the engine condition; it is not a synthesized risk score."
           >
             {dashboard.attention.length === 0 ? (
               <EmptyAnalytics
@@ -830,29 +1141,37 @@ export function ProjectsDashboardScreen({
                 description="No denied execution, stale record, missing reference, or unconfigured project was found."
               />
             ) : (
-              <ul className="grid max-h-64 gap-1 overflow-x-clip overflow-y-auto pr-1">
+              <ul className="grid max-h-72 gap-1 overflow-x-clip overflow-y-auto pr-1">
                 {dashboard.attention.slice(0, 50).map((finding, index) => (
-                  <li key={`${finding.projectId}-${finding.kind}-${index}`} className="border-b py-1 text-xs last:border-0">
-                    <button
-                      type="button"
-                      className="-ml-1 cursor-pointer rounded-sm px-1 font-medium underline-offset-3 transition-colors hover:bg-hover hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:no-underline disabled:opacity-60 motion-reduce:transition-none"
-                      disabled={!onOpenProject}
-                      onClick={() => onOpenProject?.(finding.projectName)}
-                    >
-                      {finding.projectName}
-                    </button>{" "}
-                    <span className="text-muted-foreground">{finding.detail}</span>
+                  <li key={`${finding.projectId}-${finding.kind}-${index}`} className="grid gap-1 border-b py-2 text-xs last:border-0">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Badge variant={finding.severity === "critical" ? "destructive" : "outline"}>
+                        {finding.severity}
+                      </Badge>
+                      <span className="font-medium text-muted-foreground">{humanizeEnum(finding.kind)}</span>
+                      <button
+                        type="button"
+                        className="-ml-1 cursor-pointer rounded-sm px-1 font-medium underline-offset-3 transition-colors hover:bg-hover hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:no-underline disabled:opacity-60 motion-reduce:transition-none"
+                        disabled={!onOpenProject}
+                        onClick={() => onOpenProject?.(finding.projectName)}
+                      >
+                        {finding.projectName}
+                      </button>
+                    </div>
+                    <p className="text-muted-foreground">{finding.detail}</p>
+                    <p><span className="font-medium">Action:</span> {finding.action}</p>
                   </li>
                 ))}
               </ul>
             )}
           </ChartFrame>
         )
+
       case "recent":
         return (
           <ChartFrame
             key={widgetId}
-            className="lg:col-span-3"
+            className="@min-[62rem]:col-span-3"
             title="Recent executions"
             description="Newest first, in this period. Inspect opens the stored execution detail and timeline."
             actions={
@@ -913,6 +1232,19 @@ export function ProjectsDashboardScreen({
           options={agentOptions}
           allLabel="All agents"
           disabled={agentOptions.length === 0}
+        />
+        <DashboardFilterSelect
+          label="Outcome"
+          value={outcome}
+          onChange={setOutcome}
+          options={[
+            { value: "completed", label: "Successful" },
+            { value: "failed", label: "Failed" },
+            { value: "denied", label: "Blocked" },
+            { value: "cancelled", label: "Cancelled" },
+            { value: "active", label: "Unfinished" },
+          ]}
+          allLabel="All outcomes"
         />
         <Button
           type="button"
@@ -1048,6 +1380,12 @@ export function ProjectsDashboardScreen({
                       : "recorded in period",
                 },
                 {
+                  id: "success-rate",
+                  label: "Execution success rate",
+                  value: successRate == null ? "—" : successRate + "%",
+                  hint: "finished executions only",
+                },
+                {
                   id: "attention",
                   label: "Projects requiring attention",
                   value: formatCount(dashboard.overview.attention),
@@ -1058,11 +1396,25 @@ export function ProjectsDashboardScreen({
               columns={6}
             />
 
-            <div className="grid min-w-0 gap-3 lg:grid-cols-3">
-              {layout.order
-                .filter((widgetId) => visibleWidgets.has(widgetId))
-                .map((widgetId) => renderWidget(widgetId))}
-            </div>
+            {PROJECT_SECTIONS.map((section) => {
+              const sectionWidgets = layout.order.filter(
+                (widgetId) => section.widgets.includes(widgetId) && visibleWidgets.has(widgetId),
+              )
+              if (sectionWidgets.length === 0) return null
+              return (
+                <section key={section.id} aria-labelledby={"projects-section-" + section.id} className="grid gap-2">
+                  <header className="grid gap-0.5 border-b pb-1.5">
+                    <h2 id={"projects-section-" + section.id} className="text-sm font-medium">
+                      {section.title}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">{section.description}</p>
+                  </header>
+                  <div className="grid min-w-0 gap-3 @min-[62rem]:grid-cols-3">
+                    {sectionWidgets.map((widgetId) => renderWidget(widgetId))}
+                  </div>
+                </section>
+              )
+            })}
 
             <DashboardCoverage coverage={dashboard.coverage} />
           </>

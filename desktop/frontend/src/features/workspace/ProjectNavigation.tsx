@@ -33,7 +33,6 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   SidebarGroup,
@@ -83,13 +82,39 @@ type VisibleRow =
   | { kind: "project"; id: string; project: ProjectSummary }
   | { kind: "environment"; id: string; project: ProjectSummary; environment: EnvironmentSummary }
 
+function readExpansion(vaultId: string | undefined): ReadonlySet<string> {
+  if (!vaultId) return new Set()
+  try {
+    const raw = localStorage.getItem("kavrix.sidebar.project-expansion.v1")
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    const rows = parsed[vaultId]
+    return new Set(Array.isArray(rows) ? rows.filter((row): row is string => typeof row === "string") : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function writeExpansion(vaultId: string | undefined, expanded: ReadonlySet<string>) {
+  if (!vaultId) return
+  try {
+    const raw = localStorage.getItem("kavrix.sidebar.project-expansion.v1")
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    parsed[vaultId] = [...expanded]
+    localStorage.setItem("kavrix.sidebar.project-expansion.v1", JSON.stringify(parsed))
+  } catch {
+    // Expansion is a presentation preference; storage failure never blocks navigation.
+  }
+}
+
 export function ProjectNavigation({
   projects,
   loading,
   error,
   destination,
+  vaultId,
   selectedProject,
   selectedEnvironment,
+  routeSuppressed = false,
   onSelectProject,
   onSelectEnvironment,
   environmentsByProject,
@@ -105,9 +130,14 @@ export function ProjectNavigation({
   /** Inventory load failure; rendered honestly instead of an empty list. */
   error?: string | null
   destination: ProjectsDestination
+  /** Active vault scopes persisted expansion without storing vault content. */
+  vaultId?: string
   selectedProject: string
   /** Selected environment name within the selected project, if any. */
   selectedEnvironment?: string | null
+  /** True while a management screen owns the route: no projects-mode row
+   * may render selected, so the sidebar keeps one active location. */
+  routeSuppressed?: boolean
   onSelectProject: (name: string) => void
   onSelectEnvironment: (projectName: string, environmentName: string) => void
   environmentsByProject: Record<string, ProjectEnvironmentsEntry>
@@ -120,9 +150,19 @@ export function ProjectNavigation({
   onAction: (action: ProjectSidebarAction) => void
 }) {
   const [query, setQuery] = useState("")
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [expanded, setExpandedState] = useState<ReadonlySet<string>>(() => readExpansion(vaultId))
   const [focusId, setFocusId] = useState<string | null>(null)
   const rowRefs = useRef(new Map<string, HTMLElement>())
+  const setExpanded = useCallback(
+    (update: (current: ReadonlySet<string>) => ReadonlySet<string>) => {
+      setExpandedState((current) => {
+        const next = update(current)
+        writeExpansion(vaultId, next)
+        return next
+      })
+    },
+    [vaultId],
+  )
 
   const needle = query.trim().toLowerCase()
   const searching = needle.length > 0
@@ -162,6 +202,19 @@ export function ProjectNavigation({
         .filter((row) => row.projectMatch || row.envs.length > 0),
     [projects, matchesSearch],
   )
+
+  useEffect(() => {
+    setExpandedState(readExpansion(vaultId))
+  }, [vaultId])
+
+  useEffect(() => {
+    if (loading) return
+    const known = new Set(projects.map((project) => project.id))
+    setExpanded((current) => {
+      const kept = [...current].filter((id) => known.has(id))
+      return kept.length === current.size ? current : new Set(kept)
+    })
+  }, [loading, projects, setExpanded])
 
   // External navigation sync: the selected project/env always expands and
   // its project row is highlighted distinctly from the active destination.
@@ -217,6 +270,12 @@ export function ProjectNavigation({
   function onListKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const index = visibleRows.findIndex((row) => row.id === focusId)
     if (index < 0) return
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault()
+      const next = event.key === "Home" ? visibleRows[0] : visibleRows[visibleRows.length - 1]
+      if (next) focusRow(next.id)
+      return
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault()
       const delta = event.key === "ArrowDown" ? 1 : -1
@@ -252,8 +311,8 @@ export function ProjectNavigation({
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton
-                isActive={destination === "dashboard"}
-                aria-current={destination === "dashboard" ? "page" : undefined}
+                isActive={destination === "dashboard" && !routeSuppressed}
+                aria-current={destination === "dashboard" && !routeSuppressed ? "page" : undefined}
                 tooltip="Projects dashboard"
                 onClick={onOpenDashboard}
               >
@@ -263,8 +322,8 @@ export function ProjectNavigation({
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton
-                isActive={destination === "inventory"}
-                aria-current={destination === "inventory" ? "page" : undefined}
+                isActive={destination === "inventory" && !routeSuppressed}
+                aria-current={destination === "inventory" && !routeSuppressed ? "page" : undefined}
                 tooltip="All projects"
                 onClick={onOpenAllProjects}
               >
@@ -284,7 +343,7 @@ export function ProjectNavigation({
           />
           <Input
             aria-label="Search projects and environments"
-            placeholder="Search projects and environments…"
+            placeholder="Search projects…"
             className="pr-8 pl-8 text-sm"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -312,8 +371,8 @@ export function ProjectNavigation({
         <SidebarGroupAction aria-label="New project" onClick={onCreate}>
           <Plus />
         </SidebarGroupAction>
-        <SidebarGroupContent className="min-h-0">
-          <ScrollArea className="h-full">
+        <SidebarGroupContent className="flex min-h-0 flex-1 flex-col">
+          <div className="no-scrollbar min-h-0 flex-1 overflow-x-clip overflow-y-auto">
             <div onKeyDown={onListKeyDown}>
               <SidebarMenu>
                 {loading ? (
@@ -325,8 +384,15 @@ export function ProjectNavigation({
                     {error}
                   </li>
                 ) : projects.length === 0 ? (
-                  <li className="px-2 py-3 text-sm text-muted-foreground group-data-[collapsible=icon]:hidden">
-                    No projects yet. Create one to group environments.
+                  <li className="mx-1 my-2 grid justify-items-start gap-2 rounded-md border border-dashed px-3 py-3 group-data-[collapsible=icon]:hidden">
+                    <FolderGit2 className="size-4 text-muted-foreground" aria-hidden="true" />
+                    <div className="grid gap-0.5">
+                      <p className="text-sm font-medium">No projects yet</p>
+                      <p className="text-xs text-muted-foreground">Group environments and runtime secret configuration by project.</p>
+                    </div>
+                    <Button type="button" size="sm" variant="outline" onClick={onCreate}>
+                      <Plus aria-hidden="true" /> Create project
+                    </Button>
                   </li>
                 ) : showEmptyFilter ? (
                   <li className="px-2 py-3 text-sm text-muted-foreground group-data-[collapsible=icon]:hidden">
@@ -350,11 +416,17 @@ export function ProjectNavigation({
                       filteredEnvironments={searching ? envs : null}
                       isExpanded={isExpanded(project)}
                       projectActive={
-                        destination === "workspace" && project.name === selectedProject
+                        destination === "workspace" &&
+                        project.name === selectedProject &&
+                        !routeSuppressed
                       }
                       associated={
                         project.name === selectedProject &&
-                        !(destination === "workspace" && project.name === selectedProject)
+                        !(
+                          destination === "workspace" &&
+                          project.name === selectedProject &&
+                          !routeSuppressed
+                        )
                       }
                       selectedEnvironment={
                         project.name === selectedProject ? (selectedEnvironment ?? null) : null
@@ -364,7 +436,7 @@ export function ProjectNavigation({
                         if (element) rowRefs.current.set(id, element)
                         else rowRefs.current.delete(id)
                       }}
-                      focused={focusId === `project:${project.id}`}
+                      focusId={focusId}
                       onFocusRow={focusRow}
                       onToggleExpand={() => toggleExpanded(project)}
                       onSelectProject={() => {
@@ -381,7 +453,7 @@ export function ProjectNavigation({
                 )}
               </SidebarMenu>
             </div>
-          </ScrollArea>
+          </div>
         </SidebarGroupContent>
       </SidebarGroup>
     </div>
@@ -398,7 +470,7 @@ function ProjectRow({
   selectedEnvironment,
   workspaceActive,
   registerRef,
-  focused,
+  focusId,
   onFocusRow,
   onToggleExpand,
   onSelectProject,
@@ -415,7 +487,7 @@ function ProjectRow({
   selectedEnvironment: string | null
   workspaceActive: boolean
   registerRef: (id: string, element: HTMLElement | null) => void
-  focused: boolean
+  focusId: string | null
   onFocusRow: (id: string) => void
   onToggleExpand: () => void
   onSelectProject: () => void
@@ -431,12 +503,33 @@ function ProjectRow({
   const entryError = envEntry?.status === "error" ? envEntry.message : null
 
   const row = (
-    <div className="flex items-center gap-0.5">
+    <div className="relative flex items-center">
+      <SidebarMenuButton
+        ref={(element) => registerRef(rowId, element)}
+        isActive={projectActive}
+        activeMark={false}
+        aria-current={projectActive ? "page" : undefined}
+        aria-label={
+          associated ? `${project.name} (current project)` : undefined
+        }
+        title={associated ? `${project.name} — current project` : undefined}
+        tooltip={project.name}
+        className={cn(
+          "min-w-0 flex-1 pr-8 pl-7",
+          associated && "ring-1 ring-primary/60 ring-inset",
+        )}
+        data-focused={focusId === rowId || undefined}
+        onFocus={() => onFocusRow(rowId)}
+        onClick={onSelectProject}
+      >
+        <EntityIcon icon={project.icon} color={color} className="size-4" />
+        <span className="group-data-[collapsible=icon]:sr-only">{project.name}</span>
+      </SidebarMenuButton>
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
-        className="size-5 shrink-0"
+        className="absolute top-1/2 left-1 z-10 size-5 shrink-0 -translate-y-1/2"
         aria-label={isExpanded ? `Collapse ${project.name}` : `Expand ${project.name}`}
         aria-expanded={isExpanded}
         disabled={project.environmentCount === 0}
@@ -450,26 +543,6 @@ function ProjectRow({
           <ChevronRight className="size-3" aria-hidden="true" />
         )}
       </Button>
-      <SidebarMenuButton
-        ref={(element) => registerRef(rowId, element)}
-        isActive={projectActive}
-        aria-current={projectActive ? "page" : undefined}
-        aria-label={
-          associated ? `${project.name} (current project)` : undefined
-        }
-        title={associated ? `${project.name} — current project` : undefined}
-        tooltip={project.name}
-        className={cn(
-          "min-w-0 flex-1",
-          associated && "ring-1 ring-primary/60 ring-inset",
-        )}
-        data-focused={focused || undefined}
-        onFocus={() => onFocusRow(rowId)}
-        onClick={onSelectProject}
-      >
-        <EntityIcon icon={project.icon} color={color} className="size-4" />
-        <span className="group-data-[collapsible=icon]:sr-only">{project.name}</span>
-      </SidebarMenuButton>
       <SidebarMenuBadge>{project.environmentCount}</SidebarMenuBadge>
     </div>
   )
@@ -488,7 +561,7 @@ function ProjectRow({
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem onClick={() => onAction({ kind: "edit-project", project })}>
-              <Pencil /> Edit project…
+              <Pencil /> Rename / edit project…
             </ContextMenuItem>
             <ContextMenuItem onClick={() => onAction({ kind: "duplicate-project", project })}>
               <Copy /> Duplicate project…
@@ -498,7 +571,7 @@ function ProjectRow({
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" onClick={() => onAction({ kind: "remove-project", project })}>
-              <Trash2 /> Remove project…
+              <Trash2 /> Delete project…
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
@@ -520,13 +593,9 @@ function ProjectRow({
                   key={environment.id}
                   project={project}
                   environment={environment}
-                  active={
-                    workspaceActive &&
-                    project.name === (projectActive ? project.name : "") &&
-                    selectedEnvironment === environment.name
-                  }
+                  active={workspaceActive && projectActive && selectedEnvironment === environment.name}
                   registerRef={registerRef}
-                  focused={focused}
+                  focusId={focusId}
                   onFocusRow={onFocusRow}
                   onSelect={() => onSelectEnvironment(environment)}
                   onAction={onAction}
@@ -547,7 +616,7 @@ function EnvironmentRow({
   environment,
   active,
   registerRef,
-  focused,
+  focusId,
   onFocusRow,
   onSelect,
   onAction,
@@ -556,22 +625,22 @@ function EnvironmentRow({
   environment: EnvironmentSummary
   active: boolean
   registerRef: (id: string, element: HTMLElement | null) => void
-  focused: boolean
+  focusId: string | null
   onFocusRow: (id: string) => void
   onSelect: () => void
   onAction: (action: ProjectSidebarAction) => void
 }) {
   const rowId = ENVIRONMENT_ROW_ID(environment.id)
   const row = (
-    <div className="flex items-center gap-1 pr-1 pl-7">
+    <div className="flex items-center gap-1 pr-1">
       <SidebarMenuButton
         ref={(element) => registerRef(rowId, element)}
         size="sm"
         isActive={active}
         aria-current={active ? "page" : undefined}
         tooltip={`${project.name} / ${environment.name}`}
-        className="min-w-0 flex-1"
-        data-focused={focused || undefined}
+        className="min-w-0 flex-1 pl-7"
+        data-focused={focusId === rowId || undefined}
         onFocus={() => onFocusRow(rowId)}
         onClick={onSelect}
       >
@@ -579,17 +648,17 @@ function EnvironmentRow({
         <span className="group-data-[collapsible=icon]:sr-only">{environment.name}</span>
         {environment.isDefault ? (
           <Star
-            className="size-3 shrink-0 fill-current text-muted-foreground"
+            className="size-3 shrink-0 fill-current text-muted-foreground group-data-[collapsible=icon]:hidden"
             aria-label="Default environment"
           />
         ) : null}
+        <span
+          className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums group-data-[collapsible=icon]:hidden"
+          title={`${environment.variableCount} variables${environment.sensitiveCount > 0 ? `, ${environment.sensitiveCount} sensitive` : ""}`}
+        >
+          {environment.variableCount > 0 ? environment.variableCount : null}
+        </span>
       </SidebarMenuButton>
-      <span
-        className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[collapsible=icon]:hidden"
-        title={`${environment.variableCount} variables${environment.sensitiveCount > 0 ? `, ${environment.sensitiveCount} sensitive` : ""}`}
-      >
-        {environment.variableCount > 0 ? environment.variableCount : null}
-      </span>
     </div>
   )
 
@@ -608,6 +677,9 @@ function EnvironmentRow({
           <ContextMenuItem onClick={() => onAction({ kind: "clone-environment", project, environment })}>
             <Copy /> Clone environment…
           </ContextMenuItem>
+          <ContextMenuItem onClick={() => onAction({ kind: "manage-environment", project, environment })}>
+            <Settings2 /> Manage variables
+          </ContextMenuItem>
           <ContextMenuItem
             disabled={environment.isDefault}
             onClick={() => onAction({ kind: "set-default-environment", project, environment })}
@@ -622,7 +694,7 @@ function EnvironmentRow({
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem variant="destructive" onClick={() => onAction({ kind: "remove-environment", project, environment })}>
-            <Trash2 /> Remove environment…
+            <Trash2 /> Delete environment…
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>

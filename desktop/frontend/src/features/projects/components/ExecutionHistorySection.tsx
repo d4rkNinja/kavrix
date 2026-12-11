@@ -91,8 +91,14 @@ export function ExecutionHistorySection({
                 <TableCell>
                   <Badge variant={executionStatusVariant(execution.status)}>{execution.status}</Badge>
                 </TableCell>
-                <TableCell className="font-mono text-xs">{execution.executable}</TableCell>
-                <TableCell className="text-xs">{execution.environmentNames.join(", ")}</TableCell>
+                <TableCell className="max-w-48 font-mono text-xs">
+                  <span className="block truncate" title={execution.executable}>{execution.executable}</span>
+                </TableCell>
+                <TableCell className="max-w-40 text-xs">
+                  <span className="block truncate" title={execution.environmentNames.join(", ")}>
+                    {execution.environmentNames.join(", ")}
+                  </span>
+                </TableCell>
                 <TableCell className="whitespace-nowrap text-xs">
                   {formatTimestamp(execution.requestedAt)}
                 </TableCell>

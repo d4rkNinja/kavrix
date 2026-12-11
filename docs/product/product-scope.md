@@ -6,7 +6,7 @@
 - Interactive terminal interface using Ratatui.
 - Native desktop interface using Tauri, React, and TypeScript. ADR 0007 approves the `desktop/frontend/` presentation workspace and ADR 0006 the single-package Tauri integration; the implemented onboarding shell remains evidence-bound per platform and is not a production desktop interface.
 - Windows, macOS, and Linux.
-- One Rust application engine, one Cargo package, one user-facing executable.
+- One Rust application engine and one Cargo package. ADR 0010 approves exactly two thin entry-point executables: the `kavrix` console CLI/TUI and the `kavrix-desktop` windowed desktop shell.
 - Encrypted local-file storage and direct zero-knowledge MongoDB storage.
 - Multiple independently encrypted vaults.
 - Simple and structured credentials, typed fields, folders, tags, notes, expiry/rotation metadata, version history.

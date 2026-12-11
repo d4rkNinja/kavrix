@@ -7,6 +7,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogScroll,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -86,13 +87,13 @@ export function PassphraseGeneratorDialog({
         }
       }}
     >
-      <DialogContent size="md" className="dialog-frame">
+      <DialogContent size="md" framed>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
 
-        <div className="dialog-scroll grid gap-4">
+        <DialogScroll className="grid gap-4">
           <div className="grid gap-2">
             <Label htmlFor="passphrase-reference-word">Reference word</Label>
             <Input
@@ -163,7 +164,7 @@ export function PassphraseGeneratorDialog({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
-        </div>
+        </DialogScroll>
 
         <DialogFooter className="sm:flex-wrap">
           <Button type="button" variant="outline" onClick={onClose}>

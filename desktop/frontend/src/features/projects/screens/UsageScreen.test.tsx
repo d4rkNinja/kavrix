@@ -67,10 +67,13 @@ function makeDashboardService(overrides: Partial<DashboardService> = {}): Dashbo
 
 describe("usage screen", () => {
   it("renders only backend-provided statistics and execution rows", async () => {
+    const user = userEvent.setup()
     render(<UsageScreen service={makeService()} dashboardService={makeDashboardService()} />)
     expect(await screen.findByText("/bin/echo")).toBeInTheDocument()
     // Overview metrics come from the analytics dashboards, not invented totals.
     expect(screen.getAllByText("Completed").length).toBeGreaterThan(0)
+    expect(screen.queryByText("Credential references")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "More metrics" }))
     expect(screen.getByText("Credential references")).toBeInTheDocument()
     expect(screen.getByText(`first ${formatTimestamp(stats.firstEventAt)}`)).toBeInTheDocument()
     expect(screen.queryByText(/2026-01-01T00:00:00/)).not.toBeInTheDocument()
@@ -216,7 +219,7 @@ describe("usage screen", () => {
       />,
     )
     await screen.findByText("/bin/echo")
-    await user.click(screen.getByRole("tab", { name: "Events" }))
+    await user.click(screen.getByRole("tab", { name: "All activity" }))
     expect(await screen.findByText("execution-requested")).toBeInTheDocument()
     expect(listUsageEvents).toHaveBeenCalledWith(expect.objectContaining({ limit: 50 }))
     await user.click(screen.getByRole("button", { name: "Load more events" }))
@@ -232,8 +235,8 @@ describe("usage screen", () => {
     expect(await screen.findByText("No agent-attributed executions recorded")).toBeInTheDocument()
     await user.click(screen.getByRole("tab", { name: "Policy" }))
     expect(await screen.findByText("No recorded policy denials in this period")).toBeInTheDocument()
-    expect(screen.getByText(/Attempts stopped before a record was/)).toBeInTheDocument()
-    await user.click(screen.getByRole("tab", { name: "Credential access" }))
+    expect(screen.getByText(/Attempts rejected before a durable execution context exists/)).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "Secret injections" }))
     const table = await screen.findByRole("table")
     expect(within(table).getByText("API key")).toBeInTheDocument()
   })
@@ -315,7 +318,7 @@ describe("usage screen", () => {
     )
     await screen.findByText("/bin/echo")
     expect(screen.getByText("Unfinished")).toBeInTheDocument()
-    await user.click(screen.getByRole("tab", { name: "Running processes" }))
+    await user.click(screen.getByRole("tab", { name: "Unfinished records" }))
     expect(await screen.findByText("stale — unverified")).toBeInTheDocument()
     expect(screen.getByText(/not proof a process is alive|does not verify process liveness/)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /stop|restart/i })).not.toBeInTheDocument()
@@ -373,7 +376,7 @@ describe("usage screen", () => {
     expect(csv.contents).not.toContain("\nrm -rf")
     expect(csv.contents).toContain('"echo ""hi""rm -rf /"')
     // Coverage honesty travels with the export, not just the screen.
-    expect(csv.contents).toContain("Denied attempts stopped before")
+    expect(csv.contents).toContain("Denied attempts rejected before")
     expect(csv.contents).toContain("Absence of a row")
 
     const markdown = buildActivityExport([hostile], "markdown", {

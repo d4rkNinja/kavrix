@@ -155,7 +155,7 @@ Use these distinctions consistently:
 10. The bare-grant creation comment is false in the legacy binary; `grant create` is the compatible form.
 11. The destroy MongoDB stdin-frame documentation contradicts implementation order; implementation order is the consistent choice but must be confirmed with fixtures/tests.
 12. npm self-update has no compatible meaning for a native Rust binary and must be replaced rather than copied.
-13. Tauri packaging and a single CLI/GUI executable have unresolved platform constraints, especially Windows console behavior.
+13. Tauri packaging still requires native install/update/removal evidence. ADR 0010 resolves the former single CLI/GUI executable constraint by approving synchronized `kavrix` and `kavrix-desktop` entry-point binaries over one engine.
 
 ## 8. Documentation conflicts discovered
 

@@ -211,6 +211,7 @@ export interface ProjectsOverview {
   linkedCredentials: number
   recordedAgentIdentities: number
   unattributedExecutions: number
+  successRate: number | null
 }
 
 export interface OutcomeBucket {
@@ -237,8 +238,10 @@ export interface ProjectConfigSummary {
   icon: string | null
   environments: number
   configuredVariables: number
+  directValues: number
   credentialReferences: number
   unresolvedReferences: number
+  resolvedReferences: number
   linkedCredentials: number
   recordedExecutions: number
   lastRecordedAt: string | null
@@ -284,6 +287,9 @@ export interface EnvironmentUsageRow {
   environmentId: string
   environmentName: string
   executions: number
+  successful: number
+  failed: number
+  denied: number
   configuredVariables: number
   credentialReferences: number
   missing: boolean
@@ -294,8 +300,10 @@ export interface AgentUsageRow {
   label: string
   source: string
   executions: number
+  successful: number
   deliveries: number
   denied: number
+  references: number
   lastRecordedAt: string | null
 }
 
@@ -354,7 +362,9 @@ export interface ProjectFinding {
   projectId: string
   projectName: string
   kind: string
+  severity: "info" | "warning" | "critical" | string
   detail: string
+  action: string
 }
 
 export interface ExecutionRow {
@@ -363,10 +373,40 @@ export interface ExecutionRow {
   projectName: string
   status: string
   requestedAt: string
+  startedAt: string | null
+  completedAt: string | null
   durationMs: number | null
   agentId: string | null
   environmentNames: string[]
   executable: string
+}
+
+export interface EnvironmentConfigRow {
+  id: string
+  projectId: string
+  projectName: string
+  environmentId: string
+  environmentName: string
+  configuredVariables: number
+  directValues: number
+  credentialReferences: number
+  unresolvedReferences: number
+  resolvedReferences: number
+}
+
+export interface ExecutableUsageRow {
+  executable: string
+  executions: number
+  successful: number
+  denied: number
+  references: number
+  lastRecordedAt: string | null
+}
+
+export interface ProjectHeatmaps {
+  executions: ActivityHeatmap
+  injections: ActivityHeatmap
+  denials: ActivityHeatmap
 }
 
 export interface ProjectsDashboard {
@@ -391,6 +431,10 @@ export interface ProjectsDashboard {
   failureClasses: FailureClassRow[]
   dependencies: CredentialDependencyEdge[]
   policyDenials: PolicyDenialGroup[]
+  environmentInventory: EnvironmentConfigRow[]
+  executables: ExecutableUsageRow[]
+  heatmaps: ProjectHeatmaps
+  findingDistribution: CategoryCount[]
 }
 
 export interface OutcomeCount {
@@ -410,6 +454,7 @@ export interface DashboardRequest {
   projectId?: string
   environmentId?: string
   agentId?: string
+  outcome?: string
   forecastMetric?: ForecastMetric
   forecastThreshold?: number
 }

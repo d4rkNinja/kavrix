@@ -14,10 +14,12 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogScroll,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PathInput } from "@/components/ui/path-input"
 import { ChevronDownIcon } from "lucide-react"
 import { SecretInput } from "@/features/onboarding/components/SecretInput"
 import type { KeyOperationReceipt, SecurityService, SecurityVerification } from "../contracts"
@@ -51,11 +53,13 @@ function ContextFields({
   value,
   onChange,
   disabled,
+  onPickKeyFile,
 }: {
   idPrefix: string
   value: ContextState
   onChange: (value: ContextState) => void
   disabled: boolean
+  onPickKeyFile?: (defaultPath?: string, mode?: "open" | "save") => Promise<string | null>
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -84,13 +88,15 @@ function ContextFields({
         </div>
         <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-key-file`}>Protected key-file override</Label>
-          <Input
+          <PathInput
             id={`${idPrefix}-key-file`}
             value={value.keyFile}
             disabled={disabled}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => onChange({ ...value, keyFile: event.target.value })}
+            placeholder="/path/to/owner.key"
+            browseLabel="Choose file…"
+            clearable
+            onBrowse={onPickKeyFile ? () => onPickKeyFile(value.keyFile || undefined, "open") : undefined}
+            onChange={(keyFile) => onChange({ ...value, keyFile })}
           />
         </div>
         <SecretInput
@@ -185,14 +191,14 @@ export function VerifySecurityDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent size="xl" className="dialog-frame">
+      <DialogContent size="xl" framed>
         <DialogHeader>
           <DialogTitle>Verify security integrity</DialogTitle>
           <DialogDescription>
             Performs one authenticated end-to-end verification. Inspection alone is not proof of integrity.
           </DialogDescription>
         </DialogHeader>
-        <div className="dialog-scroll grid gap-4">
+        <DialogScroll className="grid gap-4">
           <SecretInput
             id="security-verify-passphrase"
             label="Owner key passphrase"
@@ -214,7 +220,7 @@ export function VerifySecurityDialog({
               </AlertDescription>
             </Alert>
           ) : null}
-        </div>
+        </DialogScroll>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={() => close(false)}>Close</Button>
           <Button type="button" disabled={busy || passphrase.length === 0} onClick={() => void submit()}>
@@ -289,7 +295,7 @@ export function ChangePassphraseDialog({
   const stepNames = ["Authenticate", "Choose replacement", "Review"]
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent size="2xl" className="dialog-frame">
+      <DialogContent size="2xl" framed>
         <DialogHeader>
           <DialogTitle>Change owner key passphrase</DialogTitle>
           <DialogDescription>
@@ -297,7 +303,7 @@ export function ChangePassphraseDialog({
             previously copied key files.
           </DialogDescription>
         </DialogHeader>
-        <div className="dialog-scroll">
+        <DialogScroll>
         <div className="grid gap-4">
         <ol className="flex flex-wrap gap-2 text-xs" aria-label="Passphrase change steps">
           {stepNames.map((name, index) => (
@@ -356,7 +362,7 @@ export function ChangePassphraseDialog({
           <ReceiptNotice receipt={receipt} />
         </div>
         </div>
-        </div>
+        </DialogScroll>
         <DialogFooter>
           <Button
             type="button"
@@ -394,10 +400,12 @@ export function CopyProtectedKeyDialog({
   open,
   service,
   onOpenChange,
+  onPickKeyFile,
 }: {
   open: boolean
   service: SecurityService
   onOpenChange: (open: boolean) => void
+  onPickKeyFile?: (defaultPath?: string, mode?: "open" | "save") => Promise<string | null>
 }) {
   const [currentPassphrase, setCurrentPassphrase] = useState("")
   const [destination, setDestination] = useState("")
@@ -452,7 +460,7 @@ export function CopyProtectedKeyDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent size="2xl" className="dialog-frame">
+      <DialogContent size="2xl" framed>
         <DialogHeader>
           <DialogTitle>Create protected key copy</DialogTitle>
           <DialogDescription>
@@ -460,7 +468,7 @@ export function CopyProtectedKeyDialog({
             does not create independent access.
           </DialogDescription>
         </DialogHeader>
-        <div className="dialog-scroll grid gap-4">
+        <DialogScroll className="grid gap-4">
           <Alert variant="destructive">
             <AlertTitle>Same database authority</AlertTitle>
             <AlertDescription>
@@ -478,14 +486,14 @@ export function CopyProtectedKeyDialog({
           />
           <div className="grid gap-2">
             <Label htmlFor="copy-destination">Destination protected key file</Label>
-            <Input
+            <PathInput
               id="copy-destination"
               value={destination}
               disabled={busy}
-              autoComplete="off"
-              spellCheck={false}
               placeholder="/path/to/protected-copy.key"
-              onChange={(event) => setDestination(event.target.value)}
+              browseLabel="Choose destination…"
+              onBrowse={onPickKeyFile ? () => onPickKeyFile(destination || undefined, "save") : undefined}
+              onChange={setDestination}
             />
           </div>
           <SecretInput
@@ -534,10 +542,10 @@ export function CopyProtectedKeyDialog({
             />
             <span>I understand the copy carries the same whole-database authority.</span>
           </label>
-          <ContextFields idPrefix="copy-key" value={context} onChange={setContext} disabled={busy} />
+          <ContextFields idPrefix="copy-key" value={context} onChange={setContext} disabled={busy} onPickKeyFile={onPickKeyFile} />
           <OperationError message={error} />
           <ReceiptNotice receipt={receipt} />
-        </div>
+        </DialogScroll>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={() => close(false)}>Close</Button>
           <Button
@@ -565,10 +573,12 @@ export function CreateShareKeyDialog({
   open,
   service,
   onOpenChange,
+  onPickKeyFile,
 }: {
   open: boolean
   service: SecurityService
   onOpenChange: (open: boolean) => void
+  onPickKeyFile?: (defaultPath?: string, mode?: "open" | "save") => Promise<string | null>
 }) {
   const [currentPassphrase, setCurrentPassphrase] = useState("")
   const [destination, setDestination] = useState("")
@@ -619,12 +629,12 @@ export function CreateShareKeyDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent size="2xl" className="dialog-frame">
+      <DialogContent size="2xl" framed>
         <DialogHeader>
           <DialogTitle>Create whole-database share key</DialogTitle>
           <DialogDescription>Creates a one-time bootstrap key protected by a recipient passphrase.</DialogDescription>
         </DialogHeader>
-        <div className="dialog-scroll grid gap-4">
+        <DialogScroll className="grid gap-4">
           <Alert variant="destructive">
             <AlertTitle>Broad access warning</AlertTitle>
             <AlertDescription>
@@ -642,14 +652,14 @@ export function CreateShareKeyDialog({
           />
           <div className="grid gap-2">
             <Label htmlFor="share-destination">Share-key destination</Label>
-            <Input
+            <PathInput
               id="share-destination"
               value={destination}
               disabled={busy}
-              autoComplete="off"
-              spellCheck={false}
               placeholder="/path/to/share.key"
-              onChange={(event) => setDestination(event.target.value)}
+              browseLabel="Choose destination…"
+              onBrowse={onPickKeyFile ? () => onPickKeyFile(destination || undefined, "save") : undefined}
+              onChange={setDestination}
             />
           </div>
           <SecretInput
@@ -677,10 +687,10 @@ export function CreateShareKeyDialog({
             />
             <span>I understand this share key grants access to the whole database and is not individually revocable.</span>
           </label>
-          <ContextFields idPrefix="share-key" value={context} onChange={setContext} disabled={busy} />
+          <ContextFields idPrefix="share-key" value={context} onChange={setContext} disabled={busy} onPickKeyFile={onPickKeyFile} />
           <OperationError message={error} />
           <ReceiptNotice receipt={receipt} />
-        </div>
+        </DialogScroll>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={() => close(false)}>Close</Button>
           <Button

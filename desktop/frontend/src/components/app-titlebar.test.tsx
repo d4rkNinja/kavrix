@@ -42,6 +42,8 @@ describe("AppTitleBar", () => {
     // alone (duplicate-wordmark fix), decorative only.
     expect(screen.queryByText("Kavrix")).not.toBeInTheDocument()
     expect(document.querySelector('[data-slot="titlebar-mark"]')).not.toBeNull()
+    expect(screen.getByRole("button", { name: "Show notifications" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Application menu" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Switch to dark theme" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /window/i })).not.toBeInTheDocument()
   })

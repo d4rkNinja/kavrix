@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react"
-import { Bot, Check, Copy, Download, Terminal } from "lucide-react"
+import { useMemo, useState, type ReactNode } from "react"
+import { Bot, Check, Copy, Download, RotateCcw, Terminal } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogScroll,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -20,6 +21,112 @@ import {
   type AgentInstructionsFormat,
   type AgentInstructionsInput,
 } from "./agent-instructions"
+
+type PromptBlock =
+  | { type: "heading"; level: 1 | 2; text: string }
+  | { type: "paragraph"; text: string }
+  | { type: "bullet"; text: string; nested: boolean }
+  | { type: "code"; text: string }
+
+/** Render inline markdown code spans without interpreting any other markdown. */
+function inlinePromptText(text: string): ReactNode {
+  return text.split(/(`[^`]+`)/g).map((part, index) => {
+    if (part.length > 1 && part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <code key={index} className="rounded-sm bg-background px-1 py-px font-mono text-xs">
+          {part.slice(1, -1)}
+        </code>
+      )
+    }
+    return <span key={index}>{part}</span>
+  })
+}
+
+/**
+ * Present the generated markdown as readable instructions rather than one
+ * monospaced wall. Copying still uses the exact generated markdown; this is
+ * presentation only. Only the template's own heading, bullet, and fenced-code
+ * structure is interpreted — metadata is already markdown-inert.
+ */
+function promptBlocks(markdown: string): PromptBlock[] {
+  const blocks: PromptBlock[] = []
+  let inCode = false
+  let codeLines: string[] = []
+  for (const line of markdown.split(String.fromCharCode(10))) {
+    if (line.startsWith("```")) {
+      if (inCode) {
+        blocks.push({ type: "code", text: codeLines.join(String.fromCharCode(10)) })
+        codeLines = []
+        inCode = false
+      } else {
+        inCode = true
+      }
+      continue
+    }
+    if (inCode) {
+      codeLines.push(line)
+      continue
+    }
+    if (!line.trim()) continue
+    if (line.startsWith("# ")) {
+      blocks.push({ type: "heading", level: 1, text: line.slice(2) })
+    } else if (line.startsWith("## ")) {
+      blocks.push({ type: "heading", level: 2, text: line.slice(3) })
+    } else if (/^\s*- /.test(line)) {
+      blocks.push({ type: "bullet", text: line.replace(/^\s*- /, ""), nested: /^\s+/.test(line) })
+    } else {
+      blocks.push({ type: "paragraph", text: line })
+    }
+  }
+  if (inCode) blocks.push({ type: "code", text: codeLines.join(String.fromCharCode(10)) })
+  return blocks
+}
+
+function AgentPromptPreview({ markdown }: { markdown: string }) {
+  const blocks = useMemo(() => promptBlocks(markdown), [markdown])
+  return (
+    <div
+      aria-label="Agent instructions preview"
+      role="document"
+      tabIndex={0}
+      className="max-h-96 overflow-auto rounded-lg bg-muted p-3 text-sm leading-relaxed break-words outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      <div className="grid gap-2">
+        {blocks.map((block, index) => {
+          if (block.type === "heading") {
+            return (
+              <h3
+                key={index}
+                className={block.level === 1 ? "text-sm font-semibold" : "pt-1 text-sm font-semibold"}
+              >
+                {block.text}
+              </h3>
+            )
+          }
+          if (block.type === "code") {
+            return (
+              <pre
+                key={index}
+                className="overflow-x-auto rounded-md bg-background p-2 font-mono text-xs leading-relaxed whitespace-pre"
+              >
+                {block.text}
+              </pre>
+            )
+          }
+          if (block.type === "bullet") {
+            return (
+              <div key={index} className={block.nested ? "flex gap-2 pl-4" : "flex gap-2"}>
+                <span aria-hidden="true" className="shrink-0 text-muted-foreground">•</span>
+                <span className="min-w-0">{inlinePromptText(block.text)}</span>
+              </div>
+            )
+          }
+          return <p key={index}>{inlinePromptText(block.text)}</p>
+        })}
+      </div>
+    </div>
+  )
+}
 
 interface CopyState {
   kind: "prompt" | "command" | null
@@ -47,10 +154,13 @@ export function AgentInstructionsDialog({
   open,
   onOpenChange,
   input,
+  onRegenerate,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   input: AgentInstructionsInput
+  /** Reload the metadata feeding the generator. The preview itself is derived and updates automatically. */
+  onRegenerate?: () => void
 }) {
   const [format, setFormat] = useState<AgentInstructionsFormat>("conversation")
   const [includeNames, setIncludeNames] = useState(false)
@@ -115,7 +225,7 @@ export function AgentInstructionsDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent size="2xl" className="dialog-frame">
+      <DialogContent size="2xl" framed>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Bot className="size-4" /> Agent instructions
@@ -127,11 +237,14 @@ export function AgentInstructionsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="dialog-scroll grid content-start gap-4">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <span className="text-sm text-muted-foreground">
-              {input.projectName} · {input.environmentName}
-            </span>
+        <DialogScroll className="grid content-start gap-4">
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="flex min-w-0 items-center gap-1 text-sm" aria-label="Project and environment">
+                <span className="truncate font-medium">{input.projectName}</span>
+                <span aria-hidden="true" className="text-muted-foreground">/</span>
+                <span className="truncate text-muted-foreground">{input.environmentName}</span>
+              </span>
             <ToggleGroup
               aria-label="Prompt format"
               value={[format]}
@@ -145,7 +258,13 @@ export function AgentInstructionsDialog({
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1">
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3">
+              {onRegenerate ? (
+                <Button type="button" variant="ghost" size="xs" onClick={onRegenerate}>
+                  <RotateCcw /> Regenerate
+                </Button>
+              ) : null}
               <span className="flex items-center gap-2">
                 <Switch
                   id="agent-instructions-names"
@@ -182,12 +301,7 @@ export function AgentInstructionsDialog({
             </div>
           </div>
 
-          <pre
-            aria-label="Agent instructions preview"
-            className="max-h-96 overflow-auto rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words"
-          >
-            {prompt}
-          </pre>
+          <AgentPromptPreview markdown={prompt} />
 
           <p className="text-xs text-muted-foreground">
             {format === "conversation"
@@ -200,7 +314,7 @@ export function AgentInstructionsDialog({
               Clipboard write failed. Select the preview text and copy it manually.
             </p>
           ) : null}
-        </div>
+        </DialogScroll>
 
         <DialogFooter>
           <Button

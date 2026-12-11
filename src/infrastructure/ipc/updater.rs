@@ -4,7 +4,7 @@
 //! plugin. This module only serializes metadata, coordinates concurrency,
 //! reports progress, and gates restart/install lifecycle transitions.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
@@ -22,15 +22,52 @@ pub(crate) const UPDATER_PROGRESS_EVENT: &str = "kavrix://updater-progress";
 #[derive(Debug, Default, Clone)]
 pub(crate) struct DesktopExecutionActivity {
     active: Arc<AtomicUsize>,
+    update_installing: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExecutionActivityConflict {
+    UpdateInstalling,
+    ExecutionActive,
 }
 
 impl DesktopExecutionActivity {
-    #[must_use]
-    pub(crate) fn track(&self) -> DesktopExecutionActivityGuard {
-        self.active.fetch_add(1, Ordering::SeqCst);
-        DesktopExecutionActivityGuard {
-            activity: self.active.clone(),
+    /// Starts tracking a managed execution unless update installation has
+    /// entered the process-exit critical section. The check/increment/check
+    /// sequence pairs with `begin_update_install` using `SeqCst` ordering so a
+    /// concurrent execution cannot slip through after installation observes
+    /// a zero execution count.
+    pub(crate) fn track(&self) -> Result<DesktopExecutionActivityGuard, ExecutionActivityConflict> {
+        if self.update_installing.load(Ordering::SeqCst) {
+            return Err(ExecutionActivityConflict::UpdateInstalling);
         }
+        self.active.fetch_add(1, Ordering::SeqCst);
+        if self.update_installing.load(Ordering::SeqCst) {
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            return Err(ExecutionActivityConflict::UpdateInstalling);
+        }
+        Ok(DesktopExecutionActivityGuard {
+            activity: self.active.clone(),
+        })
+    }
+
+    /// Enters the update install/restart critical section only when no
+    /// desktop-managed execution is active. The returned guard releases the
+    /// critical section if installation fails before process exit.
+    pub(crate) fn begin_update_install(
+        &self,
+    ) -> Result<DesktopUpdateInstallGuard, ExecutionActivityConflict> {
+        if self.update_installing.swap(true, Ordering::SeqCst) {
+            return Err(ExecutionActivityConflict::UpdateInstalling);
+        }
+        if self.active_count() != 0 {
+            self.update_installing.store(false, Ordering::SeqCst);
+            return Err(ExecutionActivityConflict::ExecutionActive);
+        }
+        Ok(DesktopUpdateInstallGuard {
+            update_installing: self.update_installing.clone(),
+            armed: true,
+        })
     }
 
     #[must_use]
@@ -47,6 +84,30 @@ pub(crate) struct DesktopExecutionActivityGuard {
 impl Drop for DesktopExecutionActivityGuard {
     fn drop(&mut self) {
         self.activity.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct DesktopUpdateInstallGuard {
+    update_installing: Arc<AtomicBool>,
+    armed: bool,
+}
+
+impl DesktopUpdateInstallGuard {
+    /// Marks installation as successfully completed. The critical section is
+    /// intentionally retained for the remaining lifetime of this process so no
+    /// new managed execution starts from an already-replaced application image
+    /// while the required restart is pending.
+    pub(crate) fn complete(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for DesktopUpdateInstallGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.update_installing.store(false, Ordering::SeqCst);
+        }
     }
 }
 
@@ -169,6 +230,28 @@ fn update_metadata(update: &Update) -> Value {
     })
 }
 
+fn updater_configured(app: &AppHandle) -> bool {
+    let Some(config) = app.config().plugins.0.get("updater") else {
+        return false;
+    };
+    let pubkey_configured = config
+        .get("pubkey")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.trim().is_empty());
+    let endpoint_configured = config
+        .get("endpoints")
+        .and_then(Value::as_array)
+        .is_some_and(|endpoints| {
+            !endpoints.is_empty()
+                && endpoints.iter().all(|endpoint| {
+                    endpoint
+                        .as_str()
+                        .is_some_and(|url| url.starts_with("https://"))
+                })
+        });
+    pubkey_configured && endpoint_configured
+}
+
 fn status_json(
     app: &AppHandle,
     state: &DesktopUpdaterState,
@@ -184,7 +267,7 @@ fn status_json(
         "buildProfile": if cfg!(debug_assertions) { "debug" } else { "release" },
         "targetOs": std::env::consts::OS,
         "targetArch": std::env::consts::ARCH,
-        "configured": app.updater().is_ok(),
+        "configured": updater_configured(app),
         "phase": inner.phase.as_str(),
         "lastCheckedAt": inner.last_checked_at,
         "lastError": inner.last_error,
@@ -193,6 +276,13 @@ fn status_json(
         "downloadedBytes": inner.downloaded_bytes,
         "totalBytes": inner.total_bytes,
         "activeExecutions": active_executions,
+        // The official updater's Windows NSIS handoff uses the configured
+        // passive mode plus its default restart-after-install behavior. That
+        // installer exits this process directly and relaunches it; the install
+        // IPC promise is therefore not expected to resolve on Windows. Other
+        // desktop update paths return successfully and require an explicit
+        // application restart action.
+        "installerRestartBehavior": if cfg!(target_os = "windows") { "automatic" } else { "manual" },
         "restartRequired": inner.phase == UpdaterPhase::RestartRequired,
     }))
 }
@@ -210,21 +300,62 @@ fn busy_error() -> IpcError {
     )
 }
 
-fn begin_operation(
-    state: &DesktopUpdaterState,
-    phase: UpdaterPhase,
-) -> Result<Option<Update>, IpcError> {
+fn begin_operation(state: &DesktopUpdaterState, phase: UpdaterPhase) -> Result<(), IpcError> {
     let mut inner = lock_inner(state)?;
     if inner.phase.busy() {
         return Err(busy_error());
     }
     inner.phase = phase;
     inner.last_error = None;
-    if phase == UpdaterPhase::Downloading {
-        inner.downloaded_bytes = 0;
-        inner.total_bytes = None;
+    Ok(())
+}
+
+fn validate_download_start(
+    phase: UpdaterPhase,
+    update_version: Option<&str>,
+    downloaded_version: Option<&str>,
+) -> Result<(), IpcError> {
+    if phase.busy() {
+        return Err(busy_error());
     }
-    Ok(inner.update.clone())
+    let Some(update_version) = update_version else {
+        return Err(ipc_error_named(
+            "validation",
+            "no available update has been checked",
+        ));
+    };
+    if let Some(downloaded_version) = downloaded_version {
+        if downloaded_version == update_version {
+            return Err(conflict_error(
+                "the checked update has already been downloaded",
+            ));
+        }
+        return Err(conflict_error(
+            "the downloaded update no longer matches the checked update; check again",
+        ));
+    }
+    Ok(())
+}
+
+fn begin_download(state: &DesktopUpdaterState) -> Result<Update, IpcError> {
+    let mut inner = lock_inner(state)?;
+    validate_download_start(
+        inner.phase,
+        inner.update.as_ref().map(|update| update.version.as_str()),
+        inner
+            .downloaded
+            .as_ref()
+            .map(|downloaded| downloaded.version.as_str()),
+    )?;
+    let update = inner
+        .update
+        .clone()
+        .ok_or_else(|| ipc_error_named("validation", "no available update has been checked"))?;
+    inner.phase = UpdaterPhase::Downloading;
+    inner.last_error = None;
+    inner.downloaded_bytes = 0;
+    inner.total_bytes = None;
+    Ok(update)
 }
 
 fn fail_operation(
@@ -318,16 +449,21 @@ pub(crate) async fn updater_check(
 ) -> Result<Value, IpcError> {
     begin_operation(&state, UpdaterPhase::Checking)?;
     emit_progress(&app_handle, json!({"phase":"checking","state":"started"}));
-    let updater = match app_handle.updater() {
-        Ok(updater) => updater,
-        Err(_) => {
-            let error = ipc_error_named(
-                "configuration",
-                "signed updater support is not configured for this build",
-            );
-            fail_operation(&state, &app_handle, UpdaterPhase::Checking, &error);
-            return Err(error);
-        }
+    if !updater_configured(&app_handle) {
+        let error = ipc_error_named(
+            "configuration",
+            "signed updater support is not configured for this build",
+        );
+        fail_operation(&state, &app_handle, UpdaterPhase::Checking, &error);
+        return Err(error);
+    }
+    let Ok(updater) = app_handle.updater() else {
+        let error = ipc_error_named(
+            "configuration",
+            "signed updater support is not configured for this build",
+        );
+        fail_operation(&state, &app_handle, UpdaterPhase::Checking, &error);
+        return Err(error);
     };
     match updater.check().await {
         Ok(Some(update)) => {
@@ -368,6 +504,9 @@ pub(crate) async fn updater_check(
             );
         }
         Err(error) => {
+            if let Ok(mut inner) = lock_inner(&state) {
+                inner.last_checked_at = Some(now_timestamp());
+            }
             let error = updater_error(&error);
             fail_operation(&state, &app_handle, UpdaterPhase::Checking, &error);
             return Err(error);
@@ -382,12 +521,7 @@ pub(crate) async fn updater_download(
     state: State<'_, DesktopUpdaterState>,
     activity: State<'_, DesktopExecutionActivity>,
 ) -> Result<Value, IpcError> {
-    let Some(update) = begin_operation(&state, UpdaterPhase::Downloading)? else {
-        return Err(ipc_error_named(
-            "validation",
-            "no available update has been checked",
-        ));
-    };
+    let update = begin_download(&state)?;
     let version = update.version.clone();
     let event_handle = app_handle.clone();
     let mut downloaded = 0_u64;
@@ -457,11 +591,19 @@ pub(crate) async fn updater_install(
     activity: State<'_, DesktopExecutionActivity>,
     close_state: State<'_, DesktopCloseState>,
 ) -> Result<Value, IpcError> {
-    if activity.active_count() != 0 {
-        return Err(conflict_error(
-            "a managed execution is active; wait for it to finish before installing an update",
-        ));
-    }
+    // Enter the execution critical section before mutating updater state. If
+    // validation or another update operation rejects install, the updater must
+    // remain retryable instead of becoming stuck in the installing phase.
+    let install_guard = activity
+        .begin_update_install()
+        .map_err(|conflict| match conflict {
+            ExecutionActivityConflict::ExecutionActive => conflict_error(
+                "a managed execution is active; wait for it to finish before installing an update",
+            ),
+            ExecutionActivityConflict::UpdateInstalling => {
+                conflict_error("an update installation is already in progress")
+            }
+        })?;
     let (update, bytes) = {
         let mut inner = lock_inner(&state)?;
         if inner.phase.busy() {
@@ -512,6 +654,7 @@ pub(crate) async fn updater_install(
                 &app_handle,
                 json!({"phase":"restart-required","state":"completed"}),
             );
+            install_guard.complete();
         }
         Err(error) => {
             close_state.clear_close();
@@ -526,9 +669,25 @@ pub(crate) async fn updater_install(
 #[tauri::command]
 pub(crate) async fn updater_restart(
     app_handle: tauri::AppHandle,
+    state: State<'_, DesktopUpdaterState>,
     activity: State<'_, DesktopExecutionActivity>,
     close_state: State<'_, DesktopCloseState>,
 ) -> Result<(), IpcError> {
+    {
+        let inner = lock_inner(&state)?;
+        if inner.phase != UpdaterPhase::RestartRequired {
+            return Err(ipc_error_named(
+                "validation",
+                "no installed update is waiting for restart",
+            ));
+        }
+    }
+    // Successful installation completes the install guard intentionally,
+    // leaving the process-lifetime update critical section active. That
+    // critical section is what blocks new executions while restart is pending,
+    // so reacquiring it here would falsely report a concurrent install. The
+    // zero-count check is defense in depth for state corruption or a future
+    // transition that reaches restart-required without that invariant.
     if activity.active_count() != 0 {
         return Err(conflict_error(
             "a managed execution is active; wait for it to finish before restarting",
@@ -543,15 +702,22 @@ pub(crate) async fn updater_restart(
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use super::{DesktopExecutionActivity, UpdaterPhase};
+    use super::{
+        DesktopExecutionActivity, DesktopUpdaterState, UpdaterPhase, begin_download,
+        validate_download_start,
+    };
 
     #[test]
     fn execution_activity_guard_is_exactly_once() {
         let activity = DesktopExecutionActivity::default();
         assert_eq!(activity.active_count(), 0);
         {
-            let _first = activity.track();
-            let _second = activity.track();
+            let _first = activity
+                .track()
+                .expect("test execution tracking must succeed");
+            let _second = activity
+                .track()
+                .expect("test execution tracking must succeed");
             assert_eq!(activity.active_count(), 2);
         }
         assert_eq!(activity.active_count(), 0);
@@ -567,10 +733,60 @@ mod tests {
     }
 
     #[test]
+    fn update_install_critical_section_blocks_new_executions() {
+        let activity = DesktopExecutionActivity::default();
+        let install = activity
+            .begin_update_install()
+            .expect("first install critical section must succeed");
+        assert!(activity.track().is_err());
+        assert!(activity.begin_update_install().is_err());
+        drop(install);
+        assert!(activity.track().is_ok());
+    }
+
+    #[test]
+    fn completed_install_blocks_executions_until_process_restart() {
+        let activity = DesktopExecutionActivity::default();
+        let install = activity
+            .begin_update_install()
+            .expect("first install critical section must succeed");
+        install.complete();
+        assert!(activity.track().is_err());
+        assert!(activity.begin_update_install().is_err());
+    }
+
+    #[test]
+    fn rejected_download_without_checked_update_does_not_mark_busy() {
+        let state = DesktopUpdaterState::default();
+        let Err(error) = begin_download(&state) else {
+            panic!("download without a checked update must fail")
+        };
+        assert_eq!(error.category, "validation");
+        let inner = state.inner.lock().expect("test state lock must succeed");
+        assert_eq!(inner.phase, UpdaterPhase::Idle);
+    }
+
+    #[test]
+    fn duplicate_download_of_same_checked_update_is_rejected() {
+        let error = validate_download_start(UpdaterPhase::Downloaded, Some("1.2.3"), Some("1.2.3"))
+            .expect_err("downloading the same checked update twice must fail");
+        assert_eq!(error.category, "conflict");
+        assert!(
+            validate_download_start(UpdaterPhase::Downloaded, Some("1.2.4"), Some("1.2.3"))
+                .is_err(),
+            "a stale downloaded artifact must require a fresh check"
+        );
+    }
+
+    #[test]
     fn atomic_counter_does_not_underflow_in_guard_order() {
         let activity = DesktopExecutionActivity::default();
-        let first = activity.track();
-        let second = activity.track();
+        let first = activity
+            .track()
+            .expect("test execution tracking must succeed");
+        let second = activity
+            .track()
+            .expect("test execution tracking must succeed");
         drop(first);
         assert_eq!(activity.active.load(Ordering::SeqCst), 1);
         drop(second);

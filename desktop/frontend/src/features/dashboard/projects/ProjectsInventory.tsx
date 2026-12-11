@@ -61,7 +61,7 @@ export function ProjectsInventory({
           }
         />
       ) : (
-        <div className="overflow-hidden rounded-lg border">
+        <div className="min-w-0 overflow-hidden rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>

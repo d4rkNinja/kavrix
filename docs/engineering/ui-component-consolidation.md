@@ -250,7 +250,7 @@ second animation library. The scan is CSS-only and reduced-motion aware.
   corners. Presets never change layout or semantics.
 - **Density:** `--density-control` and `--density-form-gap` joined the
   row/nav/pad tokens; inputs, default select triggers, textareas, field
-  groups, and `advanced-data-table` rows consume them. Measured in the
+  groups, and table rows consume them. Measured in the
   running preview: nav 28/32/40px, input 28/32/36px, data row 49/57/65px.
 - **Matrix primitives used with real data:** `HealthMatrix` on the
   credentials dashboard (engine health findings plus healthy credentials) and
@@ -371,3 +371,19 @@ second animation library. The scan is CSS-only and reduced-motion aware.
   the complete execution-detail shape (`runnerProcessId` and typed timeline
   events), so the detail sheet can be exercised honestly in `preview.html`.
   This is mock evidence only, not production Tauri evidence.
+
+## Input selection consolidation (2026-12-10)
+
+- **Entity identity pickers:** `ColorPicker`, `IconPicker`, `IconColorPicker`,
+  and `EntityAppearancePreview` are the single system-wide implementations
+  for project/folder/tag appearance. `EntityAppearanceEditor` remains only a
+  compatibility wrapper over `IconColorPicker`; feature code must not create
+  private palettes, icon catalogs, or free-text icon/color fields.
+- **Path input:** `components/ui/path-input.tsx` is the shared assisted path
+  field used where native file/directory selection is appropriate. Manual
+  entry remains available, but picker invocation is injected by the feature
+  shell so the control stays presentation-only.
+- **Color safety:** tag badges/chips and picker swatches sanitize stored
+  legacy color strings through the shared palette helpers before using them
+  in CSS custom properties. Unsafe legacy text is preserved in the vault but
+  rendered through safe fallbacks.

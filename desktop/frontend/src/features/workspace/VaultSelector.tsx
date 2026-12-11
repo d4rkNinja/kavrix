@@ -43,15 +43,15 @@ export function VaultSelector({
         render={
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             aria-label={`${labelFor(activeVaultId ?? "")}, unlocked. Open vault switcher.`}
             title={activeVaultId ? `Vault ${activeVaultId} — unlocked. Switch vault` : "Switch vault"}
-            className="h-auto w-full justify-between gap-2 px-2 py-2 group-data-[collapsible=icon]:size-9 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
+            className="relative h-auto w-full justify-between gap-2 rounded-md px-2 py-1.5 group-data-[collapsible=icon]:size-9 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
           />
         }
       >
         <span className="flex min-w-0 items-center gap-2">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+          <span className="flex size-4 shrink-0 items-center justify-center text-sidebar-foreground">
             <Vault className="size-4" aria-hidden="true" />
           </span>
           <span className="grid min-w-0 text-left leading-tight group-data-[collapsible=icon]:hidden">

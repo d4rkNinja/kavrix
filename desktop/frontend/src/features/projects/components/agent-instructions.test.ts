@@ -46,7 +46,7 @@ describe("generateAgentInstructions", () => {
     expect(prompt).toContain("kavrix env list 'Karnsha API' --json")
     expect(prompt).toContain("kavrix env show 'Karnsha API' production --variables --json")
     expect(prompt).toContain(
-      "kavrix run --project 'Karnsha API' --environment production --confirm -- <executable> [args...]",
+      "kavrix run --project 'Karnsha API' --environment production -- <executable> [args...]",
     )
     expect(prompt).toContain(
       "kavrix run --project 'Karnsha API' --environment production --dry-run -- <executable> [args...]",
@@ -84,7 +84,7 @@ describe("generateAgentInstructions", () => {
     expect(prompt).toContain("kavrix project root show 'Karnsha API'")
     expect(prompt).toContain("kavrix run-config list 'Karnsha API' --json")
     expect(prompt).toContain(
-      "kavrix run --project 'Karnsha API' --run-config 'Dev server' --confirm",
+      "kavrix run --project 'Karnsha API' --run-config 'Dev server'",
     )
     expect(prompt).toContain(
       "kavrix run --project 'Karnsha API' --run-config Migrations --dry-run",
@@ -125,7 +125,11 @@ describe("generateAgentInstructions", () => {
       },
       "conversation",
     )
-    expect(prompt.match(/--run-config Dev --confirm/g)).toHaveLength(1)
+    const runLines = prompt.split(String.fromCharCode(10)).filter((line) => line.includes("--run-config Dev"))
+    expect(runLines).toEqual([
+      "kavrix run --project 'Karnsha API' --run-config Dev",
+      "kavrix run --project 'Karnsha API' --run-config Dev --dry-run",
+    ])
     expect(prompt).not.toContain("Cfg 19")
   })
 
@@ -228,13 +232,13 @@ describe("sanitizePromptLabel", () => {
 describe("agentExecutionCommand", () => {
   it("quotes names with spaces for shell display", () => {
     expect(agentExecutionCommand({ projectName: "Karnsha API", environmentName: "prod eu" })).toBe(
-      "kavrix run --project 'Karnsha API' --environment 'prod eu' --confirm -- <executable> [args...]",
+      "kavrix run --project 'Karnsha API' --environment 'prod eu' -- <executable> [args...]",
     )
   })
 
   it("keeps simple names unquoted", () => {
     expect(agentExecutionCommand({ projectName: "karnsha", environmentName: "production" })).toBe(
-      "kavrix run --project karnsha --environment production --confirm -- <executable> [args...]",
+      "kavrix run --project karnsha --environment production -- <executable> [args...]",
     )
   })
 })

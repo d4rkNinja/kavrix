@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/combobox"
 import { cn } from "@/lib/utils"
 import type { OrganizationService, TagDetails } from "../contracts"
+import { safeCssColor } from "@/components/pickers"
 import { tagBadgeForeground } from "../tag-color"
 import { normalizeTagName } from "../tag-name"
 
@@ -131,16 +132,17 @@ export function TagPicker({
       <ComboboxChips ref={anchor} className={cn(disabled && "opacity-50")}>
         {selected.map((tag) => {
           const details = available.find((item) => item.normalizedName === normalizeTagName(tag))
+          const surfaceColor = safeCssColor(details?.color)
           return (
             <ComboboxChip
                 key={tag}
                 showRemove={false}
-                className={details?.color ? "tag-badge-surface" : undefined}
+                className={surfaceColor ? "tag-badge-surface" : undefined}
                 style={
-                  details?.color
+                  surfaceColor
                     ? ({
-                        "--tag-badge-bg": details.color,
-                        "--tag-badge-fg": tagBadgeForeground(details.color),
+                        "--tag-badge-bg": surfaceColor,
+                        "--tag-badge-fg": tagBadgeForeground(surfaceColor),
                       } as CSSProperties)
                     : undefined
                 }
@@ -174,10 +176,10 @@ export function TagPicker({
         <ComboboxList>
           {filtered.map((tag) => (
             <ComboboxItem key={tag.id} value={tag.name}>
-              {tag.color ? (
+              {safeCssColor(tag.color) ? (
                 <span
                   className="size-2 shrink-0 rounded-full bg-(--tag-color)"
-                  style={{ "--tag-color": tag.color } as CSSProperties}
+                  style={{ "--tag-color": safeCssColor(tag.color) ?? "transparent" } as CSSProperties}
                 />
               ) : null}
               <span className="min-w-0 flex-1 truncate">{tag.name}</span>

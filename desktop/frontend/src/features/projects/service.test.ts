@@ -67,7 +67,7 @@ describe("typed projects service transport", () => {
   })
 
   it("validates import previews strictly", async () => {
-    const preview = { valid: true, errors: [], variables: [{ name: "A", action: "create", conflict: false, sensitive: true }], total: 1, newCount: 1, existingCount: 0, conflictCount: 0 }
+    const preview = { valid: true, errors: [], variables: [{ name: "A", action: "create", conflict: false, sensitive: true, empty: false }], total: 1, newCount: 1, existingCount: 0, conflictCount: 0 }
     await expect(serviceReturning(preview).importPreview("Demo", "dev", "A=1")).resolves.toMatchObject({ total: 1, newCount: 1 })
     await expect(serviceReturning({ ...preview, variables: [{ name: "A", action: "create" }] }).importPreview("Demo", "dev", "A=1")).rejects.toMatchObject({ code: "MALFORMED_RESPONSE" })
   })

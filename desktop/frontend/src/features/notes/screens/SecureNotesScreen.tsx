@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 
 import { formatTimestamp } from "@/lib/format"
+import { useContainerMinWidth } from "@/hooks/use-media-query"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -136,20 +137,12 @@ function writePaneLayout(layout: Record<string, number>) {
  * and the stacked layout below. Rendering both behind CSS would mount two
  * editor panes (two plaintext buffers) for one session.
  */
-function useIsLg(): boolean {
-  const [isLg, setIsLg] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(min-width: 1024px)").matches
-      : false,
-  )
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return
-    const query = window.matchMedia("(min-width: 1024px)")
-    const listener = (event: MediaQueryListEvent) => setIsLg(event.matches)
-    query.addEventListener("change", listener)
-    return () => query.removeEventListener("change", listener)
-  }, [])
-  return isLg
+/** Exactly one layout tree at wide container widths: resizable split.
+ * Below 720px of workspace the list and editor stack; the width is
+ * measured on the workspace container, never the window. */
+const SPLIT_MIN_WIDTH_PX = 720
+function useSplitLayout(containerRef: React.RefObject<HTMLDivElement | null>): boolean {
+  return useContainerMinWidth(containerRef, SPLIT_MIN_WIDTH_PX)
 }
 
 export function SecureNotesScreen({
@@ -184,7 +177,8 @@ export function SecureNotesScreen({
   const [historyRevealed, setHistoryRevealed] = useState<{ versionId: string; content: string } | null>(null)
   const [renaming, setRenaming] = useState<NoteMetadata | null>(null)
   const [organizing, setOrganizing] = useState<NoteMetadata | null>(null)
-  const isLg = useIsLg()
+  const splitRef = useRef<HTMLDivElement>(null)
+  const isSplit = useSplitLayout(splitRef)
   const request = useRef(0)
   const paneRef = useRef<NoteEditorPaneHandle | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -651,7 +645,7 @@ export function SecureNotesScreen({
     }
     if (!selected) {
       return (
-        <Empty className="h-full">
+        <Empty className="h-full min-h-0 overflow-x-clip overflow-y-auto">
           <EmptyHeader>
             <EmptyTitle>No note selected</EmptyTitle>
             <EmptyDescription>Select a note to view its metadata and authorized content, or create a new one.</EmptyDescription>
@@ -777,17 +771,31 @@ export function SecureNotesScreen({
     )
   }
 
-  const listPanel = (
-    <div className="flex h-full min-h-0 flex-col">
-      <ScrollArea className="max-h-64 lg:max-h-none lg:h-full">{renderListBody()}</ScrollArea>
+  const listPanel = (stacked: boolean) => (
+    <div
+      className={
+        stacked
+          ? "flex max-h-64 min-h-0 flex-col @min-[45rem]:max-h-none @min-[45rem]:flex-1"
+          : "flex h-full min-h-0 flex-col"
+      }
+    >
+      <ScrollArea
+        className={
+          stacked
+            ? "min-h-0 flex-1 @min-[45rem]:max-h-none"
+            : "max-h-64 @min-[45rem]:max-h-none @min-[45rem]:h-full"
+        }
+      >
+        {renderListBody()}
+      </ScrollArea>
     </div>
   )
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={splitRef} className="flex h-full min-h-0 min-w-0 flex-col">
       <Toolbar>
         <h2 className="mr-1 text-sm font-semibold">Secure notes</h2>
-        <div className="relative min-w-40 flex-1 sm:max-w-64">
+        <div className="relative min-w-0 flex-1 basis-40 sm:max-w-64">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <Input
             ref={searchRef}
@@ -821,10 +829,10 @@ export function SecureNotesScreen({
         >
           Archived
         </Button>
-        <div className="min-w-40 flex-1 sm:max-w-44">
+        <div className="min-w-0 flex-1 basis-40 sm:max-w-44">
           <FolderPicker service={organizationService} value={folderFilter} onChange={setFolderFilter} />
         </div>
-        <div className="min-w-40 flex-1 sm:max-w-56">
+        <div className="min-w-0 flex-1 basis-40 sm:max-w-56">
           <TagPicker service={organizationService} selected={tagFilter} onChange={setTagFilter} allowCreate={false} />
         </div>
         <Select value={sortKey} onValueChange={(next) => { if (next === "updated" || next === "title" || next === "created") setSortKey(next) }}>
@@ -855,8 +863,8 @@ export function SecureNotesScreen({
           </Alert>
         </PageBody>
       ) : null}
-      {isLg ? (
-        <div className="min-h-0 flex-1">
+      {isSplit ? (
+        <div className="min-h-0 min-w-0 flex-1">
           <ResizablePanelGroup
             orientation="horizontal"
             defaultLayout={initialLayout.current}
@@ -865,7 +873,7 @@ export function SecureNotesScreen({
             }}
           >
             <ResizablePanel id={LIST_PANEL_ID} minSize="18%" maxSize="45%">
-              <div className="h-full min-h-0 border-r">{listPanel}</div>
+              <div className="h-full min-h-0 border-r">{listPanel(false)}</div>
             </ResizablePanel>
             <ResizableHandle />
             <ResizablePanel id={EDITOR_PANEL_ID}>
@@ -874,9 +882,9 @@ export function SecureNotesScreen({
           </ResizablePanelGroup>
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1">
-          <div className="min-h-0 border-b">{listPanel}</div>
-          <div className="flex min-h-0 flex-col">{renderDetailOrEditor()}</div>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 shrink-0 flex-col overflow-hidden border-b">{listPanel(true)}</div>
+          <div className="flex min-h-0 flex-1 flex-col">{renderDetailOrEditor()}</div>
         </div>
       )}
       <NoteRenameDialog

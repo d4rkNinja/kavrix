@@ -88,7 +88,7 @@ Target command names not yet implemented include history/snapshot, generation-in
 Composite guided workflows may invoke multiple operations, but each privileged step still uses its backing operation. Names are finalized with implementation tasks and must be registered in the parity matrix.
 
 
-`onboarding_pick_directory` and `onboarding_pick_file` are explicit presentation-only helper commands for native picker invocation. They return only a user-selected path string or `null`; they perform no validation authority, grant no filesystem capability to the webview, and do not map to a business operation ID.
+`onboarding_pick_directory` and `onboarding_pick_file` are explicit presentation-only helper commands for native picker invocation. They return only a user-selected path string or `null`; they perform no validation authority, grant no filesystem capability to the webview, and do not map to a business operation ID. `onboarding_pick_file` accepts optional mode `open` or `save`; omitted mode remains backward-compatible `save` behavior.
 
 ## Organization command transport notes
 
@@ -133,3 +133,23 @@ Registered typed Tauri commands in `src/infrastructure/ipc/project.rs`, backed b
 Transport rules for this family: camelCase `deny_unknown_fields` request structs; optional `vaultId`; bounded project/environment/variable references; dotenv content at most 1 MiB; zeroizing direct-value transport; `spawn_blocking` for all vault reads and mutations. Responses contain identifiers, revisions, counts, source kinds, comparison/validation outcomes, and execution metadata only. They never contain direct environment values or referenced credential values. The `execution_run` response is the narrow exception for captured child output, which is returned only after control-character sanitization and bounded capture; it is not persisted in usage records.
 
 Mutation responses return `{ projectId, environmentId, environmentRevision, vaultRevision }` (or the project equivalent) so the frontend can reconcile revisions. Removal responses additionally return `removed: true`. Import responses return `added`/`updated`/`skipped` counts. No generic decrypted-environment endpoint exists, and no unrestricted process-control endpoint exists.
+
+## Application update IPC
+
+Registered typed Tauri commands in `src/infrastructure/ipc/updater.rs`, backed by the official Tauri updater plugin rather than a frontend-local update implementation:
+
+| Desktop command | Backing operation |
+| --- | --- |
+| `updater_status` | Read the current update state, installed version/build metadata, progress counters, installer restart behavior, and active desktop-managed execution count |
+| `updater_check` | Query the configured HTTPS update endpoint and compare versions using the official updater |
+| `updater_download` | Download the checked update once and verify its signature before exposing install state; redownloading the same checked artifact is a typed conflict |
+| `updater_install` | Re-verify the exact downloaded bytes and hand installation to the platform updater after explicit user intent |
+| `updater_restart` | Restart the application after installation only on platforms whose updater install operation returns and reaches `restart-required` state |
+
+Transport and security rules: these commands carry no secrets, vault paths, credentials, environment values, or private key material. Duplicate concurrent check/download/install operations fail with typed conflict errors. Install and restart are refused while desktop-managed executions are active. The updater plugin performs cryptographic signature verification; Kavrix does not implement its own package cryptography. Updater errors are mapped to sanitized categories so filesystem paths, endpoint implementation details, and installer internals are not exposed to the webview. Update progress events are metadata-only and are not authoritative operation results.
+
+Platform lifecycle rule: on Windows the official updater plugin launches the NSIS installer and then exits the current process; `updater_install` therefore does not normally return to the webview. `updater_status` exposes `installerRestartBehavior: "automatic"` on Windows and the interface must explain that the verified installer closes and reopens Kavrix rather than presenting a dead post-install restart button. On platforms where install returns and a restart is required, status exposes `installerRestartBehavior: "manual"` with `restartRequired: true`, and `updater_restart` is the explicit action.
+
+## External link opening
+
+External About/changelog links use the official `tauri-plugin-opener` click interceptor and its `plugin:opener|open_url` command; Kavrix does not add a custom shell-open endpoint. The production capability grants `opener:allow-open-url` only for the exact HTTPS project, documentation, maintainer, issue, release, security, and website URLs enumerated in `desktop/capabilities/default.json`. `open_path`, `reveal_item_in_dir`, arbitrary URLs, non-default helper programs, shell execution, filesystem access, and remote network APIs are not granted. The scope is defense in depth around operating-system link opening; it does not fetch remote content into the webview or weaken the CSP/navigation boundary.

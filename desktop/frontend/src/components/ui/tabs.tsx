@@ -23,7 +23,7 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list inline-flex w-fit items-center justify-center rounded-surface p-0.75 text-muted-foreground group-data-horizontal/tabs:h-(--density-control) group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
+  "group/tabs-list inline-flex max-w-full items-center justify-center rounded-surface p-0.75 text-muted-foreground group-data-horizontal/tabs:h-(--density-control) group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
   {
     variants: {
       variant: {
@@ -74,8 +74,9 @@ function TabsContent({ className, ...props }: TabsPrimitive.Panel.Props) {
       data-slot="tabs-content"
       // Inactive panels carry the `hidden` attribute; this rule keeps that
       // authoritative even when a consumer sets a display utility (e.g.
-      // `flex`) on the panel.
-      className={cn("flex-1 text-sm outline-none [&[hidden]]:hidden", className)}
+      // `flex`) on the panel. min-h-0/min-w-0: a panel that owns scrolling
+      // must be able to shrink inside a flex column, never push the shell.
+      className={cn("min-h-0 min-w-0 flex-1 text-sm outline-none [&[hidden]]:hidden", className)}
       {...props}
     />
   )

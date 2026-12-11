@@ -48,6 +48,8 @@ pub(crate) struct AnalyticsRequest {
     pub project_id: Option<String>,
     pub environment_id: Option<String>,
     pub agent_id: Option<String>,
+    /// Optional operational-outcome filter.
+    pub outcome: Option<String>,
     pub forecast_metric: Option<String>,
     pub forecast_threshold: Option<u64>,
 }
@@ -510,8 +512,8 @@ pub(crate) struct CredentialsOverview {
     /// Active credentials past the rotation interval from the last recorded
     /// rotation (or creation when no rotation was recorded).
     pub rotation_overdue: u64,
-    /// Denied execution records in the window. Plan-stage authorization
-    /// denials are not persisted today, so this is a lower bound.
+    /// Denied execution records in the window. Reveal-policy and
+    /// confirmation refusals are recorded after validated project/environment selection; earlier validation failures are not.
     pub recorded_denied_attempts: u64,
 }
 
@@ -710,8 +712,10 @@ pub(crate) struct ProjectConfigSummary {
     pub icon: Option<String>,
     pub environments: u64,
     pub configured_variables: u64,
+    pub direct_values: u64,
     pub credential_references: u64,
     pub unresolved_references: u64,
+    pub resolved_references: u64,
     pub linked_credentials: u64,
     pub recorded_executions: u64,
     pub last_recorded_at: Option<String>,
@@ -719,8 +723,8 @@ pub(crate) struct ProjectConfigSummary {
 }
 
 /// Recorded denial counts per scope; only `denied` execution records count.
-/// Plan-stage authorization denials are not persisted anywhere, so no count
-/// can be reported for them.
+/// Validation failures before a durable execution context exists still cannot
+/// be attributed or counted.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PolicyDenialGroup {
@@ -1195,7 +1199,7 @@ fn outcome_series(window: &Window, executions: &[&ExecutionRecord]) -> OutcomeSe
         let Some(bucket) = buckets.get_mut(index) else {
             continue;
         };
-        match outcome(&execution.status).0 {
+        match execution_outcome(execution).0 {
             "completed" => bucket.completed = bucket.completed.saturating_add(1),
             "failed" => bucket.failed = bucket.failed.saturating_add(1),
             "denied" => bucket.denied = bucket.denied.saturating_add(1),
@@ -1208,6 +1212,20 @@ fn outcome_series(window: &Window, executions: &[&ExecutionRecord]) -> OutcomeSe
         }
     }
     OutcomeSeries { buckets }
+}
+
+/// Operational outcome used by project analytics. The lifecycle status
+/// `completed` means the child exited; it is a successful outcome only when
+/// the engine recorded exit code zero and no failure classification.
+fn execution_outcome(execution: &ExecutionRecord) -> (&'static str, &'static str) {
+    if execution.status == "completed" {
+        return if execution_is_success(execution) {
+            ("completed", "Successful")
+        } else {
+            ("failed", "Failed")
+        };
+    }
+    outcome(&execution.status)
 }
 
 fn execution_is_success(execution: &ExecutionRecord) -> bool {
@@ -1565,6 +1583,38 @@ fn credential_health(
 
 /// Daily execution counts for the projects calendar. The service owns this
 /// aggregation so every interface uses the same UTC day boundaries.
+fn execution_heatmap_weighted(
+    window: &Window,
+    executions: &[&ExecutionRecord],
+    weight: impl Fn(&ExecutionRecord) -> u64,
+) -> ActivityHeatmap {
+    let start = window.since_ms - window.since_ms.rem_euclid(DAY_MS);
+    let end = window.until_ms - window.until_ms.rem_euclid(DAY_MS);
+    let count = usize::try_from((end - start) / DAY_MS + 1).unwrap_or(1);
+    let mut cells = (0..count)
+        .map(|index| HeatmapCell {
+            date: day_key(start + i64::try_from(index).unwrap_or(0) * DAY_MS),
+            count: 0,
+        })
+        .collect::<Vec<_>>();
+    for execution in executions {
+        let amount = weight(execution);
+        if amount == 0 {
+            continue;
+        }
+        if let Some(ms) = parse_ms(&execution.requested_at) {
+            let offset = (ms - start) / DAY_MS;
+            if let Ok(index) = usize::try_from(offset)
+                && let Some(cell) = cells.get_mut(index)
+            {
+                cell.count = cell.count.saturating_add(amount);
+            }
+        }
+    }
+    let max = cells.iter().map(|cell| cell.count).max().unwrap_or(0);
+    ActivityHeatmap { cells, max }
+}
+
 fn execution_heatmap(window: &Window, executions: &[&ExecutionRecord]) -> ActivityHeatmap {
     let start = window.since_ms - window.since_ms.rem_euclid(DAY_MS);
     let end = window.until_ms - window.until_ms.rem_euclid(DAY_MS);
@@ -1709,6 +1759,10 @@ fn execution_matches_filters(execution: &ExecutionRecord, request: &AnalyticsReq
             .agent_id
             .as_deref()
             .is_none_or(|id| execution.agent_id.as_deref() == Some(id))
+        && request
+            .outcome
+            .as_deref()
+            .is_none_or(|id| execution_outcome(execution).0 == id)
 }
 
 const ACTIVE_STATUSES: [&str; 7] = [
@@ -1776,6 +1830,9 @@ pub(crate) struct ProjectsOverview {
     pub recorded_agent_identities: u64,
     /// Window executions with no recorded agent identity.
     pub unattributed_executions: u64,
+    /// Successful executions divided by finished executions in the window.
+    /// Null when no finished execution exists; unfinished records are excluded.
+    pub success_rate: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1800,6 +1857,9 @@ pub(crate) struct EnvironmentUsageRow {
     pub environment_id: String,
     pub environment_name: String,
     pub executions: u64,
+    pub successful: u64,
+    pub failed: u64,
+    pub denied: u64,
     pub configured_variables: u64,
     pub credential_references: u64,
     /// The environment no longer exists in the project configuration.
@@ -1815,8 +1875,10 @@ pub(crate) struct AgentUsageRow {
     /// `unknown` otherwise. Never inferred from a process name.
     pub source: String,
     pub executions: u64,
+    pub successful: u64,
     pub deliveries: u64,
     pub denied: u64,
+    pub references: u64,
     pub last_recorded_at: Option<String>,
 }
 
@@ -1889,7 +1951,11 @@ pub(crate) struct ProjectFinding {
     pub project_id: String,
     pub project_name: String,
     pub kind: String,
+    /// `info`, `warning`, or `critical`; the kind remains authoritative.
+    pub severity: String,
     pub detail: String,
+    /// Concrete corrective action available to the user.
+    pub action: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1900,10 +1966,47 @@ pub(crate) struct ExecutionRow {
     pub project_name: String,
     pub status: String,
     pub requested_at: String,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
     pub duration_ms: Option<u64>,
     pub agent_id: Option<String>,
     pub environment_names: Vec<String>,
     pub executable: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EnvironmentConfigRow {
+    pub id: String,
+    pub project_id: String,
+    pub project_name: String,
+    pub environment_id: String,
+    pub environment_name: String,
+    pub configured_variables: u64,
+    pub direct_values: u64,
+    pub credential_references: u64,
+    pub unresolved_references: u64,
+    pub resolved_references: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExecutableUsageRow {
+    pub executable: String,
+    pub executions: u64,
+    pub successful: u64,
+    pub denied: u64,
+    pub references: u64,
+    pub last_recorded_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectHeatmaps {
+    pub executions: ActivityHeatmap,
+    pub injections: ActivityHeatmap,
+    /// Denied execution records only; allow decisions are not persisted.
+    pub denials: ActivityHeatmap,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1936,6 +2039,14 @@ pub(crate) struct ProjectsDashboard {
     /// Recorded denied executions grouped by project, environment, and
     /// request source.
     pub policy_denials: Vec<PolicyDenialGroup>,
+    /// Current configured environment inventory, including inactive environments.
+    pub environment_inventory: Vec<EnvironmentConfigRow>,
+    /// Executable identities ranked by recorded managed executions.
+    pub executables: Vec<ExecutableUsageRow>,
+    /// Daily calendars for supported execution event families.
+    pub heatmaps: ProjectHeatmaps,
+    /// Current attention findings grouped by engine kind.
+    pub finding_distribution: Vec<CategoryCount>,
 }
 
 fn normalized_metric(metric: Option<&str>) -> &'static str {
@@ -2250,7 +2361,9 @@ pub(crate) fn projects_dashboard(
             .then(left.name.cmp(&right.name))
     });
 
-    let mut per_environment: BTreeMap<(String, String), (u64, String)> = BTreeMap::new();
+    #[allow(clippy::type_complexity)]
+    let mut per_environment: BTreeMap<(String, String), (u64, u64, u64, u64, String)> =
+        BTreeMap::new();
     for execution in &executions {
         for (index, environment_id) in execution.environment_ids.iter().enumerate() {
             let name = execution
@@ -2260,60 +2373,74 @@ pub(crate) fn projects_dashboard(
                 .unwrap_or_default();
             let entry = per_environment
                 .entry((execution.project_id.clone(), environment_id.clone()))
-                .or_insert_with(|| (0, String::new()));
+                .or_insert_with(|| (0, 0, 0, 0, String::new()));
             entry.0 = entry.0.saturating_add(1);
-            if entry.1.is_empty() {
-                entry.1 = name;
+            if execution_is_success(execution) {
+                entry.1 = entry.1.saturating_add(1);
+            } else if execution_is_finished(execution) {
+                entry.2 = entry.2.saturating_add(1);
+            }
+            entry.3 = entry
+                .3
+                .saturating_add(u64::from(execution.status == "denied"));
+            if entry.4.is_empty() {
+                entry.4 = name;
             }
         }
     }
     let mut environment_rows = per_environment
         .into_iter()
-        .map(|((project_id, environment_id), (executions, name))| {
-            let configured = projects.get(&project_id).and_then(|project| {
-                project
-                    .environments
-                    .iter()
-                    .find(|environment| environment.id == environment_id)
-            });
-            let project_label = project_name(projects.get(&project_id).copied(), "", &project_id);
-            EnvironmentUsageRow {
-                id: environment_identity(&project_id, &environment_id),
-                project_id,
-                project_name: project_label,
-                environment_name: configured.map_or_else(
-                    || {
-                        if name.is_empty() {
-                            "Deleted environment".into()
-                        } else {
-                            name.clone()
-                        }
-                    },
-                    |environment| environment.name.clone(),
-                ),
-                environment_id,
-                executions,
-                configured_variables: configured.map_or(0, |environment| {
-                    u64::try_from(environment.variables.len()).unwrap_or(0)
-                }),
-                credential_references: configured.map_or(0, |environment| {
-                    u64::try_from(
-                        environment
-                            .variables
-                            .iter()
-                            .filter(|variable| {
-                                matches!(
-                                    &variable.source,
-                                    EnvironmentValueSourceRecord::CredentialReference { .. }
-                                )
-                            })
-                            .count(),
-                    )
-                    .unwrap_or(0)
-                }),
-                missing: configured.is_none(),
-            }
-        })
+        .map(
+            |((project_id, environment_id), (executions, successful, failed, denied, name))| {
+                let configured = projects.get(&project_id).and_then(|project| {
+                    project
+                        .environments
+                        .iter()
+                        .find(|environment| environment.id == environment_id)
+                });
+                let project_label =
+                    project_name(projects.get(&project_id).copied(), "", &project_id);
+                EnvironmentUsageRow {
+                    id: environment_identity(&project_id, &environment_id),
+                    project_id,
+                    project_name: project_label,
+                    environment_name: configured.map_or_else(
+                        || {
+                            if name.is_empty() {
+                                "Deleted environment".into()
+                            } else {
+                                name.clone()
+                            }
+                        },
+                        |environment| environment.name.clone(),
+                    ),
+                    environment_id,
+                    executions,
+                    successful,
+                    failed,
+                    denied,
+                    configured_variables: configured.map_or(0, |environment| {
+                        u64::try_from(environment.variables.len()).unwrap_or(0)
+                    }),
+                    credential_references: configured.map_or(0, |environment| {
+                        u64::try_from(
+                            environment
+                                .variables
+                                .iter()
+                                .filter(|variable| {
+                                    matches!(
+                                        &variable.source,
+                                        EnvironmentValueSourceRecord::CredentialReference { .. }
+                                    )
+                                })
+                                .count(),
+                        )
+                        .unwrap_or(0)
+                    }),
+                    missing: configured.is_none(),
+                }
+            },
+        )
         .collect::<Vec<_>>();
     environment_rows.sort_by(|left, right| {
         right
@@ -2324,7 +2451,8 @@ pub(crate) fn projects_dashboard(
     });
 
     #[allow(clippy::type_complexity)]
-    let mut agents: BTreeMap<Option<String>, (u64, u64, u64, Option<String>)> = BTreeMap::new();
+    let mut agents: BTreeMap<Option<String>, (u64, u64, u64, u64, u64, Option<String>)> =
+        BTreeMap::new();
     for execution in &executions {
         let entry = agents.entry(execution.agent_id.clone()).or_default();
         entry.0 = entry.0.saturating_add(1);
@@ -2334,32 +2462,42 @@ pub(crate) fn projects_dashboard(
         entry.2 = entry
             .2
             .saturating_add(u64::from(execution.status == "denied"));
-        entry.3 = max_timestamp(entry.3.take(), Some(execution.requested_at.clone()));
+        entry.3 = entry
+            .3
+            .saturating_add(u64::from(execution_is_success(execution)));
+        entry.4 = entry
+            .4
+            .saturating_add(u64::try_from(execution.credential_references.len()).unwrap_or(0));
+        entry.5 = max_timestamp(entry.5.take(), Some(execution.requested_at.clone()));
     }
     let agent_rows = agents
         .into_iter()
         .map(
-            |(agent_id, (executions, deliveries, denied, last))| AgentUsageRow {
-                label: agent_id
-                    .clone()
-                    .unwrap_or_else(|| "No agent identity".into()),
-                source: if agent_id.is_some() {
-                    "recorded".into()
-                } else {
-                    "unknown".into()
-                },
-                agent_id,
-                executions,
-                deliveries,
-                denied,
-                last_recorded_at: last,
+            |(agent_id, (executions, deliveries, denied, successful, references, last))| {
+                AgentUsageRow {
+                    label: agent_id
+                        .clone()
+                        .unwrap_or_else(|| "No agent identity".into()),
+                    source: if agent_id.is_some() {
+                        "recorded".into()
+                    } else {
+                        "unknown".into()
+                    },
+                    agent_id,
+                    executions,
+                    successful,
+                    deliveries,
+                    denied,
+                    references,
+                    last_recorded_at: last,
+                }
             },
         )
         .collect::<Vec<_>>();
 
     let mut outcome_counts: BTreeMap<&'static str, (u64, bool, &'static str)> = BTreeMap::new();
     for execution in &executions {
-        let (id, label) = outcome(&execution.status);
+        let (id, label) = execution_outcome(execution);
         let entry =
             outcome_counts
                 .entry(id)
@@ -2422,7 +2560,9 @@ pub(crate) fn projects_dashboard(
                 project_id: row.project_id.clone(),
                 project_name: row.name.clone(),
                 kind: "denied-executions".into(),
+                severity: "warning".into(),
                 detail: format!("{} denied execution(s) in this period.", row.denied),
+                action: "Review the project policy and execution requirements.".into(),
             });
         }
     }
@@ -2432,12 +2572,14 @@ pub(crate) fn projects_dashboard(
                 project_id: execution.project_id.clone(),
                 project_name: execution.project_name.clone(),
                 kind: "stale-execution".into(),
+                severity: "warning".into(),
                 detail: format!(
                     "Execution {} has been '{}' for {} minutes without a terminal record.",
                     execution.execution_id,
                     execution.status,
                     execution.age_ms / 60_000
                 ),
+                action: "Inspect the execution timeline; do not assume the process is live.".into(),
             });
         }
     }
@@ -2447,7 +2589,9 @@ pub(crate) fn projects_dashboard(
                 project_id: project.id.clone(),
                 project_name: project.name.clone(),
                 kind: "no-environments".into(),
+                severity: "info".into(),
                 detail: "Project has no environments configured.".into(),
+                action: "Create an environment for this project.".into(),
             });
         }
         for environment in &project.environments {
@@ -2460,10 +2604,12 @@ pub(crate) fn projects_dashboard(
                         project_id: project.id.clone(),
                         project_name: project.name.clone(),
                         kind: "missing-credential-reference".into(),
+                        severity: "critical".into(),
                         detail: format!(
                             "Environment '{}' variable '{}' references a credential that no longer exists.",
                             environment.name, variable.name
                         ),
+                        action: "Open the environment and repair or replace the credential reference.".into(),
                     });
                 }
             }
@@ -2482,7 +2628,9 @@ pub(crate) fn projects_dashboard(
                     project_id: execution.project_id.clone(),
                     project_name: project_name(projects.get(&execution.project_id).copied(), &execution.project_name, &execution.project_id),
                     kind: "removed-environment".into(),
+                    severity: "info".into(),
                     detail: format!("Execution referenced environment {environment_id} that is no longer configured."),
+                    action: "Review the removed environment before changing dependent configuration.".into(),
                 });
             }
         }
@@ -2515,6 +2663,8 @@ pub(crate) fn projects_dashboard(
             ),
             status: execution.status.clone(),
             requested_at: execution.requested_at.clone(),
+            started_at: execution.started_at.clone(),
+            completed_at: execution.completed_at.clone(),
             duration_ms: execution.duration_ms,
             agent_id: execution.agent_id.clone(),
             environment_names: execution.environment_names.clone(),
@@ -2558,6 +2708,7 @@ pub(crate) fn projects_dashboard(
     let mut configurations: Vec<ProjectConfigSummary> = Vec::new();
     for project in &payload.projects {
         let mut configured: u64 = 0;
+        let mut direct_values: u64 = 0;
         let mut credential_references: u64 = 0;
         let mut unresolved: u64 = 0;
         let mut linked: BTreeSet<String> = BTreeSet::new();
@@ -2573,6 +2724,8 @@ pub(crate) fn projects_dashboard(
                     if !credentials.contains_key(credential_id) {
                         unresolved = unresolved.saturating_add(1);
                     }
+                } else {
+                    direct_values = direct_values.saturating_add(1);
                 }
             }
         }
@@ -2585,8 +2738,10 @@ pub(crate) fn projects_dashboard(
             icon: project.icon.clone(),
             environments: u64::try_from(project.environments.len()).unwrap_or(0),
             configured_variables: configured,
+            direct_values,
             credential_references,
             unresolved_references: unresolved,
+            resolved_references: credential_references.saturating_sub(unresolved),
             linked_credentials: u64::try_from(linked.len()).unwrap_or(0),
             recorded_executions: row.map_or(0, |candidate| candidate.executions),
             last_recorded_at: row.and_then(|candidate| candidate.last_recorded_at.clone()),
@@ -2729,6 +2884,114 @@ pub(crate) fn projects_dashboard(
     )
     .unwrap_or(0);
 
+    let mut environment_inventory = Vec::new();
+    for project in &payload.projects {
+        if request
+            .project_id
+            .as_deref()
+            .is_some_and(|id| id != project.id)
+        {
+            continue;
+        }
+        for environment in &project.environments {
+            if request
+                .environment_id
+                .as_deref()
+                .is_some_and(|id| id != environment.id)
+            {
+                continue;
+            }
+            let mut direct_values = 0_u64;
+            let mut credential_references = 0_u64;
+            let mut unresolved_references = 0_u64;
+            for variable in &environment.variables {
+                if let EnvironmentValueSourceRecord::CredentialReference { credential_id, .. } =
+                    &variable.source
+                {
+                    credential_references = credential_references.saturating_add(1);
+                    if !credentials.contains_key(credential_id) {
+                        unresolved_references = unresolved_references.saturating_add(1);
+                    }
+                } else {
+                    direct_values = direct_values.saturating_add(1);
+                }
+            }
+            environment_inventory.push(EnvironmentConfigRow {
+                id: environment_identity(&project.id, &environment.id),
+                project_id: project.id.clone(),
+                project_name: project.name.clone(),
+                environment_id: environment.id.clone(),
+                environment_name: environment.name.clone(),
+                configured_variables: u64::try_from(environment.variables.len()).unwrap_or(0),
+                direct_values,
+                credential_references,
+                unresolved_references,
+                resolved_references: credential_references.saturating_sub(unresolved_references),
+            });
+        }
+    }
+
+    let mut executable_map: BTreeMap<String, (u64, u64, u64, u64, Option<String>)> =
+        BTreeMap::new();
+    for execution in &executions {
+        let entry = executable_map
+            .entry(execution.executable.clone())
+            .or_default();
+        entry.0 = entry.0.saturating_add(1);
+        entry.1 = entry
+            .1
+            .saturating_add(u64::from(execution_is_success(execution)));
+        entry.2 = entry
+            .2
+            .saturating_add(u64::from(execution.status == "denied"));
+        entry.3 = entry
+            .3
+            .saturating_add(u64::try_from(execution.credential_references.len()).unwrap_or(0));
+        entry.4 = max_timestamp(entry.4.take(), Some(execution.requested_at.clone()));
+    }
+    let mut executables: Vec<ExecutableUsageRow> = executable_map
+        .into_iter()
+        .map(
+            |(executable, (executions, successful, denied, references, last))| ExecutableUsageRow {
+                executable,
+                executions,
+                successful,
+                denied,
+                references,
+                last_recorded_at: last,
+            },
+        )
+        .collect();
+    executables.sort_by(|left, right| {
+        right
+            .executions
+            .cmp(&left.executions)
+            .then(left.executable.cmp(&right.executable))
+    });
+    executables.truncate(24);
+
+    let heatmaps = ProjectHeatmaps {
+        executions: heatmap.clone(),
+        injections: execution_heatmap_weighted(&window, &executions, |execution| {
+            u64::try_from(execution.credential_references.len()).unwrap_or(0)
+        }),
+        denials: execution_heatmap_weighted(&window, &executions, |execution| {
+            u64::from(execution.status == "denied")
+        }),
+    };
+    let mut finding_counts: BTreeMap<String, u64> = BTreeMap::new();
+    for finding in &findings {
+        *finding_counts.entry(finding.kind.clone()).or_insert(0) += 1;
+    }
+    let finding_distribution: Vec<CategoryCount> = finding_counts
+        .into_iter()
+        .map(|(id, count)| CategoryCount {
+            label: id.clone(),
+            id,
+            count,
+        })
+        .collect();
+
     Ok(ProjectsDashboard {
         generated_at: format_ms(now_ms),
         range: window.range(),
@@ -2755,6 +3018,12 @@ pub(crate) fn projects_dashboard(
             linked_credentials,
             recorded_agent_identities,
             unattributed_executions,
+            success_rate: if finished_executions == 0 {
+                None
+            } else {
+                #[allow(clippy::cast_precision_loss)]
+                Some(successful_executions as f64 / finished_executions as f64)
+            },
         },
         series,
         heatmap,
@@ -2774,6 +3043,10 @@ pub(crate) fn projects_dashboard(
         failure_classes,
         dependencies,
         policy_denials,
+        environment_inventory,
+        executables,
+        heatmaps,
+        finding_distribution,
     })
 }
 
@@ -2849,6 +3122,7 @@ mod tests {
             authorized_variable_count: 0,
             delivered_variable_count: 2,
             run_configuration_id: None,
+            run_configuration_name: None,
             overridden_variable_count: 0,
             conflict_strategy: None,
             exit_code: None,
@@ -3067,6 +3341,7 @@ mod tests {
         )];
         let mut completed = execution("exec-1", "completed", &at(1, 0));
         completed.duration_ms = Some(1_000);
+        completed.exit_code = Some(0);
         completed.agent_id = Some("agent-a".into());
         let mut failed = execution("exec-2", "failed", &at(1, 1));
         failed.duration_ms = Some(5_000);
@@ -3431,7 +3706,8 @@ mod tests {
             .iter()
             .find(|bucket| bucket.start == at(1, 0))
             .expect("day one bucket");
-        assert_eq!(bucket.completed, 2);
+        assert_eq!(bucket.completed, 1);
+        assert_eq!(bucket.failed, 1);
         assert_eq!(bucket.denied, 1);
         assert_eq!(bucket.active, 1);
         assert_eq!(bucket.other, 1);

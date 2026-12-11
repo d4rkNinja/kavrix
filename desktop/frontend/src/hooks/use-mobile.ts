@@ -17,3 +17,8 @@ export function useIsMobile() {
 
   return !!isMobile
 }
+// Docked sidebar <-> mobile sheet hand off where the docked rail becomes
+// unusable: the Tauri window minimum is 760px, but a 256px docked sidebar
+// would leave a 504px workspace at that size. Below 768px the sheet owns
+// navigation and the workspace takes the full window width. Keep the
+// sidebar's min-[48rem] display gate in step with this value.

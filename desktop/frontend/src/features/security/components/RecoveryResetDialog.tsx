@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronDownIcon, FolderOpen, LifeBuoy, TriangleAlert } from "lucide-react"
+import { ChevronDownIcon, LifeBuoy, TriangleAlert } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -15,10 +15,12 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogScroll,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PathInput } from "@/components/ui/path-input"
 import { SecretInput } from "@/features/onboarding/components/SecretInput"
 import { sanitizeDisplayText } from "@/features/onboarding/contracts/validation"
 import type { KeyContextInput } from "../contracts"
@@ -75,11 +77,15 @@ function ContextFields({
   value,
   onChange,
   disabled,
+  onPickKeyFile,
+  onPickConfigDir,
 }: {
   idPrefix: string
   value: ResetContextState
   onChange: (value: ResetContextState) => void
   disabled: boolean
+  onPickKeyFile?: () => Promise<string | null>
+  onPickConfigDir?: () => Promise<string | null>
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -109,26 +115,28 @@ function ContextFields({
         </div>
         <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-config-dir`}>Configuration folder</Label>
-          <Input
+          <PathInput
             id={`${idPrefix}-config-dir`}
             value={value.configDir}
             disabled={disabled}
-            autoComplete="off"
-            spellCheck={false}
             placeholder="/path/to/kavrix-config"
-            onChange={(event) => onChange({ ...value, configDir: event.target.value })}
+            browseLabel="Choose folder…"
+            clearable
+            onBrowse={onPickConfigDir}
+            onChange={(configDir) => onChange({ ...value, configDir })}
           />
         </div>
         <div className="grid gap-2">
           <Label htmlFor={`${idPrefix}-key-file`}>Owner key file</Label>
-          <Input
+          <PathInput
             id={`${idPrefix}-key-file`}
             value={value.keyFile}
             disabled={disabled}
-            autoComplete="off"
-            spellCheck={false}
             placeholder="/path/to/owner.key"
-            onChange={(event) => onChange({ ...value, keyFile: event.target.value })}
+            browseLabel="Choose file…"
+            clearable
+            onBrowse={onPickKeyFile}
+            onChange={(keyFile) => onChange({ ...value, keyFile })}
           />
         </div>
         <SecretInput
@@ -160,12 +168,14 @@ export function RecoveryResetDialog({
   client,
   onOpenChange,
   onPickFile,
+  onPickDirectory,
   onRecovered,
 }: {
   open: boolean
   client: KeyRecoveryResetClient
   onOpenChange: (open: boolean) => void
   onPickFile?: (purpose: RecoveryResetPickPurpose) => Promise<string | null>
+  onPickDirectory?: () => Promise<string | null>
   onRecovered?: () => void
 }) {
   const [step, setStep] = useState<0 | 1>(0)
@@ -175,7 +185,6 @@ export function RecoveryResetDialog({
   const [confirmation, setConfirmation] = useState("")
   const [context, setContext] = useState<ResetContextState>(emptyContext)
   const [busy, setBusy] = useState(false)
-  const [picking, setPicking] = useState<RecoveryResetPickPurpose | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<KeyRecoveryResetResult | null>(null)
 
@@ -201,27 +210,6 @@ export function RecoveryResetDialog({
       setResult(null)
     }
     onOpenChange(next)
-  }
-
-  async function chooseFile(purpose: RecoveryResetPickPurpose): Promise<void> {
-    if (!onPickFile || picking !== null) {
-      return
-    }
-    setPicking(purpose)
-    try {
-      const path = await onPickFile(purpose)
-      if (path !== null) {
-        if (purpose === "recovery-kit-file") {
-          setRecoveryFile(path)
-        } else {
-          setContext((current) => ({ ...current, keyFile: path }))
-        }
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The file could not be selected.")
-    } finally {
-      setPicking(null)
-    }
   }
 
   async function submit(): Promise<void> {
@@ -254,7 +242,7 @@ export function RecoveryResetDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent size="2xl" className="dialog-frame">
+      <DialogContent size="2xl" framed>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <LifeBuoy className="size-4" aria-hidden="true" />
@@ -267,7 +255,7 @@ export function RecoveryResetDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="dialog-scroll">
+        <DialogScroll>
         <div className="grid gap-4">
         <ol className="flex gap-2 text-xs" aria-label="Recovery reset steps">
           {["Recovery kit", "New passphrase"].map((name, index) => (
@@ -302,30 +290,15 @@ export function RecoveryResetDialog({
             <>
               <div className="grid gap-2">
                 <Label htmlFor="reset-recovery-file">Recovery kit file</Label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    id="reset-recovery-file"
-                    value={recoveryFile}
-                    disabled={busy}
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="/path/to/recovery.kvx"
-                    onChange={(event) => setRecoveryFile(event.target.value)}
-                  />
-                  {onPickFile ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={busy || picking !== null}
-                      onClick={() => {
-                        void chooseFile("recovery-kit-file")
-                      }}
-                    >
-                      <FolderOpen aria-hidden="true" />
-                      {picking === "recovery-kit-file" ? "Choosing…" : "Choose file"}
-                    </Button>
-                  ) : null}
-                </div>
+                <PathInput
+                  id="reset-recovery-file"
+                  value={recoveryFile}
+                  disabled={busy}
+                  placeholder="/path/to/recovery.kvx"
+                  browseLabel="Choose file…"
+                  onBrowse={onPickFile ? () => onPickFile("recovery-kit-file") : undefined}
+                  onChange={setRecoveryFile}
+                />
                 <p className="text-xs leading-5 text-muted-foreground">
                   The recovery kit file created during setup. You can also type
                   its full path.
@@ -347,6 +320,8 @@ export function RecoveryResetDialog({
                 value={context}
                 onChange={setContext}
                 disabled={busy}
+                onPickKeyFile={onPickFile ? () => onPickFile("owner-key-file") : undefined}
+                onPickConfigDir={onPickDirectory}
               />
             </>
           ) : null}
@@ -408,7 +383,7 @@ export function RecoveryResetDialog({
           ) : null}
         </div>
         </div>
-        </div>
+        </DialogScroll>
 
         <DialogFooter>
           {step === 0 ? (

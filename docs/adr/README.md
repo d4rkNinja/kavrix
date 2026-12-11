@@ -10,10 +10,12 @@ ADRs are permanent architecture decisions. Accepted ADRs outrank feature specs a
 - 0007: React desktop frontend tooling scope — accepted for `desktop/frontend/` presentation assets only.
 - 0008: Async runtime policy — accepted with narrow MongoDB/Tauri integration boundaries.
 - 0009: Desktop/MongoDB dependency license policy — accepted for narrow reviewed transitive license families; packaging notice evidence remains required.
+- 0010: Console CLI and windowed desktop entry points — accepted; amends the earlier single-executable constraint while preserving one engine and one Cargo package.
 
 ## Unresolved decision register
 
-1. Windows console behavior for one CLI/GUI executable.
+Resolved by ADR 0010: Windows console behavior for the CLI/GUI entry-point split. The remaining register keeps its original item numbers so existing references stay stable.
+
 2. Stable-ID execution reference syntax versus legacy `field:` references.
 3. Uniform `--session` availability versus exact legacy coverage.
 4. Native update/packaging channel replacing npm self-update.

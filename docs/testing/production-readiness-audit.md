@@ -55,18 +55,18 @@ Important boundary: an authorized child process receives plaintext environment v
 | `cargo fmt --all -- --check` | PASS | completed in the full Rust gate chain |
 | `cargo check --locked --all-targets` | PASS | completed |
 | `cargo clippy --locked --all-targets -- -D warnings` | PASS | completed after refactoring the denial helper |
-| `cargo test --locked` lib tests | PASS | 437 passed, 1 ignored |
+| `cargo test --locked` lib tests | PASS | 444 passed, 1 ignored in the final sweep |
 | `cargo test --locked` CLI black-box tests | PASS | 18 passed in the full suite, including the concurrent native Windows managed-execution regression |
 | `cargo test --locked` organization parity tests | PASS | 2 passed |
 | Frontend TypeScript | PASS | `tsc -b` |
-| Frontend lint | PASS WITH WARNINGS | exit zero; many pre-existing shadcn/no-restyle and React-effect warnings remain, so lint is not clean |
-| Frontend full test suite | PASS | 63 files, 553 tests passed in a quiet rerun |
+| Frontend lint | PASS WITH WARNINGS | exit zero; 581 non-failing shadcn/no-restyle and React warnings remain, so lint is not clean |
+| Frontend full test suite | PASS | 64 files, 555 tests passed in a quiet rerun |
 | Frontend production build | PASS | Vite/Rolldown build completed; large chunk warnings remain |
-| Rust release build | PASS | `cargo build --locked --release` completed in 5m46s after the final execution-observability changes |
-| Windows installer/NSIS artifact | BUILD IN PROGRESS / NOT YET VERIFIED | packaging was restarted after the final release build; do not use older artifacts as evidence |
-| Python documentation/boundary scripts | BLOCKED | Python is unavailable on this host |
-| `cargo audit` / `cargo deny` | BLOCKED | tools are not installed on this host |
-| Production Tauri webview workflows | NOT TESTED | raw IPC probes pass, but no production-webview end-to-end evidence exists for the current build |
+| Rust/Tauri release build | PASS | final custom-protocol release build and NSIS packaging completed in 10m37s |
+| Windows installer/NSIS artifact | PASS FOR UNSIGNED LOCAL TEST SCOPE | final artifact hashes and install/CLI-in-use/retry/uninstall evidence are recorded in `docs/engineering/validation-evidence.md`; signed installer/update behavior remains untested |
+| Python documentation/boundary scripts | PASS | module-boundary, documentation-consistency, and anti-slop scripts passed with the working Python 3.12 interpreter; Python child-process injection remains untested |
+| `cargo audit` / `cargo deny` | PASS WITH WARNINGS | audit exits 0 with seven allowed transitive warnings after the serde security update; deny exits 0 for advisories/bans/licenses/sources with non-failing feature warnings |
+| Production Tauri webview workflows | PARTIALLY VERIFIED | real production WebView2 unlock and Settings → About smoke passed on Windows; complete business workflows remain untested |
 | Linux/macOS runtime evidence | NOT TESTED IN THIS PASS | compilation or historical evidence is not equivalent to current runtime verification |
 
 ## Feature verification matrix
@@ -101,7 +101,7 @@ Important boundary: an authorized child process receives plaintext environment v
 
 **Medium:** dashboard synchronization is polling rather than event-driven. Usage-summary dimension semantics remain ambiguous: execution records distinguish attempted credential references from zero delivered variables on denial, but some analytics projections still use broad reference/injection wording that must not be interpreted as proof of use. Arguments are user-controlled metadata; exact resolved secret values are rejected for successful plans, but the engine cannot prove arbitrary user arguments are non-secret when resolution stops early.
 
-**Environmental:** Python, `cargo audit`, and `cargo deny` are unavailable on this host. Frontend lint exits zero but has many design-system warnings.
+**Environmental:** Python child-process injection, live MongoDB validation, Linux/macOS execution, signed updater installation, and full production-webview business workflows remain untested. Frontend lint exits zero but has 581 design-system/React warnings. Supply-chain gates now run, but seven allowed transitive audit warnings remain (`chrono`, `paste`, zbus-family maintenance advisories, and `lru` unsoundness advisories through Ratatui).
 
 ## Mandatory acceptance-scenario status
 
@@ -129,13 +129,13 @@ Important boundary: an authorized child process receives plaintext environment v
 1. Implement shared-engine policy, grant, approval, session, agent identity/broker, and audit services.
 2. Implement and test authorization revocation and expiry, then execute the mandatory external-agent workflow.
 3. Produce production-webview evidence on the current Tauri build.
-4. Rebuild and revalidate the Windows installer; the existing NSIS artifact is stale.
-5. Restore Python and run repository Python gates plus Python child-process injection.
+4. Extend the fresh unsigned Windows NSIS evidence with interactive-copy review, upgrade/downgrade replacement, per-machine installation, cancellation/partial-write recovery, reboot interaction, and signed-installer validation. Basic custom-directory install, CLI-in-use refusal/retry, shortcut, payload, CLI onboarding, production-webview smoke, and removal evidence now exists.
+5. Run Python child-process injection with the working Python interpreter; repository Python gates themselves now pass.
 6. Run current Linux and macOS runtime matrices.
-7. Resolve the dual `kavrix`/`kavrix-desktop` binary architecture explicitly.
+7. Extend ADR 0010 evidence beyond this Windows artifact. The synchronized `kavrix`/`kavrix-desktop` split, installer inclusion, shortcut targeting, non-interactive CLI onboarding, in-use protection, and uninstall behavior are now evidenced on Windows; Linux/macOS artifacts, signed updater behavior, upgrade replacement, and distribution-channel coexistence remain unverified.
 8. Define usage-summary dimension semantics and make every analytics/UI label distinguish attempted references, delivered injections, and observed use.
 9. Implement crash reconciliation and platform-specific process-tree cleanup evidence.
-10. Install/run controlled supply-chain gates and rerun a quiet full frontend suite.
+10. Validate signed end-to-end updates, invalid signatures, interrupted downloads, migration failure recovery, and an actual tag run of the release workflow; controlled supply-chain gates and the quiet full frontend suite now pass with documented warnings.
 
 ## Bottom line
 

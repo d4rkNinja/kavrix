@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { useContainerMinWidth } from "@/hooks/use-media-query"
 import { ArrowLeft } from "lucide-react"
 import { cn } from "cn"
 import type {
@@ -52,21 +53,13 @@ function flattenTree(nodes: FolderTreeNode[]): FolderDetails[] {
   return out
 }
 
-/** Exactly one layout tree at lg+: resizable split; stacked below. */
-function useIsLg(): boolean {
-  const [isLg, setIsLg] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(min-width: 1024px)").matches
-      : false,
-  )
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return
-    const query = window.matchMedia("(min-width: 1024px)")
-    const listener = (event: MediaQueryListEvent) => setIsLg(event.matches)
-    query.addEventListener("change", listener)
-    return () => query.removeEventListener("change", listener)
-  }, [])
-  return isLg
+/** Exactly one layout tree at wide container widths: resizable split.
+ * Below 720px of workspace the panes stack, one visible at a time. The
+ * width is measured on the workspace container, never the window, so
+ * resizing or collapsing the sidebar reflows the split correctly. */
+const SPLIT_MIN_WIDTH_PX = 720
+function useSplitLayout(containerRef: React.RefObject<HTMLDivElement | null>): boolean {
+  return useContainerMinWidth(containerRef, SPLIT_MIN_WIDTH_PX)
 }
 
 export function CredentialsScreen({
@@ -128,7 +121,7 @@ export function CredentialsScreen({
   const [page, setPage] = useState<CredentialListPage | null>(null)
   const [selected, setSelected] = useState<CredentialSummary | null>(null)
   const [details, setDetails] = useState<CredentialDetails | null>(null)
-  // Below the lg breakpoint the list and the detail pane share one column, so
+  // Below the split width the list and the detail pane share one column, so
   // only one of them is shown at a time: selecting a credential opens details.
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false)
   const [loadingList, setLoadingList] = useState(true)
@@ -145,7 +138,8 @@ export function CredentialsScreen({
   const [layout, setLayout] = useState<CredentialsWorkspaceLayout>(() =>
     readCredentialsLayout(),
   )
-  const isLg = useIsLg()
+  const splitRef = useRef<HTMLDivElement>(null)
+  const isSplit = useSplitLayout(splitRef)
   const listRequest = useRef(0)
   const detailsRequest = useRef(0)
   const consumedCreateNonce = useRef<number | null>(null)
@@ -643,7 +637,7 @@ export function CredentialsScreen({
   )
 
   return (
-    <div className="flex h-full flex-col">
+    <div ref={splitRef} className="flex h-full min-w-0 flex-col">
       <CredentialToolbar
         title={
           organizationSelection.kind === "folder"
@@ -687,8 +681,8 @@ export function CredentialsScreen({
           onClear={() => setCheckedIds(new Set())}
         />
       ) : null}
-      {isLg ? (
-        <div className="min-h-0 flex-1">
+      {isSplit ? (
+        <div className="min-h-0 min-w-0 flex-1">
           <ResizablePanelGroup
             orientation="horizontal"
             defaultLayout={initialPanelLayout.current}
@@ -712,9 +706,10 @@ export function CredentialsScreen({
             mobileDetailOpen ? "[&>*:first-child]:flex [&>*:last-child]:hidden" : "",
           )}
         >
-          {/* Below lg exactly one pane is visible at a time. Rendering both
-              panes here mirrors the lg branch's structure without mounting
-              two detail views: visibility is toggled by the wrapper. */}
+          {/* Below the split width exactly one pane is visible at a time.
+              Rendering both panes here mirrors the split branch's structure
+              without mounting two detail views: visibility is toggled by
+              the wrapper. */}
           <div className={cn(mobileDetailOpen ? "hidden min-h-0 flex-1" : "flex min-h-0 flex-1 flex-col border-b")}>
             {listPanel}
           </div>

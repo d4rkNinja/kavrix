@@ -93,6 +93,7 @@ function renderNavigation(
     selectedProject?: string
     selectedEnvironment?: string | null
     environmentsByProject?: Record<string, ProjectEnvironmentsEntry>
+    vaultId?: string
   } = {},
 ) {
   const onAction = vi.fn()
@@ -107,6 +108,7 @@ function renderNavigation(
       loading={overrides.loading ?? false}
       error={overrides.error ?? null}
       destination={overrides.destination ?? "workspace"}
+      vaultId={overrides.vaultId ?? "vault_1"}
       selectedProject={overrides.selectedProject ?? ""}
       selectedEnvironment={overrides.selectedEnvironment ?? null}
       onSelectProject={onSelectProject}
@@ -138,13 +140,14 @@ describe("ProjectNavigation states", () => {
     cleanup()
 
     renderNavigation({ projects: [] })
-    expect(screen.getByText("No projects yet. Create one to group environments.")).toBeInTheDocument()
+    expect(screen.getByText("No projects yet")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Create project/i })).toBeInTheDocument()
   })
 
   it("renders the inventory error honestly instead of the empty state", () => {
     renderNavigation({ projects: [], error: "Projects could not be loaded." })
     expect(screen.getByText("Projects could not be loaded.")).toBeInTheDocument()
-    expect(screen.queryByText("No projects yet. Create one to group environments.")).not.toBeInTheDocument()
+    expect(screen.queryByText("No projects yet")).not.toBeInTheDocument()
   })
 })
 
@@ -202,6 +205,23 @@ describe("ProjectNavigation explorer", () => {
     expect(screen.getByText("API service")).toBeInTheDocument()
   })
 
+
+  it("persists expansion per vault without permanently expanding other vault branches", () => {
+    localStorage.clear()
+    const first = renderNavigation({ vaultId: "vault_1" })
+    fireEvent.click(rowButton("Expand API service"))
+    expect(screen.getByText("development")).toBeInTheDocument()
+    cleanup()
+
+    renderNavigation({ vaultId: "vault_2" })
+    expect(screen.queryByText("development")).not.toBeInTheDocument()
+    cleanup()
+
+    renderNavigation({ vaultId: "vault_1" })
+    expect(screen.getByText("development")).toBeInTheDocument()
+    expect(first.onLoadEnvironments).toHaveBeenCalled()
+  })
+
   it("syncs expansion and highlight from the selected project/environment", () => {
     const { onLoadEnvironments } = renderNavigation({
       selectedProject: web.name,
@@ -239,10 +259,10 @@ describe("ProjectNavigation context menus", () => {
     for (const label of [
       "Open project",
       "New environment",
-      "Edit project…",
+      "Rename / edit project…",
       "Duplicate project…",
       "View project usage",
-      "Remove project…",
+      "Delete project…",
     ]) {
       expect(screen.getByRole("menuitem", { name: label })).toBeInTheDocument()
     }
@@ -261,7 +281,7 @@ describe("ProjectNavigation context menus", () => {
       "Clone environment…",
       "Set as default environment",
       "View execution history",
-      "Remove environment…",
+      "Delete environment…",
     ]) {
       expect(screen.getByRole("menuitem", { name: label })).toBeInTheDocument()
     }

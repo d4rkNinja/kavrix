@@ -4,6 +4,8 @@ import { Section } from "@/components/layout/section"
 import { SegmentedProgress } from "@/components/matrix/matrix"
 import { SecurityStatus, type SecurityStatusKind } from "@/components/security-status"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 import {
@@ -273,14 +275,14 @@ function SegmentedRow<T extends string>({
         variant="outline"
         size="sm"
         spacing={0}
-        className="w-full sm:w-fit"
+        className="w-full max-w-full @sm:w-fit"
       >
         {options.map((option) => (
           <ToggleGroupItem
             key={option.value}
             value={option.value}
             aria-label={option.title}
-            className="flex-1 px-3 sm:flex-none"
+            className="min-w-0 flex-1 px-3 whitespace-nowrap @sm:flex-none"
           >
             {renderOption ? renderOption(option) : option.title}
           </ToggleGroupItem>
@@ -297,6 +299,16 @@ function SegmentedRow<T extends string>({
  * item inherits the currently applied appearance tokens, so changing any
  * preference restyles this preview (and the rest of the app) immediately.
  */
+/**
+ * Intentionally designed miniature of the real application shell: an
+ * integrated sidebar (no panel, no edge) beside the single floating
+ * workspace. Built from real components at miniature sizes -- never a
+ * scaled clone -- so nothing overlaps or clips at any container width.
+ * Every value is a static demo constant; the controls are inert and the
+ * body is aria-hidden. Tokens (theme, accent, preset, density, fonts)
+ * come from the live document attributes, so every appearance setting is
+ * reflected accurately.
+ */
 const PREVIEW_ROWS: Array<{
   name: string
   status: SecurityStatusKind
@@ -308,98 +320,123 @@ const PREVIEW_ROWS: Array<{
   { name: "Denied probe", status: "denied", uses: "2" },
 ]
 
+const PREVIEW_NAV = [
+  { label: "Credentials", active: true },
+  { label: "Projects", active: false },
+  { label: "Usage", active: false },
+]
+
 function AppearancePreview() {
   const { config } = useAppearance()
   return (
-    <div role="region" className="overflow-hidden rounded-surface border bg-card" aria-label="Appearance preview (demonstration data)">
-      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-        <span className="min-w-0 truncate text-xs font-medium whitespace-nowrap text-muted-foreground">
+    <div
+      role="region"
+      className="overflow-hidden rounded-surface border bg-card"
+      aria-label="Appearance preview (demonstration data)"
+    >
+      <div className="flex flex-wrap items-center gap-x-2 border-b px-3 py-2">
+        <span className="text-xs font-medium text-muted-foreground">
           Preview · Demo data
         </span>
-        <span className="shrink-0 font-technical text-micro whitespace-nowrap text-muted-foreground">
+        <span className="ms-auto font-technical text-micro whitespace-nowrap text-muted-foreground">
           {config.preset} / {config.density}
         </span>
       </div>
       <div className="grid gap-3 p-3" aria-hidden="true">
-        {/* Single surface level: the demo reuses page/section spacing and
-            dividers instead of nesting bordered boxes inside this card. */}
-        <div className="grid content-start gap-2">
-          <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3">
-            <div className="grid content-start gap-0.5">
-              <span className={cn("flex min-h-density-row items-center gap-1.5 px-1 text-xs font-medium whitespace-nowrap", config.accent === "mono" ? "bg-muted" : "bg-primary/10")}>
-                <span className={cn("size-1.5 shrink-0", config.accent === "mono" ? "bg-foreground" : "bg-primary")} />
-                Credentials
+        {/* Miniature shell: integrated sidebar on the outer field + the one
+            floating workspace. The sidebar column claims a fixed small
+            share; every label truncates inside its own cell. */}
+        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2.5 @min-[22rem]:grid-cols-[6.5rem_minmax(0,1fr)]">
+          <div className="grid min-w-0 content-start gap-0.5">
+            <span className="flex items-center gap-1.5 px-1 pb-1 text-micro font-medium tracking-widest text-foreground">
+              <span className="grid size-2 shrink-0 grid-cols-2 gap-px" aria-hidden="true">
+                <span className="size-0.5 bg-primary" />
+                <span className="size-0.5 bg-primary" />
+                <span className="size-0.5 bg-primary" />
+                <span className="size-0.5 bg-primary" />
               </span>
-              <span className="flex min-h-density-row items-center gap-1.5 px-1 text-xs whitespace-nowrap text-muted-foreground">
-                <span className="size-1.5 shrink-0 border border-border" />
-                Projects
-              </span>
-              <span className="flex min-h-density-row items-center gap-1.5 px-1 text-xs whitespace-nowrap text-muted-foreground">
-                <span className="size-1.5 shrink-0 border border-border" />
-                Usage
-              </span>
-            </div>
-            <div className="grid min-w-0 content-start gap-1.5">
-              <div className="flex min-w-0 items-baseline gap-x-3">
-                <span className="shrink-0 font-display text-xl leading-none font-medium whitespace-nowrap">Kavrix 042</span>
-                <span className="min-w-0 truncate text-sm whitespace-nowrap">Credential detail</span>
-              </div>
-              <span className="truncate text-xs whitespace-nowrap text-muted-foreground">KXR-DEMO-0042 · 12:00 UTC</span>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            <span className="inline-flex h-(--density-control) items-center rounded-control bg-primary px-2.5 text-xs font-medium whitespace-nowrap text-primary-foreground">
-              Inject reference
+              <span className="truncate">Kavrix</span>
             </span>
-            <span className="inline-flex h-(--density-control) items-center rounded-control border border-border px-2.5 text-xs font-medium whitespace-nowrap">
-              Copy value
+            {PREVIEW_NAV.map((item) => (
+              <span
+                key={item.label}
+                className={cn(
+                  "flex min-w-0 items-center gap-1.5 rounded-control px-1.5 py-1 text-micro font-medium",
+                  item.active
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    : "text-muted-foreground hover:bg-hover",
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-xs",
+                    item.active ? "bg-primary" : "border border-border bg-transparent",
+                  )}
+                />
+                <span className="truncate">{item.label}</span>
+              </span>
+            ))}
+            <span className="mt-1 flex min-w-0 items-center gap-1.5 rounded-control px-1.5 py-1 text-micro text-muted-foreground">
+              <span className="size-1.5 shrink-0 border border-border bg-transparent" />
+              <span className="truncate">Settings</span>
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-x-4 border-t pt-2">
-            <div className="grid content-start gap-0.5">
-              <div className="text-micro font-medium whitespace-nowrap text-muted-foreground">Demo items</div>
-              <div className="font-display text-lg leading-none font-medium whitespace-nowrap">042</div>
+          <div className="grid min-w-0 content-start gap-1.5 rounded-control bg-background p-2.5 ring-1 ring-border">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <span className="font-display text-base leading-none font-medium">
+                Kavrix 042
+              </span>
+              <span className="min-w-0 truncate text-xs text-foreground">Credential detail</span>
             </div>
-            <div className="grid content-start gap-1">
-              <div className="text-micro font-medium whitespace-nowrap text-muted-foreground">Demo progress</div>
-              <SegmentedProgress filled={7} total={12} />
+            <span className="truncate font-technical text-micro text-muted-foreground">
+              KXR-DEMO-0042
+            </span>
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              <span className="inline-flex h-(--density-control) items-center rounded-control bg-primary px-2.5 text-xs font-medium whitespace-nowrap text-primary-foreground">
+                Inject reference
+              </span>
+              <span className="inline-flex h-(--density-control) items-center rounded-control border border-border px-2.5 text-xs font-medium whitespace-nowrap">
+                Copy value
+              </span>
             </div>
           </div>
         </div>
-        <table className="w-full border-collapse text-left text-xs">
-          <caption className="sr-only">Appearance preview table with demonstration data</caption>
-          <thead>
-            <tr className="border-b text-muted-foreground">
-              <th scope="col" className="py-1 pr-2 font-medium whitespace-nowrap">Demo credential</th>
-              <th scope="col" className="py-1 pr-2 font-medium whitespace-nowrap">Status</th>
-              <th scope="col" className="py-1 text-right font-medium whitespace-nowrap">Uses</th>
-            </tr>
-          </thead>
-          <tbody>
-            {PREVIEW_ROWS.map((row) => (
-              <tr key={row.name} className="border-b last:border-0">
-                <td className="py-1 pr-2 whitespace-nowrap">{row.name}</td>
-                <td className="py-1 pr-2 whitespace-nowrap">
-                  <SecurityStatus status={row.status} />
-                </td>
-                <td className="py-1 pr-0 text-right whitespace-nowrap tabular-nums">{row.uses}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {/* Credential rows: the name truncates; status and count never do. */}
+        <div className="grid">
+          {PREVIEW_ROWS.map((row) => (
+            <div
+              key={row.name}
+              className="flex min-w-0 items-center gap-2 border-b py-1 text-xs last:border-0"
+            >
+              <span className="min-w-0 flex-1 truncate">{row.name}</span>
+              <SecurityStatus status={row.status} className="shrink-0" />
+              <span className="w-6 shrink-0 text-right tabular-nums text-muted-foreground">
+                {row.uses}
+              </span>
+            </div>
+          ))}
+        </div>
         <div className="grid gap-1.5 border-t pt-2">
-          <span className="flex h-(--density-control) items-center truncate px-1 text-xs whitespace-nowrap text-muted-foreground">
-            Search or filter demo credentials…
-          </span>
-          <span className="flex items-center gap-2 text-xs whitespace-nowrap">
-            <span className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-xs bg-primary text-primary-foreground">
-              <Check className="size-2.5" aria-hidden="true" />
-            </span>
-            <span className="truncate">Remember this demo credential</span>
-            <span className="ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full bg-muted px-0.5">
-              <span className="size-3 rounded-full bg-foreground" />
-            </span>
-          </span>
+          <div className="flex h-(--density-control) min-w-0 items-center rounded-control border border-input px-2.5 text-xs text-muted-foreground dark:bg-input/30">
+            <span className="truncate">Search or filter demo credentials…</span>
+          </div>
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <Checkbox checked readOnly tabIndex={-1} className="pointer-events-none" />
+            <span className="min-w-0 flex-1 truncate">Remember this demo credential</span>
+            <Switch checked readOnly tabIndex={-1} className="pointer-events-none" />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-x-4 border-t pt-2">
+          <div className="grid content-start gap-0.5">
+            <div className="truncate text-micro font-medium text-muted-foreground">Demo items</div>
+            <div className="truncate font-display text-lg leading-none font-medium">042</div>
+          </div>
+          <div className="grid min-w-0 content-start gap-1">
+            <div className="truncate text-micro font-medium text-muted-foreground">
+              Demo progress
+            </div>
+            <SegmentedProgress filled={7} total={12} />
+          </div>
         </div>
       </div>
       <p className="border-t px-3 py-2 text-xs text-muted-foreground">
@@ -427,17 +464,18 @@ export function AppearanceScreen() {
         Theme, type, density, and motion apply immediately and are stored locally. They never touch
         vault data.
       </p>
-      {/* Side-by-side only once the shell leaves room for both columns;
-          at narrower widths the preview stacks full-width below instead
-          of squeezing the settings and demo into a fixed rail. */}
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+      {/* Side-by-side only when the workspace container (not the window)
+          leaves room for a settings column AND a bounded preview column;
+          below that the preview stacks full-width below the settings
+          instead of squeezing both until they overlap. */}
+      <div className="grid items-start gap-4 @min-[62rem]:grid-cols-[minmax(0,1fr)_21rem]">
         <div className="grid min-w-0 gap-4">
           <Section
             title="Theme"
             id="appearance-theme-section"
             description={`Currently rendering: ${resolvedTheme === "dark" ? "Carbon (dark)" : "Paper (light)"}.`}
           >
-            <div className="grid gap-2 sm:grid-cols-3" role="group" aria-label="Color theme">
+            <div className="grid gap-2 @sm:grid-cols-3" role="group" aria-label="Color theme">
               {THEME_OPTIONS.map((option) => (
                 <ChoiceCard
                   key={option.value}
@@ -460,7 +498,7 @@ export function AppearanceScreen() {
             id="appearance-preset-section"
             description="Presets share one layout and one set of tokens; only decorative geometry and type emphasis change."
           >
-            <div className="grid gap-2 sm:grid-cols-3" role="group" aria-label="Visual style">
+            <div className="grid gap-2 @sm:grid-cols-3" role="group" aria-label="Visual style">
               {PRESET_OPTIONS.map((option) => (
                 <ChoiceCard
                   key={option.value}
@@ -565,7 +603,7 @@ export function AppearanceScreen() {
             id="appearance-size-section"
             description="Type size scales the whole interface; density changes row heights and spacing through shared tokens."
           >
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 @sm:grid-cols-2">
               <SegmentedRow
                 label="Font size"
                 value={config.fontSize}
@@ -588,7 +626,7 @@ export function AppearanceScreen() {
                 options={DENSITIES.map((density) => ({ value: density.value, title: density.title }))}
                 onChange={(value) => set("density", value)}
               />
-              <p className="text-xs text-muted-foreground sm:col-span-2">
+              <p className="text-xs text-muted-foreground @sm:col-span-2">
                 {DENSITIES.find((density) => density.value === config.density)?.hint}
               </p>
             </div>
@@ -629,7 +667,7 @@ export function AppearanceScreen() {
             </p>
           </Section>
         </div>
-        <div className="min-w-0 xl:sticky xl:top-4">
+        <div className="min-w-0 @min-[62rem]:sticky @min-[62rem]:top-4">
           <AppearancePreview />
         </div>
       </div>
